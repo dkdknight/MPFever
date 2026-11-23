@@ -4,6 +4,7 @@
 #   login                    sign in to Steam once with a QR code (no password, no GUI); the session is remembered
 #   install-game <steamapps> build the lite game install from your own Steam library folder (mounted read-only)
 #   import-save <file.sav>.. copy savegame files into the server account's save folder
+#   new-world [options]      ask for a NEW world, made by the server itself at its next start (see newworld.py)
 #   mods login|list|sync|status   the mods of the worlds, from mod.io with your own API key (see mods.py)
 #   status                   check everything the server needs and print what is missing
 #   shell                    a shell in the container
@@ -89,7 +90,9 @@ cmd_status() {
   python3 "$OPT/scripts/steam_session.py" status --file "$SESSION_FILE" || { echo "steam       : not signed in (login)"; bad=1; }
   [ "$(sha256_of "$STEAM_DIR/steamclient64.dll")" = "$CLIENT_DLL_SHA256" ] && echo "steam client: pinned build present" || echo "steam client: will be fetched at start"
   if [ -n "${WORLD:-}" ] && [ -f "$SESSION_FILE" ]; then
-    [ -f "$(save_dir)/$WORLD.sav" ] && echo "savegame    : $WORLD.sav present" || { echo "savegame    : $WORLD.sav missing (import-save)"; bad=1; }
+    if [ -f "$(save_dir)/$WORLD.sav" ]; then echo "savegame    : $WORLD.sav present"
+    elif world_requested; then echo "savegame    : $WORLD.sav will be made at the next start (new-world asked)"
+    else echo "savegame    : $WORLD.sav missing (import-save, or new-world)"; bad=1; fi
   fi
   return $bad
 }
@@ -130,6 +133,11 @@ cmd_mods() {
     *) die "mods: login | list <world> | sync <world> [--check] | import <folder> | status" 2 ;;
   esac
 }
+
+# a request of  new-world  for this server's world (srv/newworld.txt names it)
+world_requested() { python3 "$OPT/scripts/newworld.py" pending "$WORLD"; }
+
+cmd_new_world() { exec python3 "$OPT/scripts/newworld.py" "$@"; }
 
 cmd_import_save() {
   [ $# -gt 0 ] || die "usage: import-save <file.sav> [more files of the same save]" 2
@@ -180,13 +188,14 @@ cmd_run() {
   local ram; ram=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo)
   [ "$ram" -ge 12 ] || warn "only $ram GB of RAM visible: the game needs about 11 GB"
   init_prefix; ensure_client; link_game
-  [ -f "$(save_dir)/$WORLD.sav" ] || die "savegame '$WORLD.sav' not found: run  import-save  (docs/DOCKER-SERVER.md, quick start step 4)" 42
+  # (a world that does not exist yet and was asked for with  new-world  is made at this start: see newworld.py)
+  [ -f "$(save_dir)/$WORLD.sav" ] || world_requested || die "savegame '$WORLD.sav' not found: run  import-save  or  new-world  (docs/DOCKER-SERVER.md, quick start step 4)" 42
   # the game's settings: a minimal profile (lowest graphics) the first time; MPFever activates its mod in it
   mkdir -p "$(local_dir)/mods" "$(save_dir)"   # where the game and MPFever look for the mod and the saves (a new profile has none of them)
   [ -f "$(local_dir)/settings.lua" ] || cp "$OPT/config/settings.lua" "$(local_dir)/settings.lua"
   # the world's mods: the launcher and the game both look for mod.io mods in /data/modio; with a mod.io key (mods login) the world's mods are installed or updated first
   python3 "$OPT/scripts/mods.py" setup-root
-  if [ "${MODS_SYNC:-auto}" = auto ] && [ -f "$SECRETS/modio.json" ]; then
+  if [ "${MODS_SYNC:-auto}" = auto ] && [ -f "$SECRETS/modio.json" ] && [ -f "$(save_dir)/$WORLD.sav" ]; then
     log "mods: installing or updating the world's mods from mod.io"
     python3 "$OPT/scripts/mods.py" sync "$(save_dir)/$WORLD.sav" || warn "mods: not every mod could be updated (the installed versions are used)"
   fi
@@ -240,7 +249,8 @@ cmd_run() {
   export MPFEVER_MODSTORE=$DATA/mods/full   # the mod.io mods in full: the launcher offers them to the players who join (the game itself runs from the reduced copies of /data/modio)
   # no 3D output: software Vulkan with a layer that makes every draw and copy a no-op and gives back the GPU memory nobody reads;
   # MPF_VKNULL=0 (docker compose: GPU=1) leaves a real GPU alone
-  export MPF_VKNULL=${MPF_VKNULL:-1} MPF_VKNULL_MODE=all MPF_VKNULL_TRIM=${MPF_VKNULL_TRIM:-1}
+  VKNULL_RUN=${MPF_VKNULL:-1}
+  export MPF_VKNULL=$VKNULL_RUN MPF_VKNULL_MODE=all MPF_VKNULL_TRIM=${MPF_VKNULL_TRIM:-1}
   export MPFEVER_ENV_HOST="${MPFEVER_ENV_HOST:-MPFEVER_HEADLESS_NORENDER=1;MPFEVER_HEADLESS_FPS=10}"
 
   rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
@@ -275,6 +285,8 @@ cmd_run() {
   while [ "$STOPPING" = 0 ]; do
     t0=$(date +%s)
     archive_game_log                                      # the previous start's log, before the game rewrites it
+    # the map generator of a new world draws with the (software) graphics: the layer that makes every draw a no-op is off for that start only
+    if world_requested && [ ! -f "$(save_dir)/$WORLD.sav" ]; then export MPF_VKNULL=0; log "a new world is made at this start: the graphics layer that skips drawing is off until it is saved"; else export MPF_VKNULL=$VKNULL_RUN; fi
     mono MPFever.exe --server --server-start headless >> "$SRV/launcher.out" 2>&1 & LAUNCHER=$!
     # the launcher's own log (one file per start) is the useful log: show it in `docker logs`
     sleep 5; tail -n 0 -F "$(ls -t "$SRV"/logs/launcher-*.log 2>/dev/null | head -1)" 2>/dev/null & TAILER=$!
@@ -296,8 +308,9 @@ case "$MODE" in
   login)        cmd_login ;;
   install-game) cmd_install_game "$@" ;;
   import-save)  cmd_import_save "$@" ;;
+  new-world)    cmd_new_world "$@" ;;
   mods)         cmd_mods "$@" ;;
   status)       cmd_status ;;
   shell)        exec bash ;;
-  *)            die "unknown mode '$MODE' (run, login, install-game, import-save, mods, status, shell)" 2 ;;
+  *)            die "unknown mode '$MODE' (run, login, install-game, import-save, new-world, mods, status, shell)" 2 ;;
 esac

@@ -50,6 +50,7 @@ Edit `.env` (at least `SRV_WORLD`, the savegame's name without `.sav`). Then, on
    (`/path/to/Steam/steamapps` holds `common/Transport Fever 3` and `appmanifest_3493540.acf`.)
 3. **Sign in to Steam**: `docker compose run --rm mpfever-server login`. A QR code appears in the terminal; approve it in the Steam mobile app. No password is typed or stored.
 4. **Import your savegame** (the `.sav` and the files next to it): `docker compose run --rm -v "/path/to/saves:/in:ro" mpfever-server import-save /in/myworld.sav`
+   **Or let the server make a new world** (no PC with the game needed): `docker compose run --rm mpfever-server new-world --name myworld --size medium --seed Hello` (see "A new world made by the server" below), with `SRV_WORLD=myworld`.
 5. **Start**: `docker compose up -d`. It restarts by itself after a reboot or a crash. `docker compose logs -f` shows the server's log.
 
 Players connect to `<host>:28090` (forward the TCP port on your router for the Internet). `docker compose stop` saves the world first. The very first start takes a few
@@ -65,6 +66,7 @@ Commands for the administrator (the service is `mpfever-server`):
 | `docker compose exec mpfever-server /opt/mpfever/scripts/measure.sh` | memory (container, processes), CPU over 30 s, synchronisation |
 | `docker compose run --rm mpfever-server login` | sign in again when the Steam session expires (about 7 months) |
 | `docker compose run --rm -v "...:/in:ro" mpfever-server import-save /in/<world>.sav` | add or replace a savegame |
+| `docker compose run --rm mpfever-server new-world --name <world> [options]` | ask for a new world, made by the server at its next start (also `docker compose exec mpfever-server mpfever-admin new-world ...`) |
 
 ## Settings
 
@@ -137,6 +139,41 @@ unless it is on. `compose.admin.yaml` publishes its port on **this machine's `12
 tunnel or a reverse proxy that adds TLS (the page is plain HTTP). Every call needs the token made at the first start in `secrets/admin-token` (mode 0600; `mpfever-admin token` prints it). Only the verbs
 `status list say save pause resume speed kick resync restart` are accepted (never `stop`), one line each; every command and every refused call is in the log (component `admin-ui`). The page is one file of
 the image (`scripts/webadmin.py`, standard library only, no external resource, strict content policy).
+
+## A new world made by the server
+
+> **Work in progress, not proven end to end.** Measured on a throwaway container: the request, the start, the map generation (3 to 8 s on a small map) and the start of the world by the game work. The last steps (the game started by the menu, the save under the name, the automatic reopening) did not pass yet: the menu script fails once the game's progress page shows. Do not rely on it before this note is removed.
+
+`new-world` asks for a world that does not exist yet; **no game window and no PC with the game are needed**. It only writes a request (`/data/srv/newworld.txt`); the next start of the server
+with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name and the request, and makes it:
+
+1. the container starts the game as usual, with the software graphics the map generator needs (the layer that skips drawing, `MPF_VKNULL`, is off for this start only);
+2. the game's own map generator runs, the one of its *New Game* page (same climates, sizes, seeds and sliders): MPFever's menu script does what the page's *Start Game* button does with the values of the request;
+3. the game starts the world and saves it under `<name>`; the launcher stops itself and the container starts it again, which opens the saved world like any other (backups, autosaves, players: nothing differs).
+
+```
+docker compose run --rm mpfever-server new-world --name myworld --climate temperate --size medium --seed Hello --year 1950 --towns 4
+# .env: SRV_WORLD=myworld
+docker compose up -d
+```
+
+| Option | Values |
+|---|---|
+| `--name` | the world (savegame) name; default `SRV_WORLD` |
+| `--climate` | `temperate` (default), `dry`, `tropical`, `subarctic` |
+| `--size` | `tiny`, `small`, `medium` (default), `large`, `very-large`, `huge`, `megalomaniac`, `gigantomaniac` (or 1-8) |
+| `--format` | `square` (default), `1:2`, `1:3`, `1:4`, `1:5` (or 1-5) |
+| `--seed` | letters and digits; default random |
+| `--year` | `1900`, `1910` ... `2020` |
+| `--towns`, `--industries` | 1 (few) to 5 (many) |
+| `--mountains`, `--lakes`, `--rivers` | 1 to 5, the generator's own sliders |
+| `--tutorial` | `off` (default) or `on` |
+| `--param KEY=N` | any other setting of the *New Game* page: the game's key and its 1-based index (`advancedOptions.cargoIncome=4`) |
+| `--replace` | the savegame exists: it is moved to `/data/srv/replaced-worlds/` first (server stopped only) |
+| `--cancel` | removes a request not carried out yet |
+
+A world that exists is never touched (exit status 3). A wrong option is refused with the list of the values. If the generation fails, or takes more than 30 minutes, the launcher says why in the log, removes the request and
+waits (`restart` after a new `new-world`). The request is also removed once the world is saved. `MPFEVER_NEWWORLD=0` switches the feature off. Expect more memory than a normal start during the generation (the software graphics draw).
 
 ## Mods
 

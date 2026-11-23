@@ -8,6 +8,7 @@
   docker compose exec mpfever-server mpfever-admin save
   docker compose exec mpfever-server mpfever-admin token      # the token of the administration page (SRV_ADMIN_UI=on)
   docker compose exec mpfever-server mpfever-admin bundle     # one zip with the logs, the session files and the crash reports, for a bug report
+  docker compose exec mpfever-server mpfever-admin new-world --name myworld --size medium   # asks for a new world made by the server at its next start (newworld.py --help)
 
 The command is handed to the launcher through a file in the command folder (MPFEVER_CMDDIR); the launcher runs it and writes <name>.done. Exit status: 0 done, 1 the server did not answer."""
 import glob, json, os, sys, time
@@ -81,4 +82,7 @@ def run(command, out=sys.stdout):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "new-world":      # a request file, not a console command: see newworld.py
+        import newworld
+        sys.exit(newworld.main(sys.argv[2:]))
     sys.exit(run(" ".join(sys.argv[1:])))

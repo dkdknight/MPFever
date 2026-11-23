@@ -7107,6 +7107,14 @@ local function resyncSave(p)
 	end
 end
 
+-- (0.9.6, dedicated server) a new world made by the server (the launcher sends newworld_save until it is answered, see Server.cs NewWorldWatch):
+-- the game was started by the menu script; a few seconds into it, it is saved under the world's name (resyncSave answers save_done)
+local function newWorldSave(p)
+	if U.nwSave then return end
+	U.nwSave = { p = p, at = os.clock() }
+	log("new world: saved in a moment as '" .. tostring(p.name) .. "'")
+end
+
 local function resyncLoad(p)
 	local id = findSave(p.name)
 	if not id then
@@ -7129,6 +7137,11 @@ local function pollControl()
 			if not ok then log("load: " .. tostring(err)) end
 		end
 	end
+	if U.nwSave and not U.nwSave.done and os.clock() - U.nwSave.at > 8 then
+		U.nwSave.done = true
+		local okn, errn = pcall(resyncSave, U.nwSave.p)
+		if not okn then log("new world: " .. tostring(errn)) end
+	end
 	local f = C.keptOpen(C.DIR .. C.BS .. "in.log")
 	if not f then return end
 	local size = f:seek("end")
@@ -7148,6 +7161,9 @@ local function pollControl()
 				-- the game script bridge may handle it first (it runs every frame, even paused): wait for its claim
 				U.resyncQueue = U.resyncQueue or {}
 				U.resyncQueue[#U.resyncQueue + 1] = { kind = kind, p = C.deser(payload) or {}, t = os.clock() }
+			elseif kind == "newworld_save" then
+				local okn, errn = pcall(newWorldSave, C.deser(payload) or {})
+				if not okn then log("new world: " .. tostring(errn)) end
 			elseif kind == "notiftest" then
 				local okt, errt = pcall(N.test, C.deser(payload) or {})
 				if not okt then log("NOTIFTEST failed: " .. tostring(errt)) end

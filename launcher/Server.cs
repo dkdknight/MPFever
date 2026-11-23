@@ -500,6 +500,112 @@ namespace MPFever
             return false;
         }
 
+        // (0.9.6, a new world from parameters) newworld.txt next to the settings (written by `new-world` of the image, server/scripts/newworld.py): "name=<world>"
+        // and the map's settings, key=value lines. While the savegame of that name does not exist, the world is made instead of loaded: the game's menu (mpfever_menu.lua)
+        // generates the map and starts the game, the application script (mpfever_auto.lua) saves it under that name; the launcher then stops itself and the image's
+        // entrypoint starts it again, which opens the saved world as any other (and the game without the software graphics a generation needs, see MPF_VKNULL).
+        volatile bool newWorldMode;
+        double newWorldSince;
+        string newWorldLastState = "";
+        double newWorldOrder = -100;
+        int newWorldSaveId;
+        static string NewWorldRequestPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "newworld.txt");
+
+        /// <summary>The text of the request when it asks for the world of the settings and that savegame does not exist yet; else null (a request that no longer applies is removed).</summary>
+        string NewWorldRequest()
+        {
+            try
+            {
+                var path = NewWorldRequestPath;
+                if (!File.Exists(path) || Environment.GetEnvironmentVariable("MPFEVER_NEWWORLD") == "0") return null;
+                var text = File.ReadAllText(path);
+                string name = null;
+                foreach (var line in text.Split('\n'))
+                    if (line.TrimStart().StartsWith("name=", StringComparison.Ordinal)) name = line.Substring(line.IndexOf('=') + 1).Trim();
+                if (name == null || !string.Equals(name, server.World, StringComparison.Ordinal))
+                {
+                    Log.Warn(F("newworld.txt demande le monde « {0} » et non « {1} » : ignoré.", "newworld.txt asks for the world « {0} », not « {1} »: ignored.", name ?? "?", server.World));
+                    return null;
+                }
+                if (GameInstall.FindSave(server.World) != null)
+                {
+                    Log.Warn(F("La sauvegarde « {0} » existe : newworld.txt est supprimé.", "The savegame « {0} » exists: newworld.txt is removed.", server.World));
+                    try { File.Delete(path); } catch { }
+                    return null;
+                }
+                return text;
+            }
+            catch (Exception e) { Log.W("new world: " + e.Message); return null; }
+        }
+
+        /// <summary>Hands the request to the game's menu (its session folder) and waits for it: see NewWorldWatch.</summary>
+        void NewWorldStart(string request)
+        {
+            foreach (var f in new[] { "newworld_state.txt" })
+                try { File.Delete(Path.Combine(menuGame.Dir, f)); } catch { }
+            File.WriteAllText(Path.Combine(menuGame.Dir, "newworld.txt"), request);
+            newWorldLastState = "";
+            newWorldOrder = -100;
+            newWorldSaveId = 0;
+            newWorldSince = Now;
+            Log.W(F("=== Nouveau monde « {0} » : la carte est générée par le jeu (quelques minutes) ===", "=== New world « {0} »: the game generates the map (a few minutes) ===", server.World));
+        }
+
+        /// <summary>Every second while a new world is made: what the menu says is logged, a failure or a wait that is too long ends the attempt.</summary>
+        void NewWorldWatch()
+        {
+            string state = "";
+            try { var f = Path.Combine(menuGame.Dir, "newworld_state.txt"); if (File.Exists(f)) state = File.ReadAllText(f).Trim(); } catch { }
+            if (state != newWorldLastState)
+            {
+                newWorldLastState = state;
+                if (state != "" && !state.StartsWith("failed", StringComparison.Ordinal)) Log.W(F("Nouveau monde : {0}", "New world: {0}", state));
+            }
+            // the menu started the new world: once its interface runs, it saves it under the world's name (the order is sent again every 15 s until it answers)
+            if (state == "running" && hostGame != null)
+            {
+                if (newWorldSaveId == 0)
+                {
+                    newWorldSaveId = ServerSaveIdBase + Interlocked.Increment(ref serverSaveSeq);
+                    serverSaveDone = null;
+                    Log.W(F("Nouveau monde : le jeu le sauvegarde sous « {0} »", "New world: the game saves it as « {0} »", server.World));
+                }
+                if (serverSaveDone == null && Now - newWorldOrder > 15)
+                {
+                    newWorldOrder = Now;
+                    hostGame.ToGame(Msg.Make("newworld_save", hostName, "{[\"id\"]=" + newWorldSaveId + ",[\"name\"]=" + LuaLit.Quote(server.World) + "}"));
+                }
+                var sd = serverSaveDone;
+                if (sd is Dictionary<object, object> d && d.TryGetValue("id", out var v) && v is double dv && (int)dv == newWorldSaveId)
+                {
+                    if (d.TryGetValue("ok", out var okv) && okv is bool okb && okb)
+                    {
+                        Thread.Sleep(1000);   // the file is closed by the game after its callback
+                        if (GameInstall.FindSave(server.World) != null) { NewWorldDone(); return; }
+                        state = "failed: the game said it saved the world but the savegame is not there";
+                    }
+                    else state = "failed: the save was refused (" + (d.TryGetValue("err", out var ev) ? Convert.ToString(ev, CultureInfo.InvariantCulture) : "?") + ")";
+                }
+            }
+            bool failed = state.StartsWith("failed", StringComparison.Ordinal);
+            bool late = Now - newWorldSince > 1800;
+            if (!failed && !late) return;
+            newWorldMode = false;
+            try { File.Delete(NewWorldRequestPath); } catch { }
+            var why = failed ? state : T("délai dépassé (30 minutes)", "timed out (30 minutes)");
+            Log.Err(F("Le nouveau monde « {0} » n'a pas pu être créé : {1}. La demande est supprimée ; refaites `new-world` avec d'autres réglages.", "The new world « {0} » could not be made: {1}. The request is removed; run `new-world` again with other settings.", server.World, why));
+            menuPhase = "error"; menuText = T("Le nouveau monde n'a pas pu être créé.", "The new world could not be made."); MenuStatus();
+        }
+
+        /// <summary>The new world is saved and the game is back at its menu: the launcher stops and the entrypoint starts it again with the saved world.</summary>
+        void NewWorldDone()
+        {
+            newWorldMode = false;
+            try { File.Delete(NewWorldRequestPath); } catch { }
+            Log.W(F("=== Nouveau monde « {0} » sauvegardé : le serveur redémarre pour l'ouvrir ===", "=== New world « {0} » saved: the server restarts to open it ===", server.World));
+            StopServer(true);
+        }
+
         /// <summary>Opens the session and has the server's game load the world (at start, after a crash, on "restart").</summary>
         bool BeginServerWorld(bool launch)
         {
@@ -511,7 +617,9 @@ namespace MPFever
         {
             if (serverStopping) return false;
             if (hostGame != null) return true;   // already open
-            if (!CheckWorld()) { menuPhase = "error"; menuText = T("Monde introuvable.", "World not found."); MenuStatus(); return false; }
+            string newWorld = NewWorldRequest();
+            newWorldMode = newWorld != null;
+            if (!newWorldMode && !CheckWorld()) { menuPhase = "error"; menuText = T("Monde introuvable.", "World not found."); MenuStatus(); return false; }
             var name = ServerPlayerName();
             menuGame.SetIdentity(name, "host");
             lock (greeted) greeted.Clear();
@@ -527,10 +635,11 @@ namespace MPFever
                 if (server.Relay != "" && !serverStopping) ServerRelayRetry(launch);
                 return false;
             }
-            Log.W(F("=== Serveur dédié « {0} » : chargement du monde « {1} » ===", "=== Dedicated server « {0} »: loading the world « {1} » ===", server.Name, server.World));
+            if (!newWorldMode)
+                Log.W(F("=== Serveur dédié « {0} » : chargement du monde « {1} » ===", "=== Dedicated server « {0} »: loading the world « {1} » ===", server.Name, server.World));
             // (0.7.0) the world's mods and DLCs, read from its savegame: a player who joins sees them before joining (see the join
             // review), and installs the missing mods from there. Before, a server told its players none. MPFEVER_SERVERMODS=0: none
-            if (Environment.GetEnvironmentVariable("MPFEVER_SERVERMODS") != "0")
+            if (Environment.GetEnvironmentVariable("MPFEVER_SERVERMODS") != "0" && !newWorldMode)
                 try
                 {
                     var t0 = DateTime.UtcNow;
@@ -549,6 +658,22 @@ namespace MPFever
             lastAutosave = Now;
             hostingSince = Now;
             lastLoadOrder = Now;
+            if (newWorldMode)
+            {
+                try { NewWorldStart(newWorld); }
+                catch (Exception e)
+                {
+                    newWorldMode = false;
+                    Log.Err(T("Impossible de demander le nouveau monde au jeu : ", "Cannot hand the new world to the game: ") + e.Message);
+                    menuPhase = "error"; menuText = T("Nouveau monde impossible.", "New world not possible."); MenuStatus();
+                    return false;
+                }
+                menuLoad = ""; menuLoadSeq = "";
+                menuPhase = "hosting";
+                menuText = F("Création du monde « {0} »...", "Making the world « {0} »...", server.World);
+                MenuStatus();
+                return true;
+            }
             // the application script of the game (mpfever_auto.lua) loads it as soon as the main menu is ready
             menuLoad = server.World;
             menuLoadSeq = "s" + DateTime.Now.Ticks;
@@ -601,6 +726,12 @@ namespace MPFever
         {
             if (cmd == "menu" || cmd == "leave" || cmd == "cancel")
             {
+                if (newWorldMode)
+                {
+                    // (the new game was saved and the application script took the game back to its menu)
+                    if (menuGame.InGame && GameInstall.FindSave(server.World) != null) NewWorldDone();
+                    return;
+                }
                 if (menuGame.InGame && !resyncing && !serverStopping && Now - lastLoadOrder > 120)
                 {
                     Log.Warn(T("Le jeu du serveur est revenu au menu principal : le monde est rouvert.", "The server's game went back to its main menu: the world is opened again."));
@@ -811,6 +942,7 @@ namespace MPFever
         void ServerTick()
         {
             if (server == null || hostGame == null) return;
+            if (newWorldMode) NewWorldWatch();
             // (Linux server, server/) a container stop cannot close the window: MPFEVER_STOPFILE, when that file appears, stops the server
             // properly (the world is saved first, the players are told), exactly as the console's "stop" does
             if (GameInstall.IsLinux)
