@@ -382,7 +382,7 @@ do
 		detail.makeRecipeId = function(name, ...)
 			local id = orig(name, ...)
 			if name == "MainPage" and not mainId then mainId = id; installReplacement() end
-			if name == "ProgressPage" and not progId then progId = id; installProgress() end
+			if name == "ProgressPage" and not progId and os.getenv("MPFEVER_SERVER") == "1" and os.getenv("MPFEVER_NEWWORLD") ~= "0" then progId = id; installProgress() end   -- (a dedicated server's game only: a player's loading screen is left alone)
 			if NOTICE_WINDOWS[name] then
 				local okn, errn = pcall(catchNotice, id, name)
 				if not okn then log("notice window " .. tostring(name) .. " not caught: " .. tostring(errn)) end
@@ -2403,7 +2403,7 @@ local function setup()
 	-- (here hidden), then app.startGame2 and, once it is loaded, app.startReadyGame (no key to press). The launcher then has the game's
 	-- interface script save it under the world's name (newworld_save, mpfever_ui.script.lua) and opens the saved world as any other.
 	-- newworld_state.txt tells the launcher how it goes ("generating", "started", "running", "failed: why"). MPFEVER_NEWWORLD=0: never.
-	local NW = { file = "newworld.txt", state = "newworld_state.txt", on = os.getenv("MPFEVER_NEWWORLD") ~= "0" }
+	local NW = { file = "newworld.txt", state = "newworld_state.txt", on = os.getenv("MPFEVER_NEWWORLD") ~= "0" and os.getenv("MPFEVER_SERVER") == "1" }
 	local function nwState(msg) writeFile(NW.state, msg .. NL); log("new world: " .. msg) end
 	nwStateFn = function()
 		if not NW.on or not (readFile(NW.state) or ""):find("^started") then return end
@@ -2477,7 +2477,7 @@ local function setup()
 			local off
 			for i, v in ipairs(sp and sp.values or {}) do
 				local l = tostring(v):lower()
-				if l:find("off", 1, true) or l:find("none", 1, true) or l:find("disabled", 1, true) or l:find("aucun", 1, true) or l:find("d959sactiv") then off = off or i end
+				if l:find("off", 1, true) or l:find("none", 1, true) or l:find("disabled", 1, true) or l:find("aucun", 1, true) or l:find("désactiv", 1, true) then off = off or i end
 			end
 			if prm.tutorial == "off" and off then base["guideSystemConfig.tutorial"] = off
 			elseif prm.tutorial == "on" and sp then base["guideSystemConfig.tutorial"] = sp.defaultIndex end
