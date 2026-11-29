@@ -146,14 +146,20 @@ the image (`scripts/webadmin.py`, standard library only, no external resource, s
 
 ## A new world made by the server
 
-> **Work in progress, not proven end to end.** Measured on a throwaway container: the request, the start, the map generation (3 to 8 s on a small map) and the start of the world by the game work. The last steps (the game started by the menu, the save under the name, the automatic reopening) did not pass yet: the menu script fails once the game's progress page shows. Do not rely on it before this note is removed.
+> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Not tested: large maps (the generation's memory, see below), the GPU variant, a start from a server that never ran a world.
 
 `new-world` asks for a world that does not exist yet; **no game window and no PC with the game are needed**. It only writes a request (`/data/srv/newworld.txt`); the next start of the server
 with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name and the request, and makes it:
 
 1. the container starts the game as usual, with the software graphics the map generator needs (the layer that skips drawing, `MPF_VKNULL`, is off for this start only);
-2. the game's own map generator runs, the one of its *New Game* page (same climates, sizes, seeds and sliders): MPFever's menu script does what the page's *Start Game* button does with the values of the request;
-3. the game starts the world and saves it under `<name>`; the launcher stops itself and the container starts it again, which opens the saved world like any other (backups, autosaves, players: nothing differs).
+2. the game's own map generator runs, the one of its *New Game* page (same climates, sizes, seeds and sliders): MPFever's menu script does what the page's *Start Game* button does with the values of the request,
+   then starts the loaded game (nobody is there to press *Start Game*);
+3. the game's interface saves the world under `<name>` and the launcher stops itself; the container's entrypoint starts it again (the game and Valve's client of the first run are ended first), which opens the saved
+   world like any other (backups, autosaves, players: nothing differs), with the normal graphics settings.
+
+Measured on a throwaway container: a small map is generated in 3 to 11 s, the whole cycle (start, generation, loading, save, restart, loading) takes about 8 minutes the first time. **Memory:** the generation runs the game
+with the software graphics drawing, and the container reached its limit of 9 GB during it (a normal start of the same world is far below); give the container at least 12 GB for that start (`SRV_MEM_LIMIT`),
+the generation is a phase of its own, before the world is hosted, so the normal run does not pay for it.
 
 ```
 docker compose run --rm mpfever-server new-world --name myworld --climate temperate --size medium --seed Hello --year 1950 --towns 4
@@ -317,10 +323,8 @@ What is not validated here is left for the next pull request: this one is the ex
 
 Planned, in no promised order (none of it is done unless it says so):
 
-- **Creating a world with no game session to click through.** Today a new world is made in the game's own *New Game* page on a PC and imported (`import-save`): there is no command line or script of the game that
-  creates one. Goal: the server creates its world by itself from a few settings (map size, climate, seed, start year, difficulty, terrain and civilisation sliders), headless, so that a fresh container needs no PC with the game
-  open. Decided: **as much as possible from the command line** (an engine or script interface of the game first, none is known yet); the game's graphical New Game flow, driven inside the container, only as a last
-  resort. To be proven on a real start before anything is announced.
+- **Creating a world with no game session to click through.** Done, experimental: `new-world` (see "A new world made by the server"), by the game's own map generator driven from MPFever's menu script, no PC with the
+  game needed. Open: the generation's memory on large maps, the GPU variant, settings of the New Game page not yet named as options (`--param KEY=N` reaches them all).
 - **The optional administration page to reach every option of the dedicated server.** It exists (off by default, token, loopback port) with the console's commands. Goal: also read and change every setting of the server
   (the properties file: name, world, players, speed rules, votes, public list, relay, shutdown warning...), the game options of the world, the computer companies, the savegames and backups, the mods, the players (kick, ban)
   and the logs, with the changes that need a restart said as such and applied on request. Still off by default. Scope decided: the server's settings, the game options and the computer companies, the players

@@ -353,12 +353,25 @@ end
 local mainId
 local MPPage
 local installReplacement
--- (0.9.6) the game's progress page (loading screen, then its « Start Game » button): see NWProgress
-local progId, NWProgress
+-- (0.9.6) the game's progress page (loading screen, then its « Start Game » button): see nwStateFn
+local progId
+local nwStateFn, nwReact   -- (set by setup, below)
+local nwStateFn_last
 local function installProgress()
 	log("progress page recipe id caught")
+	-- (the replacement runs as the progress page itself: its hooks are the page's own, as in catchNotice) the loading of a new world ends there, with a
+	-- « Start Game » button nobody presses: started here once the loading is complete
 	_react.recipeReplace[progId] = function(...)
-		if NWProgress then return NWProgress(...) end
+		if nwStateFn and nwReact then
+			-- (every step, not a timer: while the game loads, the steps are seconds apart and the page is gone as the loading ends)
+			nwReact.onStep(function()
+				local now = os.clock()
+				if now - (nwStateFn_last or 0) < 0.1 then return end
+				nwStateFn_last = now
+				local okT, errT = pcall(nwStateFn)
+				if not okT then log("new world: progress step: " .. tostring(errT)) end
+			end)
+		end
 		return _react.originalRecipeFn[progId](...)
 	end
 end
@@ -388,6 +401,7 @@ local function setup()
 	-- (the savegame folders, at once: MPFever.exe needs them to find the savegame the player hosts)
 	pcall(noteSaveDirs, {})
 	local react = ug_require("::/gui/main/react.lua")
+	nwReact = react
 	local builtin = ug_require("::/gui/main/builtin.lua")
 	local menuUi = ug_require("::/gui/menu/menu_icon_react_util.tl")
 	local tiles = ug_require("::/gui/main/tile_list_react_util.tl")   -- (rows of tiles)
@@ -2391,6 +2405,18 @@ local function setup()
 	-- newworld_state.txt tells the launcher how it goes ("generating", "started", "running", "failed: why"). MPFEVER_NEWWORLD=0: never.
 	local NW = { file = "newworld.txt", state = "newworld_state.txt", on = os.getenv("MPFEVER_NEWWORLD") ~= "0" }
 	local function nwState(msg) writeFile(NW.state, msg .. NL); log("new world: " .. msg) end
+	nwStateFn = function()
+		if not NW.on or not (readFile(NW.state) or ""):find("^started") then return end
+		local ok, waiting = pcall(app.isWaitForStartReadyGame)
+		local okp, progress = pcall(function() return app.getProgressMonitor():getProgress() end)
+		NW.beat = (NW.beat or 0) + 1
+		if NW.beat % 10 == 1 then log("new world: loading, waiting for the start " .. tostring(waiting) .. ", progress " .. tostring(progress)) end
+		if not (ok and waiting) then return end
+		if okp and progress and progress >= 1 then
+			pcall(app.startReadyGame)
+			nwState("running")
+		end
+	end
 	local function nwFind(dict, key)
 		for _, kv in ipairs(dict) do if kv[1] == key then return kv[2] end end
 		return nil
@@ -2518,23 +2544,6 @@ local function setup()
 	end
 
 
-	-- the game's progress page, where the new world's loading ends and nobody is there to press « Start Game »: started here once the loading is complete
-	NWProgress = react.RegisterRecipe("MPFeverNewWorldProgress", function(pp)
-		react.onStepTimer(function()
-			if not NW.on or not (readFile(NW.state) or ""):find("^started") then return end
-			local ok, waiting = pcall(app.isWaitForStartReadyGame)
-			local okp, progress = pcall(function() return app.getProgressMonitor():getProgress() end)
-			NW.beat = (NW.beat or 0) + 1
-			if NW.beat % 10 == 1 then log("new world: loading, waiting for the start " .. tostring(waiting) .. ", progress " .. tostring(progress)) end
-			if not (ok and waiting) then return end
-			if okp and progress and progress >= 1 then
-				pcall(app.startReadyGame)
-				nwState("running")
-			end
-		end, 1)
-		return _react.originalRecipeFn[progId](pp)
-	end)
-
 	MPPage = react.RegisterRecipe("MPFeverMainPage", function(p)
 		local showMP = react.useState(os.getenv("MPFEVER_MENU_OPEN") ~= nil)
 		local visited = react.useRef(false)
@@ -2557,13 +2566,14 @@ local function setup()
 					app.setWaitForStartReadyGame()
 					app.startGame2(newMap, spec.seed, spec.date, spec.tod, spec.clouds, false, spec.mods, spec.dict, spec.modParams)
 				end)
+				-- (the map preview does not stay in the menu while the game loads: it crashed the game)
+				nwSpec:set(nil)
 				if ok2 then
 					nwState("started")
-					-- (as the game's page does: its progress page, which the loading ends on)
-					pcall(function() p.commonParams.setPage("ProgressPage", {}) end)
+					-- (as the game's page does after app.startGame2: its progress page, which the loading ends on)
+					local okg, errg = pcall(function() p.commonParams.setPage("ProgressPage", {}) end)
+					if not okg then log("new world: the progress page did not open: " .. tostring(errg)) end
 				else nwState("failed: " .. tostring(err2)) end
-				-- (as the game's page, which leaves for its progress page right after startGame2: the map preview does not stay in the menu while the game loads)
-				nwSpec:set(nil)
 			end
 			nwSpec:set(spec)
 		end, 1)

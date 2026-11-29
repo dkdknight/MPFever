@@ -310,6 +310,7 @@ cmd_run() {
     sleep 5; tail -n 0 -F "$(ls -t "$SRV"/logs/launcher-*.log 2>/dev/null | head -1)" 2>/dev/null & TAILER=$!
     wait "$LAUNCHER"; rc=$?
     kill "$TAILER" 2>/dev/null
+    wineserver -k 2>/dev/null || true                     # what the stopped launcher left of the game and of Valve's client: a new start must not find it (Dock: session-handoff-error=2)
     persist_sessions
     [ "$STOPPING" = 1 ] && break
     [ "$(date +%s)" -lt $((t0 + 60)) ] && quick=$((quick + 1)) || quick=0
