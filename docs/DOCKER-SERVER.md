@@ -185,6 +185,13 @@ docker compose up -d
 A world that exists is never touched (exit status 3). A wrong option is refused with the list of the values. If the generation fails, or takes more than 30 minutes, the launcher says why in the log, removes the request and
 waits (`restart` after a new `new-world`). The request is also removed once the world is saved. `MPFEVER_NEWWORLD=0` switches the feature off. Expect more memory than a normal start during the generation (the software graphics draw).
 
+Two limits to know:
+
+- **The tutorial setting is found by its label.** `--tutorial off` looks, among the labels the game shows for that setting, for one that means "off" (`off`, `none`, `disabled`, `aucun`, `désactivé`): in the game's language. In another language no label
+  matches and the tutorial keeps the game's default value (the log lists the labels: `new world: the tutorial setting: 1=..., 2=...`; `--param guideSystemConfig.tutorial=N` sets it by index whatever the language).
+- **The save is timed.** The world is saved 8 seconds after the order, once the game runs (a timer, not an event of the game): proven on the test machine, not guaranteed on a very slow one (the launcher waits for the answer,
+  sends the order again every 15 s, and removes the request with an error after 30 minutes).
+
 ## Mods
 
 A world that uses mods needs them on the server and on every player's PC, in the same version. The server installs the world's **mod.io** mods itself:
