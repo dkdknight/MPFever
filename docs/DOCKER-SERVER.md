@@ -146,7 +146,7 @@ the image (`scripts/webadmin.py`, standard library only, no external resource, s
 
 ## A new world made by the server
 
-> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Not tested: large maps (the generation's memory, see below), the GPU variant, a start from a server that never ran a world.
+> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Measured on large, very large and huge maps (see below). Not tested: the gigantic and megalomaniac sizes, the GPU variant, a start from a server that never ran a world, a client joining a freshly made world.
 
 `new-world` asks for a world that does not exist yet; **no game window and no PC with the game are needed**. It only writes a request (`/data/srv/newworld.txt`); the next start of the server
 with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name and the request, and makes it:
@@ -158,8 +158,14 @@ with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name 
    world like any other (backups, autosaves, players: nothing differs), with the normal graphics settings.
 
 Measured on a throwaway container: a small map is generated in 3 to 11 s, the whole cycle (start, generation, loading, save, restart, loading) takes about 8 minutes the first time. **Memory:** the generation runs the game
-with the software graphics drawing, and the container reached its limit of 9 GB during it (a normal start of the same world is far below); give the container at least 12 GB for that start (`SRV_MEM_LIMIT`),
+with the software graphics drawing, and the container peaked at 11.3 GB (large), 11.3 GB (very large) and 12.1 GB (huge) during it, so give it at least 14 GB for that start (`SRV_MEM_LIMIT`; a container limited to 9 GB hit its limit on a medium map); the reopened world then uses 11.6 to 11.7 GB (large), 10.7 GB (very large) and 11.7 GB (huge), as a world of that size normally does,
 the generation is a phase of its own, before the world is hosted, so the normal run does not pay for it.
+
+| Map (throwaway container, no player) | Generation | Peak memory while generating | Reopened world | In sync |
+|---|---|---|---|---|
+| large | 21.6 s | 11.35 GiB | 11.6 to 11.7 GiB | yes |
+| very large | 27.3 s | 11.34 GiB | 10.74 GiB | yes |
+| huge | 41.9 s | 12.09 GiB | 11.70 GiB | yes |
 
 ```
 docker compose run --rm mpfever-server new-world --name myworld --climate temperate --size medium --seed Hello --year 1950 --towns 4
@@ -331,7 +337,7 @@ What is not validated here is left for the next pull request: this one is the ex
 Planned, in no promised order (none of it is done unless it says so):
 
 - **Creating a world with no game session to click through.** Done, experimental: `new-world` (see "A new world made by the server"), by the game's own map generator driven from MPFever's menu script, no PC with the
-  game needed. Open: the generation's memory on large maps, the GPU variant, settings of the New Game page not yet named as options (`--param KEY=N` reaches them all).
+  game needed. Open: the two largest sizes, the GPU variant, settings of the New Game page not yet named as options (`--param KEY=N` reaches them all).
 - **The optional administration page to reach every option of the dedicated server.** It exists (off by default, token, loopback port) with the console's commands. Goal: also read and change every setting of the server
   (the properties file: name, world, players, speed rules, votes, public list, relay, shutdown warning...), the game options of the world, the computer companies, the savegames and backups, the mods, the players (kick, ban)
   and the logs, with the changes that need a restart said as such and applied on request. Still off by default. Scope decided: the server's settings, the game options and the computer companies, the players
