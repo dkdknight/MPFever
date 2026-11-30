@@ -2436,7 +2436,7 @@ local function setup()
 		local s = readFile(NW.file)
 		if not s or s == "" then return nil end
 		local t = {}
-		for line in s:gmatch("[^\r\n]+") do
+		for line in s:gmatch("[^" .. string.char(13) .. string.char(10) .. "]+") do
 			local k, v = line:match("^%s*([%w%._%-]+)%s*=%s*(.-)%s*$")
 			if k then t[k] = v end
 		end
