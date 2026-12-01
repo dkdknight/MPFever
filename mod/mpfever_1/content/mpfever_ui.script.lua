@@ -1442,30 +1442,9 @@ U.shareObjModel = function()
 	return txt
 end
 
-U.shareObjNodes = function(builtin, kind, key, owned)
-	local m, M = U.shareObjM, U.shareObjMod
-	if not (m and M and kind and key) then return nil end
-	local o = M.forObject(m, kind, key, owned)
-	if not o or (not o.mine and #o.got == 0) then return nil end
-	local X2 = M.TX2
-	local function tr(pair, ...) return M.tr(T, pair, ...) end
-	local function open()
-		local f = M.form
-		for k in pairs(f) do f[k] = nil end
-		if o.mine and o.chief and #o.given == 0 then
-			f.tab, f.lot, f.lotKind = "give", key, kind
-		else
-			f.tab = "now"
-		end
-		U.openHub("f_share")
-	end
-	-- one line and one button, as the window's other settings: the page of the Hub does the rest
-	return {
-		builtin.TextView { meta = { class = "font-scale-body" }, text = tr(X2.obj_row, #o.given, #o.got) },
-		builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
-			builtin.Button { meta = { class = "secondary" }, content = builtin.TextView { text = tr(X2.obj_manage) }, onClick = open } } },
-	}
-end
+-- (0.9.8) a station's and a depot's settings for the other companies are in the object's sharing window now (the Sharing button next
+-- to Configure, see U.openShareWin); the window shows its line as text. MPFEVER_OLDSHARECOMBO=1: the list of before
+U.OLD_SHARE_COMBO = os.getenv("MPFEVER_OLDSHARECOMBO") == "1"
 
 local function installOwnerLine(react, builtin)
 	if U.ownerInstalled then return end
@@ -1481,12 +1460,6 @@ local function installOwnerLine(react, builtin)
 		local ver = react.useState(U.shareVersion or 0)
 		local rver = react.useState(U.rulesVersion or 0)
 		local pending = react.useState(nil)   -- the choice just made, until every game has applied it: { v, at }
-		local shSig = react.useState("")      -- the sharing page's text as last drawn
-		react.onStepTimer(function()
-			if not (p.shareKey or p.depotKey) then return end
-			local okS, sig = pcall(U.shareObjModel)
-			if okS and shSig:old() ~= sig then shSig:set(sig) end
-		end, 1)
 		react.onStepTimer(function()
 			local v = U.shareVersion or 0
 			if ver:old() ~= v then ver:set(v) end
@@ -1523,7 +1496,7 @@ local function installOwnerLine(react, builtin)
 			children[#children + 1] = builtin.TextView { meta = { class = "font-scale-body" }, text = T("Règles de partage désactivées par l'hôte : ouvert et gratuit pour toutes les entreprises.", "Sharing rules turned off by the host: open and free for every company.") }
 		elseif p.shareKey then
 			local rule, fee, own = U.stationRuleOf(p.shareKey, p.shareCo)
-			if rule and p.shareEdit then
+			if rule and p.shareEdit and U.OLD_SHARE_COMBO then
 				-- the owner chooses the station's setting for the other companies' vehicles (0.5.2): its company's rule (shown
 				-- in the item), open, private, or a toll per stop
 				local pd = pending:old()
@@ -1590,7 +1563,7 @@ local function installOwnerLine(react, builtin)
 				local n = tonumber(v:match("^toll:(%d+)$"))
 				return C.Tf("Ouvert, péage de %s par véhicule acheté ici et par mois pour chaque véhicule entretenu ici", "Open, a toll of %s per vehicle bought here and per month for each vehicle maintained here", money(n or 0))
 			end
-			if p.depotEdit then
+			if p.depotEdit and U.OLD_SHARE_COMBO then
 				local items = {}
 				for _, v in ipairs({ "co", "private", "open", "toll:500", "toll:1000", "toll:2000", "toll:5000", "toll:10000" }) do
 					items[#items + 1] = builtin.ComboBoxItem { value = v, content = builtin.TextView { meta = { class = "font-scale-body" }, text = label(v) } }
@@ -1615,16 +1588,6 @@ local function installOwnerLine(react, builtin)
 			if type(mn) == "number" and mn > 0 then
 				children[#children + 1] = builtin.TextView { meta = { class = "font-scale-body" },
 					text = C.Tf("Entretient %d véhicule(s) d'autres entreprises.", "Maintains %d vehicle(s) of other companies.", mn) }
-			end
-		end
-		-- the rights between companies (mpfever_feat_share.lua), for a station or a depot
-		if (p.shareKey or p.depotKey) and not (U.rules and U.rules.off) then
-			local okN, nodes = pcall(U.shareObjNodes, builtin, p.depotKey and "depot" or "station", p.depotKey or p.shareKey,
-				(p.depotKey and p.depotEdit) or (p.shareKey and p.shareEdit) or false)
-			if okN and nodes then
-				for _, n in ipairs(nodes) do children[#children + 1] = n end
-			elseif not okN then
-				log("share: the object window's rights: " .. tostring(nodes))
 			end
 		end
 		children[#children + 1] = inner
@@ -6489,6 +6452,342 @@ U.installHub = function(react, builtin)
 	end)
 end
 
+-- ---------------------------------------------------------------- the sharing window of an object
+-- One place for everything a company settles about one of its objects (a station, a depot, a line, a warehouse): the access of the
+-- other companies (a station's and a depot's own rule) and the rights it gives them (mpfever_feat_share.lua). The Sharing button is
+-- in the object's window next to Configure, drawn by the game's own action bar; this window is drawn as a page of the Hub
+-- (sections, cards, groups of toggle buttons). The company's own rules for all its objects stay in the Hub.
+U.SHARE_ICON = "::/game_mechanics/finance/icons/relation_street_track.tga"
+
+-- what an entity is for the sharing system: { entity, kind, key, label, owned } or nil (nothing to show to this player)
+U.shareTarget = function(e)
+	if type(e) ~= "number" then return nil end
+	pcall(U.shareObjModel)
+	local m, M = U.shareObjM, U.shareObjMod
+	if not (m and M and m.me) then return nil end
+	local E = C.eco and C.eco() or nil
+	local ok, kind, key = pcall(M.rt.describe, { R = R, E = E }, e)
+	if not (ok and kind and key) then return nil end
+	local owner = ownerOf(e)
+	local co = owner and U.coMap and U.coMap[owner]
+	local o = M.forObject(m, kind, key, co ~= nil and co == U.myCo)
+	if not o or (not o.mine and #o.got == 0) then return nil end
+	local label = ""
+	pcall(function()
+		local ent = e
+		if kind == "station" then ent = R.stationGroupOf(e) or e end
+		local nm = api.engine.getComponent(ent, api.type.ComponentType.NAME)
+		label = nm and tostring(nm.name or "") or ""
+	end)
+	return { entity = e, kind = kind, key = key, label = label, owned = o.mine }
+end
+
+-- the action bar's parameters with the Sharing button added (nil: nothing to add)
+U.shareBarParam = function(param)
+	if type(param) ~= "table" then return nil end
+	local ent, done = nil, false
+	local function scan(list)
+		for _, b in ipairs(list or {}) do
+			if type(b) == "table" then
+				if b.tag == "mpfever.share" then done = true end
+				local con = type(b.onClick) == "function" and U.cfgEntity and U.cfgEntity[b.onClick] or nil
+				if con then ent = ent or con
+				elseif b.tag == "entityWindow.line.manageLine" and type(b.onClick) == "function" and type(debug) == "table" and type(debug.getupvalue) == "function" then
+					for i = 1, 30 do
+						local n, v = debug.getupvalue(b.onClick, i)
+						if not n then break end
+						if n == "entityId" and type(v) == "number" then ent = ent or v end
+					end
+				end
+			end
+		end
+	end
+	scan(param.primaryButtons)
+	scan(param.secondaryButtons)
+	if done or not ent then return nil end
+	local sel = U.shareTarget(ent)
+	if not sel then return nil end
+	local np = {}
+	for k, v in pairs(param) do np[k] = v end
+	local prim = {}
+	for i, b in ipairs(param.primaryButtons or {}) do prim[i] = b end
+	prim[#prim + 1] = { description = T("Partage", "Sharing"), icon = U.SHARE_ICON, tag = "mpfever.share",
+		onClick = function() U.openShareWin(sel) end }
+	np.primaryButtons = prim
+	return np
+end
+
+-- the button, in the game's action bars (station, depot, warehouse: next to Configure; line: next to Manage Line)
+U.installShareButton = function()
+	local okE, eu = pcall(ug_require, "/gui/entity_window/entity_window_util.tl")
+	if not (okE and type(eu) == "table") or eu.__mpfShareBtn then return end
+	if eu.ActionButtonBar == nil then return end
+	eu.__mpfShareBtn = true
+	U.cfgEntity = setmetatable({}, { __mode = "k" })
+	local origCfg = eu.makeConfigureOnClickFunction
+	if type(origCfg) == "function" then
+		eu.makeConfigureOnClickFunction = function(con, ...)
+			local f = origCfg(con, ...)
+			if f ~= nil then U.cfgEntity[f] = con end
+			return f
+		end
+	end
+	local origBar = eu.ActionButtonBar
+	eu.ActionButtonBar = function(...)
+		local n = select("#", ...)
+		local args = { ... }
+		local okA, np = pcall(U.shareBarParam, args[n])
+		if okA and np then args[n] = np end
+		return origBar((table.unpack or unpack)(args, 1, n))
+	end
+	log("share: the Sharing button is added to the entity windows' action bars")
+end
+
+U.shareBump = function()
+	U.shareVer = (U.shareVer or 0) + 1
+	if U.shareKick then pcall(U.shareKick) end
+end
+U.shareViewKey = function()
+	return table.concat({ tostring(U.shareVer or 0), tostring(#(U.shareObjTxt or "")), tostring(U.rulesVersion or 0), tostring(U.ecoVersion or 0),
+		U.shareSel and tostring(U.shareSel.key) or "" }, "|")
+end
+U.openShareWin = function(sel)
+	U.shareSel, U.shareForm = sel, {}
+	U.shareBump()
+	if U.shareOpen then
+		local w = U.shareApi or defaultWindowApi()
+		if w and U.ShareWindow then pcall(function() w.moveSingletonWindowToFront(U.ShareWindow) end) end
+		return true
+	end
+	local wapi = defaultWindowApi()
+	if not (wapi and U.ShareWindow) then log("share: the sharing window cannot open"); return false end
+	local ok, err = pcall(function() wapi.addSingletonWindow(U.ShareWindow, { onClose = function() U.closeShareWin() end }) end)
+	if not ok then log("share: the sharing window did not open: " .. tostring(err)); return false end
+	U.shareOpen, U.shareApi = true, wapi
+	return true
+end
+U.closeShareWin = function()
+	local w = U.shareApi or defaultWindowApi()
+	if w and U.ShareWindow then pcall(function() w.removeAllWindows(U.ShareWindow) end) end
+	U.shareOpen = false
+end
+
+-- the window's rows, as a Hub page draws its own (sections, then cards)
+U.shareWinRows = function(K, sel)
+	local m, M = U.shareObjM, U.shareObjMod
+	local rows = {}
+	local W = K.TEXT_W
+	local o = (m and M) and M.forObject(m, sel.kind, sel.key, sel.owned) or nil
+	if not o then
+		rows[#rows + 1] = K.muted(T("Les droits entre entreprises ne sont pas disponibles ici.", "Rights between companies are not available here."), W)
+		return rows
+	end
+	local X = M.TX
+	local function tr(pair, ...) return M.tr(T, pair, ...) end
+	local function name(id) return m.names[id] or ("#" .. tostring(id)) end
+	local function req(k, t) sendLine("feat_req", { m = "share", kind = k, payload = M.encode(t) }); U.shareBump() end
+	local function choice(items, selected, onPick, key)
+		local g = K.choice(items, selected, onPick, key)
+		if g then return g end
+		local r = {}
+		for i, it in ipairs(items) do
+			if i > 1 then r[#r + 1] = K.gap(6, 1) end
+			r[#r + 1] = K.btn(it.label, it.tip, function() onPick(i) end, i == selected)
+		end
+		return K.row(r)
+	end
+	-- 1. what the other companies may do there (a station, a depot of this company)
+	if o.mine and (sel.kind == "station" or sel.kind == "depot") and not (U.rules and U.rules.off) and tostring(sel.key):sub(1, 3) ~= "id:" then
+		pcall(U.pollRules)
+		pcall(U.pollEco)
+		if sel.kind == "station" then
+			local cur = U.stationChoice(sel.key)
+			local rule = tostring(cur):find("^toll") and "toll" or cur
+			local pf = U.privateFee()
+			U.ruleBlock(K, rows, { kind = "obj-station", icon = K.ICON_STATIONS, title = T("Accès des autres entreprises", "Access of the other companies"),
+				rules = { "co", "open", "private", "toll" }, rule = rule, amount = tonumber(tostring(cur):match("^toll:(%d+)$")) or 1000,
+				amounts = U.STOP_FEES, amountLabel = T("Par arrêt :", "Per stop:"),
+				labels = { co = T("Règle de l'entreprise", "Company rule"), open = T("Ouverte", "Open"), private = T("Privée", "Private"), toll = T("Péage", "Toll") },
+				texts = {
+					co = T("Suit la règle de l'entreprise pour ses gares, réglée dans le Hub.", "Follows the company's rule for its stations, set in the Hub."),
+					open = T("Les autres entreprises peuvent s'y arrêter sans péage.", "The other companies may stop here without a toll."),
+					private = pf and C.Tf("Les autres entreprises ne peuvent pas l'ajouter à leurs lignes ; celles qui s'y arrêtent déjà paient %s par arrêt.",
+						"The other companies cannot add it to their lines; those already stopping here pay %s per stop.", money(pf))
+						or T("Les autres entreprises ne peuvent pas s'arrêter ici.", "The other companies cannot stop here."),
+					toll = T("Leurs véhicules paient ce montant à chaque arrêt ici ; vos lignes s'y arrêtent gratuitement.", "Their vehicles pay this at every stop here; your own lines stop for free."),
+				},
+				send = function(r, amt) sendShare(sel.key, r, r == "toll" and amt or 0) end })
+		else
+			local d = U.eco and U.eco.depots and U.eco.depots[sel.key]
+			local rule = d and d.rule or "co"
+			local amount = d and tonumber(d.toll) or 1000
+			if amount <= 0 then amount = 1000 end
+			U.ruleBlock(K, rows, { kind = "obj-depot", icon = K.ICON_DEPOTS, title = T("Accès des autres entreprises", "Access of the other companies"),
+				rules = { "co", "open", "private", "toll" }, rule = rule, amount = amount, amounts = U.TOLLS, amountLabel = T("Par véhicule :", "Per vehicle:"),
+				labels = { co = T("Règle de l'entreprise", "Company rule"), open = T("Ouvert", "Open"), private = T("Privé", "Private"), toll = T("Péage", "Toll") },
+				texts = {
+					co = T("Suit la règle de l'entreprise pour ses dépôts, réglée dans le Hub.", "Follows the company's rule for its depots, set in the Hub."),
+					open = T("Ouvert aux autres entreprises, gratuit", "Open to the other companies, free"),
+					private = T("Privé : vos véhicules seulement", "Private: your vehicles only"),
+					toll = C.Tf("Ouvert, péage de %s par véhicule acheté ici et par mois pour chaque véhicule entretenu ici",
+						"Open, a toll of %s per vehicle bought here and per month for each vehicle maintained here", money(amount)),
+				},
+				send = function(r, amt) U.coSend("co_depot_rule", { key = sel.key, rule = r, toll = r == "toll" and amt or 0 }) end })
+		end
+	end
+	-- 2. the rights between companies on it
+	rows[#rows + 1] = K.gap(1, 12)
+	rows[#rows + 1] = K.section(K.ICON_PLAYERS, T("Droits entre entreprises", "Rights between companies"))
+	local function sentence(g, fromOwner)
+		local w = M.assetText(T, g)
+		if fromOwner then
+			return tr(g.state == "offer" and X.offer_to or X.run_given, name(g.to), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months))
+		end
+		return tr(g.state == "offer" and X.offer_from or X.run_got, name(g.owner), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months))
+	end
+	local function line(text, buttons)
+		local r = { K.muted(text, W - 190) }
+		for _, b in ipairs(buttons) do r[#r + 1] = K.gap(8, 1); r[#r + 1] = b end
+		return K.row(r)
+	end
+	local any = false
+	for _, g in ipairs(o.got) do
+		any = true
+		local id = g.id
+		local btns = {}
+		if o.chief then
+			if g.state == "offer" then
+				btns[1] = K.btn(tr(X.accept), nil, function() req("answer", { id = id, accept = true }) end, true)
+				btns[2] = K.btn(tr(X.refuse), nil, function() req("answer", { id = id, accept = false }) end)
+			else
+				btns[1] = K.btn(tr(X.give_back), nil, function() req("revoke", { id = id }) end)
+			end
+		end
+		rows[#rows + 1] = line(sentence(g, false), btns)
+	end
+	for _, g in ipairs(o.given) do
+		any = true
+		local id = g.id
+		rows[#rows + 1] = line(sentence(g, true), o.chief and { K.btn(tr(X.cancel), nil, function() req("revoke", { id = id }) end) } or {})
+	end
+	if not any then rows[#rows + 1] = K.muted(tr(X.none), W) end
+	-- 3. give one
+	if o.mine and o.chief and #o.others > 0 then
+		rows[#rows + 1] = K.gap(1, 12)
+		rows[#rows + 1] = K.section(K.ICON_PLAYERS, tr(X.new))
+		local fs = U.shareForm or {}
+		U.shareForm = fs
+		local to = fs.to
+		local okTo = false
+		for _, c in ipairs(o.others) do if c.id == to then okTo = true end end
+		if not okTo then to = o.others[1].id end
+		local presets = {}
+		for i = 1, #o.rights do presets[#presets + 1] = o.rights:sub(1, i) end
+		local rights = fs.rights
+		local okR = false
+		for _, r in ipairs(presets) do if r == rights then okR = true end end
+		if not okR then rights = "u" end
+		local rent = tonumber(fs.rent) or 0
+		local months = tonumber(fs.months) or 0
+		local function indexOf(list, v) for i, x in ipairs(list) do if x == v then return i end end return nil end
+		local function set(k, v) fs[k] = v; U.shareBump() end
+		-- the company
+		rows[#rows + 1] = K.muted(tr(X.to_co, name(to)), W)
+		local items, ids = {}, {}
+		for i, c in ipairs(o.others) do items[i] = { label = c.name }; ids[i] = c.id end
+		rows[#rows + 1] = choice(items, indexOf(ids, to), function(i) set("to", ids[i]) end, "share-to")
+		-- the rights
+		rows[#rows + 1] = K.gap(1, 4)
+		rows[#rows + 1] = K.muted(tr(X.rights, M.rightsText(T, rights)), W)
+		items = {}
+		for i, r in ipairs(presets) do items[i] = { label = M.rightsText(T, r) } end
+		rows[#rows + 1] = choice(items, indexOf(presets, rights), function(i) set("rights", presets[i]) end, "share-rights")
+		-- the rent
+		rows[#rows + 1] = K.gap(1, 4)
+		rows[#rows + 1] = K.muted(rent > 0 and tr(X.rent, M.money(rent)) or tr(X.rent_free), W)
+		local rents = { 0, 1000, 5000, 10000, 50000, 100000 }
+		items = {}
+		for i, v in ipairs(rents) do items[i] = { label = v == 0 and tr(X.free) or M.money(v) } end
+		rows[#rows + 1] = choice(items, indexOf(rents, rent), function(i) set("rent", rents[i]) end, "share-rent")
+		-- the length
+		rows[#rows + 1] = K.gap(1, 4)
+		rows[#rows + 1] = K.muted(tr(X.length, M.lengthText(T, months)), W)
+		items = {}
+		for i, v in ipairs(M.MONTHS) do items[i] = { label = M.lengthText(T, v) } end
+		rows[#rows + 1] = choice(items, indexOf(M.MONTHS, months), function(i) set("months", M.MONTHS[i]) end, "share-months")
+		rows[#rows + 1] = K.gap(1, 8)
+		rows[#rows + 1] = K.row { K.btn(tr(X.propose), nil, function()
+			req("offer", { to = to, kind = sel.kind, key = sel.key, rights = rights, rent = rent, months = months })
+			U.shareForm = {}
+		end, true) }
+	end
+	return rows
+end
+
+-- the window's content: the rows in the Hub's measures (the kit's widths, section, gap and card swapped while it draws), then the cards
+U.shareWinContent = function(K)
+	local builtin = K.builtin
+	local sel = U.shareSel
+	if not sel then return K.text(T("Rien à afficher.", "Nothing to show."), nil, nil, 400) end
+	local inner = 620
+	local saved = {}
+	for _, k in ipairs(U.HUB_KIT_KEYS) do saved[k] = K[k] end
+	local sec, gap, card = K.section, K.gap, K.card
+	local marks = {}
+	K.WIN_W, K.BODY_H, K.INNER_W, K.TEXT_W, K.CARD_W, K.CARD_TEXT_W = inner + 40, 700, inner, inner - 40, inner, inner - 64
+	K.section = function(...) local n = sec(...); marks[n] = "title"; return n end
+	K.gap = function(w, h)
+		if K.game and w == 1 and (tonumber(h) or 0) > K.SPACE then h = K.SPACE end
+		local n = gap(w, h); marks[n] = "gap"; return n
+	end
+	K.card = function(...) local n = card(...); marks[n] = "card"; return n end
+	U.hubDrawing, U.hubMarks = true, marks
+	local ok, rows = pcall(U.shareWinRows, K, sel)
+	local okC, carded = false, nil
+	if ok then okC, carded = pcall(U.hubCards, K, rows, marks, inner) end
+	U.hubDrawing, U.hubMarks = nil, nil
+	for _, k in ipairs(U.HUB_KIT_KEYS) do K[k] = saved[k] end
+	if not ok then error(rows) end
+	if not okC then error(carded) end
+	return builtin.Component { meta = { styleSheet = K.style { size = { inner + 22, -1 } } }, layout = K.col(carded) }
+end
+
+U.installShareWin = function(react, builtin)
+	local K = U.kit
+	U.ShareWindow = react.RegisterWrapperRecipe("MPFeverShareWindow", builtin.Window, function(wp)
+		local view = react.useState(U.shareViewKey())
+		react.onStepTimer(function()
+			pcall(U.shareObjModel)
+			local k = U.shareViewKey()
+			if view:old() ~= k then view:set(k) end
+		end, 0.5)
+		U.shareKick = function()
+			local k = U.shareViewKey()
+			if view:old() ~= k then view:set(k) end
+		end
+		react.onUnmount(function() U.shareOpen = false; U.shareKick = nil end)
+		local okC, content = pcall(U.shareWinContent, K)
+		if not okC then
+			if U.shareDrawFailed ~= tostring(content) then U.shareDrawFailed = tostring(content); log("share: the sharing window not drawn: " .. tostring(content)) end
+			content = builtin.Component { meta = { styleSheet = K.style { size = { 600, -1 } } },
+				layout = K.col { K.text(T("La fenêtre n'a pas pu être affichée (voir ui_mod.log).", "The window could not be drawn (see ui_mod.log)."), nil, "error", 560) } }
+		end
+		local sel = U.shareSel
+		local what = sel and (sel.label ~= "" and sel.label or nil) or nil
+		return builtin.Window {
+			title = T("Partage", "Sharing") .. (what and (" – " .. what) or ""),
+			id = "window.mpfever.share",
+			initialX = 0.3,
+			initialY = 0.2,
+			movable = true,
+			closable = true,
+			pinnable = false,
+			onClose = wp.onClose,
+			content = K.padded(content),
+		}
+	end)
+end
+
 -- ---------------------------------------------------------------- MPFever's icon in the game's bottom bar
 -- A plugin of the game's ::GameBarInfoDisplayExtension (the row of Earnings and Transported; mpfever_bar.res.lua): a disc in the
 -- session's colour (U.barState) and « MPFever », with the number of unread chat messages; a click opens or closes the window.
@@ -6712,6 +7011,8 @@ local function installSession(react, builtin)
 	if U.newWindow and U.hubOn() then
 		local okH, errH = pcall(U.installHub, react, builtin)
 		log("session: " .. (okH and "the Hub installed (the small window is a quick view)" or ("the Hub not installed: " .. tostring(errH))))
+		local okS, errS = pcall(U.installShareWin, react, builtin)
+		if not okS then log("share: the sharing window not installed: " .. tostring(errS)) end
 	else
 		log("session: no Hub" .. (U.hubOff and " (MPFEVER_HUB=0)" or ""))
 	end
@@ -7645,6 +7946,7 @@ local function tick(pendingState)
 	end
 	-- (0.6: also for the « Built by » line of the game option builtby, with one company for everybody too, see U.featBuiltBy)
 	if (U.coMap or U.featWantsOwnerLine()) and not U.ownerInstalled and U.react and U.builtin then
+		pcall(U.installShareButton)
 		local oko, erro = pcall(installOwnerLine, U.react, U.builtin)
 		if not oko then log("companies: owner line not installed: " .. tostring(erro)) end
 	end
