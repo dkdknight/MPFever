@@ -19619,7 +19619,8 @@ H.ownertest = function(from, p)
 		local function poll()
 			local ok, d = pcall(s.done)
 			if ok and d then return nextStep() end
-			if G.frames - since > 2400 then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within 40 s"); return nextStep() end
+			local limit = s.what == "stay open" and (tonumber(os.getenv("MPFEVER_OWNERWATCH")) or 0) + 1200 or 2400
+			if G.frames - since > limit then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within 40 s"); return nextStep() end
 			G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
 		end
 		G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
