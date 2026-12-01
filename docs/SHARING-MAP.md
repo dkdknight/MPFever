@@ -178,3 +178,17 @@ What the debugging taught (for the next change in this area):
 - Roles: the chief and the team leads (`st.feat.perms.lead[key] == company id`, named by the chief in the Team page) give, answer and
   take back grants for their company (`mayAct`). No new right letter: a lead is the existing role.
 - Tests: `tests/test_feat_share.py` (registry copy, revoke, leads). Not run in game.
+
+### In game, two games on one PC (2026-12-01, scenario `ownertest`, `MPFEVER_OWNERGRANT=3|2`)
+
+The host's company is made private (every station, every depot), the client's company then copies a host line and buys a vehicle at a
+host depot.
+
+| | no grant (3) | `u` on every stop and on the depot (2) |
+|---|---|---|
+| line through the host's stops | refused ("private") | created (lines 7 -> 8) |
+| vehicle bought at the host's depot | refused | bought (vehicles 21 -> 22) |
+| the two games | in sync | in sync, nothing refused |
+
+The host's stops include street stops (key `e:...`) and industries' stations; each is its own `station` lot and needs its own grant.
+Not run in game: the team leads (offline test only), a warehouse's `u` right.

@@ -19470,6 +19470,7 @@ H.ownertest = function(from, p)
 			targets.line = (ownedBy(v, "LINE"))[1]
 			targets.station = constructionsOf(v, "stations")[1]
 			targets.depot = constructionsOf(v, "depots")[1]
+			targets.stations = ownedBy(v, "STATION_GROUP")
 			note("targets: vehicle " .. tostring(targets.veh) .. ", line " .. tostring(targets.line) .. ", station " .. tostring(targets.station) .. " '" .. nameOf(targets.station or -1)
 				.. "', depot " .. tostring(targets.depot))
 		end, function() return true end)
@@ -19490,9 +19491,30 @@ H.ownertest = function(from, p)
 		for _, g in ipairs((GS() or {}).grants or {}) do if g.state == "active" then n = n + 1 end end
 		return n
 	end
-	if grantMode == "1" and SH then
+	local useMode = grantMode == "2" or grantMode == "3"
+	if useMode and C.ROLE == "host" then
+		-- (the use right: the host's company is private for the other companies, its stations and its depots)
+		step("make everything private", function()
+				uiRequest("makeScriptingSendEventCmd", { n = 4, [1] = "mpfever", [2] = "mpfever", [3] = "co_stop_rule", [4] = { rule = "private" } })
+				uiRequest("makeScriptingSendEventCmd", { n = 4, [1] = "mpfever", [2] = "mpfever", [3] = "co_depot_default", [4] = { rule = "private", toll = 0 } })
+				note("host: the company's stations and depots are private")
+			end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 240 end end)())
+	end
+	if (grantMode == "1" or grantMode == "2") and SH then
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
-		if C.ROLE == "host" then
+		if C.ROLE == "host" and grantMode == "2" then
+			step("give the use right", function()
+					local other = otherCo()
+					local function give(kind, e)
+						local k, key = SH.rt.describe({ R = R, E = C.eco() }, e or -1)
+						if k ~= kind or not other then return note("cannot give: " .. tostring(kind) .. " " .. tostring(e) .. " is " .. tostring(k)) end
+						note("host gives u on " .. kind .. " '" .. tostring(key) .. "' to company " .. other.id)
+						gReq("offer", { to = other.id, kind = kind, key = key, rights = "u", rent = 0, months = 0 })
+					end
+					for _, e in ipairs(targets.stations or {}) do give("station", e) end
+					give("depot", targets.depot)
+				end, function() return activeGrants() == #(targets.stations or {}) + 1 end)
+		elseif C.ROLE == "host" then
 			step("give the rights", function()
 					local other = otherCo()
 					local function give(kind, e, rights)
@@ -19511,14 +19533,35 @@ H.ownertest = function(from, p)
 				for _, g in ipairs((GS() or {}).grants or {}) do
 					if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
 				end
-				if activeGrants() == 3 then note("client: the three rights are active"); return true end
+				local want = grantMode == "2" and #(targets.stations or {}) + 1 or 3
+				if activeGrants() == want then note("client: the " .. want .. " rights are active"); return true end
 				return false
 			end)
 		end
 	elseif grantMode == "0" then
 		note(C.ROLE .. ": the option 'grants' is on, nothing given")
 	end
-	if C.ROLE == "client" then
+	if C.ROLE == "client" and useMode then
+		local lines0, veh0 = 0, 0
+		step("the host's rules are in", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 900 end end)())
+		step("a line through the host's private stations", function()
+				local lc = targets.line and api.engine.getComponent(targets.line, api.type.ComponentType.LINE)
+				if not lc then return note("no line to copy") end
+				lines0 = #R.entitiesWith("LINE")
+				uiRequest("makeLineCreateCmd", { n = 4, [1] = "OT line", [2] = C.marshal(api.type.Vec3f.new(0.9, 0.2, 0.1)),
+					[3] = api.engine.util.getPlayer(), [4] = C.marshal(lc) })
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 400 then
+				note("line through the host's private stations: lines " .. lines0 .. " -> " .. #R.entitiesWith("LINE")); return true end end end)())
+		step("a vehicle bought at the host's private depot", function()
+				local tv = targets.veh and api.engine.getComponent(targets.veh, api.type.ComponentType.TRANSPORT_VEHICLE)
+				if not (tv and type(tv.depot) == "number") then return note("no vehicle to copy") end
+				veh0 = #R.entitiesWith("TRANSPORT_VEHICLE")
+				uiRequest("makeVehicleBuyCmd", { n = 3, [1] = api.engine.util.getPlayer(), [2] = tv.depot, [3] = C.marshal(tv.transportVehicleConfig) })
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 400 then
+				note("vehicle bought at the host's private depot: vehicles " .. veh0 .. " -> " .. #R.entitiesWith("TRANSPORT_VEHICLE")); return true end end end)())
+	elseif C.ROLE == "client" then
 		step("sell the host's vehicle", function()
 				if not targets.veh then return note("no vehicle to try") end
 				uiRequest("makeVehicleSellCmd", { n = 1, [1] = { targets.veh } })
