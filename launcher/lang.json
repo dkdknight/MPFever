@@ -26638,18 +26638,18 @@
       "zh-CN": "共享",
       "zh-TW": "共享"
     },
-    "Only the company's chief gives, accepts or takes back a right.": {
-      "de": "Nur der Chef des Unternehmens gibt ein Recht, nimmt es an oder nimmt es zurück.",
-      "es": "Solo el jefe de la empresa da, acepta o retira un derecho.",
-      "it": "Solo il capo dell'azienda concede, accetta o ritira un diritto.",
-      "nl": "Alleen de baas van het bedrijf geeft, accepteert of trekt een recht in.",
-      "pl": "Tylko szef firmy daje, przyjmuje lub cofa prawo.",
-      "pt-BR": "Somente o chefe da empresa concede, aceita ou retira um direito.",
-      "ru": "Только глава компании даёт, принимает или забирает право.",
-      "ja": "権利を与える・受け入れる・取り戻せるのは、会社の代表だけです。",
-      "ko": "권한을 주거나 받거나 회수할 수 있는 사람은 회사 대표뿐입니다.",
-      "zh-CN": "只有公司负责人可以授予、接受或收回权利。",
-      "zh-TW": "只有公司負責人可以授予、接受或收回權利。"
+    "Only the company's chief and its team leads give, accept or take back a right.": {
+      "de": "Nur der Chef des Unternehmens und seine Teamleiter geben ein Recht, nehmen es an oder nehmen es zurück.",
+      "es": "Solo el jefe de la empresa y sus jefes de equipo dan, aceptan o retiran un derecho.",
+      "it": "Solo il capo dell'azienda e i suoi capisquadra concedono, accettano o ritirano un diritto.",
+      "nl": "Alleen de baas van het bedrijf en zijn teamleiders geven, accepteren of trekken een recht in.",
+      "pl": "Tylko szef firmy i jego liderzy zespołu dają, przyjmują lub cofają prawo.",
+      "pt-BR": "Somente o chefe da empresa e seus líderes de equipe concedem, aceitam ou retiram um direito.",
+      "ru": "Только глава компании и его руководители команд дают, принимают или забирают право.",
+      "ja": "権利を与える・受け入れる・取り戻せるのは、会社の代表とそのチームリーダーだけです。",
+      "ko": "권한을 주거나 받거나 회수할 수 있는 사람은 회사 대표와 팀장뿐입니다.",
+      "zh-CN": "只有公司负责人及其团队负责人可以授予、接受或收回权利。",
+      "zh-TW": "只有公司負責人及其團隊負責人可以授予、接受或收回權利。"
     },
     "Rights between companies need a game with one company per player.": {
       "de": "Rechte zwischen Unternehmen brauchen ein Spiel mit einem Unternehmen pro Spieler.",

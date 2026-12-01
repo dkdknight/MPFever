@@ -223,6 +223,18 @@ check(run(A, "return may('makeVehicleSetLineCmd', 2, 500, 2, 1) and may('makeLin
 check(run(A, "return may('makeEntitySetColorCmd', 1, 500, 2, 1)") is True, "the line may be recoloured (m)")
 check(run(A, "return may('makeVehicleSetLineCmd', 2, 500, 3, 1) == false") is True, "not by the warehouse's grantee")
 check(run(A, "return M.allowsRemove(st, ENV, 503 + OFF, 3, 1) == false and M.has(st, 1, 3, 'warehouse', 'W:wh@4,4', 'u')") is True, "the warehouse: use only, no build")
+
+print("the use right in the registry (the stations' and depots' rules read it)")
+check(run(A, "return st.co.useGrants ~= nil and st.co.useGrants['depot|D:truck@9,9']['2'] == true and st.co.useGrants['warehouse|W:wh@4,4']['3'] == true") is True, "the active grants with 'u' are copied into the registry")
+check(run(A, "return st.co.useGrants['line|L:Coal|a;b'] == nil") is True, "a line is not in it")
+same("the registry's copy")
+both('ev("f_share_offer", { to = 2, kind = "station", key = "c:mine@1,1#0", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })')
+check(run(A, "return st.co.useGrants['station|c:mine@1,1#0'] == nil") is True, "an offer not accepted gives nothing")
+both('ev("f_share_answer", { id = 4, accept = true, mpfCo = 2, mpfFrom = "Bob" })')
+check(run(A, "return st.co.useGrants['station|c:mine@1,1#0']['2'] == true") is True, "accepted: the station is in it")
+both('ev("f_share_revoke", { id = 4, mpfCo = 1, mpfFrom = "Host" })')
+check(run(A, "return st.co.useGrants['station|c:mine@1,1#0'] == nil") is True, "taken back: it is gone")
+same("after taking the station back")
 same("lines and warehouse")
 
 print("the rent, the length")
@@ -249,10 +261,10 @@ both('ev("f_share_revoke", { id = 3, mpfCo = 3, mpfFrom = "Carl" })')
 check(run(A, "return grants() == 0") is True, "the grantee's chief gives it back")
 both('''
 ev("f_share_offer", { to = 2, kind = "station", key = "c:mine@1,1#0", rights = "m", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
-ev("f_share_revoke", { id = 4, mpfCo = 2, mpfFrom = "Bob" })
+ev("f_share_revoke", { id = 5, mpfCo = 2, mpfFrom = "Bob" })
 ''')
 check(run(A, "return grants() == 1") is True, "the grantee cannot cancel an offer it did not take")
-both('ev("f_share_revoke", { id = 4, mpfCo = 1, mpfFrom = "Host" })')
+both('ev("f_share_revoke", { id = 5, mpfCo = 1, mpfFrom = "Host" })')
 check(run(A, "return grants() == 0") is True, "the owner takes its offer back")
 
 print("an offer that expires, an asset or a company gone")
@@ -321,6 +333,23 @@ return sent == false and #SENT == 0 and #CHAT == 1
 ''') is True, "a member who is not the chief sends nothing and is told why")
 check(run(A, 'LANG = "fr"; local t = M.assetText(GENV.T, { kind = "depot", label = "Garage" }) .. "/" .. M.rightsText(GENV.T, "ub") .. "/" .. M.rentText(GENV.T, 0); LANG = "en"; return t') == "dépôt « Garage »/utiliser, démolir/gratuit",
       "the texts in French")
+
+print("team leads (named by the chief in the team permissions) act for their company")
+both('''
+st.feat.perms = { lead = { dan = 2 } }
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+sync(); M.sync(st, ENV)
+LA = ev("f_share_offer", { to = 3, kind = "station", key = "c:mill@5,5#0", rights = "u", rent = 0, months = 0, mpfCo = 2, mpfFrom = "Dan#2" })   -- a lead of company 2
+LB = ev("f_share_offer", { to = 3, kind = "station", key = "c:mine@1,1#0", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Dan#2" })   -- a lead of another company
+''')
+check(run(A, "return LA == true and not LB and grants() == 1") is True, "a team lead offers for its own company only")
+both('LGID = S().grants[1].id; ev("f_share_answer", { id = LGID, accept = true, mpfCo = 3, mpfFrom = "Carl" })')
+check(run(A, "return S().grants[1].state == 'active' and st.co.useGrants['station|c:mill@5,5#0']['3'] == true") is True, "the grantee's chief accepts")
+both('ev("f_share_revoke", { id = LGID, mpfCo = 2, mpfFrom = "Eve#4" })')
+check(run(A, "return grants() == 1") is True, "a player who is neither chief nor lead cannot take it back")
+both('ev("f_share_revoke", { id = LGID, mpfCo = 2, mpfFrom = "Dan#2" })')
+check(run(A, "return grants() == 0 and st.co.useGrants == nil") is True, "a team lead takes it back")
+same("after the team lead's grant")
 
 print()
 if failures:

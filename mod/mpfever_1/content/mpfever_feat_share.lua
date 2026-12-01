@@ -10,7 +10,7 @@
 --           b build   demolish or replace the construction (a station, a depot, a warehouse)
 --   rent    dollars a month the grantee pays the owner while the grant runs (0 = free)
 --   months  0 = until it is taken back, else that many game months
--- Only the chief of the owner offers and takes back; only the chief of the grantee accepts, or gives the grant back.
+-- Only the chief (or a team lead the chief named, see mpfever_feat_perms.lua) of the owner offers and takes back; only the same of the grantee accepts, or gives the grant back.
 --
 -- Events (sent by a game's GUI half; the bridge adds param.mpfCo, the sender's company, and param.mpfFrom, the sender's name):
 --   f_share_offer   {to, kind, key, rights, rent, months}   the owner's chief offers a grant to company `to`
@@ -90,6 +90,16 @@ end
 -- a company that may give or receive: playing (not bankrupt, merged or empty) and not a computer company
 local function playing(c) return c ~= nil and not c.gone and not isAi(c) end
 M.playing, M.chief, M.keyOf = playing, chief, keyOf
+
+-- who acts for a company: its chief, and the team leads its chief named (mpfever_feat_perms.lua: st.feat.perms.lead[key] = the
+-- company's id). The same answer on every game, read from the saved state.
+local function mayAct(st, c, key)
+	if not c or not key then return false end
+	if chief(c) == key then return true end
+	local f = type(st) == "table" and type(st.feat) == "table" and st.feat.perms or nil
+	return type(f) == "table" and type(f.lead) == "table" and f.lead[key] == c.id or false
+end
+M.mayAct = mayAct
 
 local function int(x)
 	local n = tonumber(x)
@@ -254,7 +264,7 @@ function M.allowsRemove(st, env, e, actor, owner)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------- the events
-function M.event(st, name, param, env)
+local function eventImpl(st, name, param, env)
 	if not M.EVENTS[name] then return false end
 	param = type(param) == "table" and param or {}
 	local function refuse(why)
@@ -269,7 +279,7 @@ function M.event(st, name, param, env)
 	local s = peek(st)
 	if name == "f_share_offer" then
 		if not playing(mine) then return refuse("company " .. tostring(param.mpfCo) .. " may not give rights") end
-		if chief(mine) ~= key then return refuse("not the chief of company " .. mine.id) end
+		if not mayAct(st, mine, key) then return refuse("not the chief nor a team lead of company " .. mine.id) end
 		local to = findCo(reg, int(param.to))
 		if not playing(to) or to.id == mine.id then return refuse("company " .. tostring(param.to)) end
 		local kind, akey = tostring(param.kind), param.key
@@ -301,7 +311,7 @@ function M.event(st, name, param, env)
 	if not g then return refuse("no grant " .. tostring(param.id)) end
 	if name == "f_share_answer" then
 		if g.state ~= "offer" then return refuse("grant " .. g.id .. " is not an offer") end
-		if not (mine and mine.id == g.to and playing(mine) and chief(mine) == key) then return refuse("not the chief of the grantee") end
+		if not (mine and mine.id == g.to and playing(mine) and mayAct(st, mine, key)) then return refuse("not the chief nor a team lead of the grantee") end
 		if not param.accept then
 			table.remove(s.grants, i)
 			news(s, { kind = "refused", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
@@ -326,8 +336,8 @@ function M.event(st, name, param, env)
 		return true
 	end
 	-- f_share_revoke: the owner's chief takes an offer or a grant back; the grantee's chief gives a running grant back
-	local byOwner = mine and mine.id == g.owner and chief(mine) == key
-	local byGrantee = mine and mine.id == g.to and chief(mine) == key and g.state == "active"
+	local byOwner = mine and mine.id == g.owner and mayAct(st, mine, key)
+	local byGrantee = mine and mine.id == g.to and mayAct(st, mine, key) and g.state == "active"
 	if not (byOwner or byGrantee) then return refuse("not the chief of a company of the grant") end
 	table.remove(s.grants, i)
 	news(s, { kind = g.state == "offer" and "cancelled" or (byOwner and "revoked" or "given_back"), owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
@@ -335,9 +345,37 @@ function M.event(st, name, param, env)
 	return true
 end
 
+-- The grants that let a company use another company's station or depot (the right "u"), copied into the registry as
+-- reg.useGrants[kind .. "|" .. key][company] = true. mpfever_eco.lua reads them (E.useGranted): a station or depot the company was
+-- given the use of is open and free for it, whatever its rule. Rebuilt after every event and every month, so the same on every game.
+local function sync(st, env)
+	local reg = env and env.co
+	if type(reg) ~= "table" then return end
+	local s = peek(st)
+	local out, any = {}, false
+	if s and env.on and env.on("grants") then
+		for _, g in ipairs(s.grants or {}) do
+			if g.state == "active" and g.rights:find("u", 1, true) and (g.kind == "station" or g.kind == "depot" or g.kind == "warehouse") then
+				local k = g.kind .. "|" .. tostring(g.key)
+				out[k] = out[k] or {}
+				out[k][tostring(g.to)] = true
+				any = true
+			end
+		end
+	end
+	reg.useGrants = any and out or nil
+end
+M.sync = sync
+
+function M.event(st, name, param, env)
+	local ok = eventImpl(st, name, param, env)
+	if ok then sync(st, env) end
+	return ok
+end
+
 -- At the start of every game month, on every game: the rents of the running grants (the grantee pays the owner), the ones that
 -- reached their length, the offers not answered, and everything that involves a company gone or an asset that is no more.
-function M.month(st, env)
+local function monthImpl(st, env)
 	if env.mode ~= "separate" or not env.on("grants") then return end
 	local s = peek(st)
 	if not (s and #s.grants > 0) then return end
@@ -379,8 +417,13 @@ function M.month(st, env)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------- texts
+function M.month(st, env)
+	monthImpl(st, env)
+	sync(st, env)
+end
+
 M.TX = {
-	only_chief = { "Seul le chef de l'entreprise donne, accepte ou reprend un droit.", "Only the company's chief gives, accepts or takes back a right." },
+	only_chief = { "Seuls le chef de l'entreprise et ses chefs d'équipe donnent, acceptent ou reprennent un droit.", "Only the company's chief and its team leads give, accept or take back a right." },
 	only_separate = { "Les droits entre entreprises demandent une partie « une entreprise par joueur ».", "Rights between companies need a game with one company per player." },
 	no_company = { "Votre entreprise arrive dans un instant.", "Your company is arriving in a moment." },
 	no_other = { "Aucune autre entreprise de joueur dans cette partie.", "No other player's company in this game." },
@@ -545,7 +588,7 @@ end
 -- the window's file (M.FILE): what this player's company can do and sees
 local function windowFile(st, s, reg, env)
 	local mine = findCo(reg, tonumber(env.myCo))
-	local isChief = mine ~= nil and chief(mine) == keyOf(env.me)
+	local isChief = mine ~= nil and mayAct(st, mine, keyOf(env.me))
 	local L = { "me\t" .. tostring(mine and mine.id or 0) .. "\t" .. (isChief and 1 or 0) }
 	local names = {}
 	for _, c in ipairs(reg.list or {}) do
@@ -604,7 +647,7 @@ function M.request(kind, payload, st, env)
 	if not (type(reg) == "table" and reg.mode == "separate") or not env.on("grants") then return false end
 	local T = M.T(env)
 	local mine = findCo(reg, tonumber(env.myCo))
-	if not (mine and chief(mine) == keyOf(env.me)) then
+	if not (mine and mayAct(st, mine, keyOf(env.me))) then
 		env.chat(T(M.TX.only_chief[1], M.TX.only_chief[2]))
 		return false
 	end

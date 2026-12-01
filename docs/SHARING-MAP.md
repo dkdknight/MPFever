@@ -166,3 +166,15 @@ What the debugging taught (for the next change in this area):
   simulation's and the frame's state in the interface's.
 - An autotest that needs options for more than ~25 s must set `G.featTestOpts` (as the other scenarios do), or the session's own
   options (none) come back and turn them off.
+
+## 14. Use right in the access rules, and roles (second round)
+
+- `mpfever_feat_share.lua` `sync` copies the running grants with the right `u` on a station, depot or warehouse into
+  `reg.useGrants["<kind>|<key>"][<company>]` after every event and every month (the same on every game, saved with the registry).
+- `mpfever_eco.lua` `E.useGranted(reg, kind, key, co)`: `E.stopFee` returns no fee, `E.depotUse` allows with no toll, and the bridge's
+  line check (`makeLineCreateCmd` / `makeLineUpdateCmd`) no longer calls a granted station private.
+- Not covered: a warehouse is matched by the key of its station group, which `E.warehouseKey` does not give: its `u` right is stored
+  but only helps if the two keys agree (to check in game with the Drive-in Warehouses mod). Tracks have no grant kind.
+- Roles: the chief and the team leads (`st.feat.perms.lead[key] == company id`, named by the chief in the Team page) give, answer and
+  take back grants for their company (`mayAct`). No new right letter: a lead is the existing role.
+- Tests: `tests/test_feat_share.py` (registry copy, revoke, leads). Not run in game.

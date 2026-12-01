@@ -1525,6 +1525,7 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 						local key = R.sgKey(sg)
 						local private
 						if eco then private = eco.stationRule(R.CO, key, owner) == "private" else private = C.shareFee(R.CO.shares, key) <= 0 end
+						if private and eco and eco.useGranted and eco.useGranted(R.CO, "station", key, a.co) then private = false end
 						if private then blocked = sg break end
 					end
 				end
