@@ -26755,6 +26755,32 @@
       "zh-CN": "租金：免费",
       "zh-TW": "租金：免費"
     },
+    "Rights between companies: %s given, %s received": {
+      "de": "Rechte zwischen Unternehmen: %s gegeben, %s erhalten",
+      "es": "Derechos entre empresas: %s dados, %s recibidos",
+      "it": "Diritti tra aziende: %s concessi, %s ricevuti",
+      "nl": "Rechten tussen bedrijven: %s gegeven, %s ontvangen",
+      "pl": "Prawa między firmami: %s udzielonych, %s otrzymanych",
+      "pt-BR": "Direitos entre empresas: %s concedidos, %s recebidos",
+      "ru": "Права между компаниями: выдано %s, получено %s",
+      "ja": "企業間の権利：付与 %s、受領 %s",
+      "ko": "회사 간 권한: 부여 %s, 수령 %s",
+      "zh-CN": "公司之间的权利：已授予 %s，已收到 %s",
+      "zh-TW": "公司之間的權利：已授予 %s，已收到 %s"
+    },
+    "Manage rights…": {
+      "de": "Rechte verwalten…",
+      "es": "Gestionar derechos…",
+      "it": "Gestisci diritti…",
+      "nl": "Rechten beheren…",
+      "pl": "Zarządzaj prawami…",
+      "pt-BR": "Gerenciar direitos…",
+      "ru": "Управление правами…",
+      "ja": "権利を管理…",
+      "ko": "권한 관리…",
+      "zh-CN": "管理权利…",
+      "zh-TW": "管理權利…"
+    },
     "Only the company's chief and its team leads give, accept or take back a right.": {
       "de": "Nur der Chef des Unternehmens und seine Teamleiter geben ein Recht, nehmen es an oder nehmen es zurück.",
       "es": "Solo el jefe de la empresa y sus jefes de equipo dan, aceptan o retiran un derecho.",

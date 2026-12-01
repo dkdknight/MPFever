@@ -841,6 +841,8 @@ M.TX2 = {
 	h_depots = { "Dépôts", "Depots" },
 	h_warehouses = { "Entrepôts", "Warehouses" },
 	rent_field = { "Loyer par mois, en dollars (0 = gratuit)", "Rent a month, in dollars (0 = free)" },
+	obj_row = { "Droits entre entreprises : %s donné(s), %s reçu(s)", "Rights between companies: %s given, %s received" },
+	obj_manage = { "Gérer les droits…", "Manage rights…" },
 	rent_bad = { "Tapez un loyer entre 0 et 100 millions de dollars.", "Type a rent between 0 and 100 million dollars." },
 }
 
