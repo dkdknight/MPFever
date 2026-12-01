@@ -15,6 +15,7 @@
 -- Events (sent by a game's GUI half; the bridge adds param.mpfCo, the sender's company, and param.mpfFrom, the sender's name):
 --   f_share_offer   {to, kind, key, rights, rent, months}   the owner's chief offers a grant to company `to`
 --   f_share_answer  {id, accept}                             the grantee's chief answers
+--   f_share_endanswer {id, accept}                           the grantee's chief answers the owner's request to end a grant of fixed length
 --   f_share_revoke  {id}                                     the owner's chief takes an offer or a grant back; the grantee's chief gives one back
 --
 -- The state (st.feat.share, saved with the game, plain data):
@@ -32,7 +33,7 @@ M.OPTIONS = {
 			"A company's chief can give another company, free or for a rent, the right to use, manage or demolish a line, a station, a depot or a warehouse. Without a grant, nothing that belongs to another company can be touched." },
 		modes = "separate" },
 }
-M.EVENTS = { f_share_offer = true, f_share_answer = true, f_share_revoke = true }
+M.EVENTS = { f_share_offer = true, f_share_answer = true, f_share_revoke = true, f_share_endanswer = true }
 M.TAB = { id = "share", title = { "Partages", "Sharing" } }
 
 -- the rights each kind of asset may carry
@@ -335,10 +336,33 @@ local function eventImpl(st, name, param, env)
 		env.log("share: grant " .. g.id .. " accepted by company " .. mine.id .. ", from month " .. g.start)
 		return true
 	end
+	if name == "f_share_endanswer" then
+		if g.state ~= "active" or not g.ask then return refuse("grant " .. g.id .. " has no end asked") end
+		if not (mine and mine.id == g.to and mayAct(st, mine, key)) then return refuse("not the chief nor a team lead of the grantee") end
+		if param.accept then
+			table.remove(s.grants, i)
+			news(s, { kind = "revoked", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+			env.log("share: grant " .. g.id .. " ended, company " .. mine.id .. " agrees")
+		else
+			g.ask = nil
+			news(s, { kind = "end_refused", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+			env.log("share: company " .. mine.id .. " refuses to end grant " .. g.id)
+		end
+		return true
+	end
 	-- f_share_revoke: the owner's chief takes an offer or a grant back; the grantee's chief gives a running grant back
 	local byOwner = mine and mine.id == g.owner and mayAct(st, mine, key)
 	local byGrantee = mine and mine.id == g.to and mayAct(st, mine, key) and g.state == "active"
 	if not (byOwner or byGrantee) then return refuse("not the chief of a company of the grant") end
+	-- (a grant of a fixed length binds both companies: the owner asks for its end, the grantee's chief answers; a grant until
+	-- taken back, an offer, and the grantee giving a grant back need no one's answer)
+	if byOwner and g.state == "active" and g.months > 0 then
+		if g.ask then return refuse("the end of grant " .. g.id .. " is asked already") end
+		g.ask = monthNow(env, s)
+		news(s, { kind = "end_ask", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+		env.log("share: company " .. g.owner .. " asks company " .. g.to .. " to end grant " .. g.id)
+		return true
+	end
 	table.remove(s.grants, i)
 	news(s, { kind = g.state == "offer" and "cancelled" or (byOwner and "revoked" or "given_back"), owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
 	env.log("share: grant " .. g.id .. " ended by company " .. mine.id)
@@ -397,6 +421,10 @@ local function monthImpl(st, env)
 		elseif g.state == "offer" then
 			if m - (g.mon or m) >= M.OFFER_MONTHS then drop, why = true, "expired" end
 		else
+			if g.ask and m - g.ask >= M.OFFER_MONTHS then
+				g.ask = nil
+				news(s, { kind = "end_expired", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+			end
 			if not has(owner, g.kind, g.key) then drop, why = true, "asset" end
 			-- (the month's rent first: a grant of three months pays three rents, then ends)
 			if not drop and g.rent > 0 and m > (g.start or m) then
@@ -468,6 +496,13 @@ M.TX = {
 	n_revoked = { "%s reprend ses droits à %s sur %s.", "%s takes back its rights from %s on %s." },
 	n_given_back = { "%s rend ses droits à %s sur %s.", "%s gives its rights back to %s on %s." },
 	n_changed = { "L'offre de %s sur %s n'est plus possible : le bien a changé.", "The offer from %s on %s is no longer possible: the asset changed." },
+	end_btn = { "Demander la fin", "Ask to end" },
+	end_waiting = { "Fin demandée : la réponse de %s est attendue.", "End asked: the answer of %s is awaited." },
+	end_from = { "%s demande la fin de ce droit.", "%s asks to end this right." },
+	end_yes = { "Accepter la fin", "Accept the end" },
+	n_end_ask = { "%s demande à %s la fin de son droit sur %s.", "%s asks %s to end its right on %s." },
+	n_end_refused = { "%s refuse la fin du droit de %s sur %s.", "%s refuses to end the right from %s on %s." },
+	n_end_expired = { "La demande de %s pour finir le droit de %s sur %s est restée sans réponse : le droit continue.", "The request of %s to end the right of %s on %s went unanswered: the right goes on." },
 	n_ended = { "Le droit de %s sur %s de %s prend fin.", "%s's right on %s of %s ends." },
 }
 
@@ -530,6 +565,9 @@ function M.newsText(T, n, name)
 	if k == "given_back" then return tr(X.n_given_back, name(n.to), name(n.owner), what) end
 	if k == "changed" then return tr(X.n_changed, name(n.owner), what) end
 	if k == "ended" then return tr(X.n_ended, name(n.to), what, name(n.owner)) end
+	if k == "end_ask" then return tr(X.n_end_ask, name(n.owner), name(n.to), what) end
+	if k == "end_refused" then return tr(X.n_end_refused, name(n.to), name(n.owner), what) end
+	if k == "end_expired" then return tr(X.n_end_expired, name(n.owner), name(n.to), what) end
 	return nil
 end
 
@@ -613,7 +651,7 @@ local function windowFile(st, s, reg, env)
 	for _, g in ipairs(s and s.grants or {}) do
 		if g.owner == me or g.to == me then
 			L[#L + 1] = "grant\t" .. g.id .. "\t" .. g.state .. "\t" .. g.owner .. "\t" .. g.to .. "\t" .. g.kind .. "\t" .. M.enc(g.label) .. "\t" .. g.rights
-				.. "\t" .. g.rent .. "\t" .. g.months .. "\t" .. M.enc(g.key)
+				.. "\t" .. g.rent .. "\t" .. g.months .. "\t" .. M.enc(g.key) .. "\t" .. (g.ask and "1" or "0")
 		end
 	end
 	local T = M.T(env)
@@ -659,6 +697,8 @@ function M.request(kind, payload, st, env)
 		env.send("f_share_answer", { id = tonumber(p.id), accept = yes })
 	elseif kind == "revoke" then
 		env.send("f_share_revoke", { id = tonumber(p.id) })
+	elseif kind == "endanswer" then
+		env.send("f_share_endanswer", { id = tonumber(p.id), accept = yes })
 	else
 		return false
 	end
@@ -686,7 +726,7 @@ function M.parse(lines)
 			m.lots[#m.lots + 1] = { kind = f[2], key = M.dec(f[3]), label = M.dec(f[4]) }
 		elseif k == "grant" then
 			m.grants[#m.grants + 1] = { id = tonumber(f[2]), state = f[3], owner = tonumber(f[4]), to = tonumber(f[5]), kind = f[6], label = M.dec(f[7]),
-				rights = f[8] or "", rent = tonumber(f[9]) or 0, months = tonumber(f[10]) or 0, key = f[11] and M.dec(f[11]) or "" }
+				rights = f[8] or "", rent = tonumber(f[9]) or 0, months = tonumber(f[10]) or 0, key = f[11] and M.dec(f[11]) or "", ask = f[12] == "1" }
 		elseif k == "news" then
 			m.news[#m.news + 1] = M.dec(f[2])
 		end
@@ -729,8 +769,14 @@ function M.view(m, T, f)
 			any = true
 			local w = M.assetText(T, g)
 			local key = g.state == "offer" and X.offer_to or X.run_given
-			row({ { text = tr(key, name(g.to), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) },
-				{ button = tr(X.cancel), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+			local sentence = { text = tr(key, name(g.to), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) }
+			if g.state == "active" and g.months > 0 and g.ask then
+				row({ sentence }); text(tr(X.end_waiting, name(g.to)))
+			elseif g.state == "active" and g.months > 0 then
+				row({ sentence, { button = tr(X.end_btn), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+			else
+				row({ sentence, { button = tr(X.cancel), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+			end
 		end
 	end
 	if not any then text(tr(X.none)) end
@@ -745,8 +791,14 @@ function M.view(m, T, f)
 					{ button = tr(X.accept), req = { "answer", M.encode({ id = g.id, accept = true }) }, off = off },
 					{ button = tr(X.refuse), req = { "answer", M.encode({ id = g.id, accept = false }) }, off = off } })
 			else
-				row({ { text = tr(X.run_got, name(g.owner), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) },
-					{ button = tr(X.give_back), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+				local sentence = { text = tr(X.run_got, name(g.owner), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) }
+				if g.ask then
+					row({ sentence }); text(tr(X.end_from, name(g.owner)))
+					row({ { button = tr(X.end_yes), req = { "endanswer", M.encode({ id = g.id, accept = true }) }, off = off },
+						{ button = tr(X.refuse), req = { "endanswer", M.encode({ id = g.id, accept = false }) }, off = off } })
+				else
+					row({ sentence, { button = tr(X.give_back), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+				end
 			end
 		end
 	end
@@ -874,6 +926,10 @@ function M.uiRich(u, m, T)
 				if g.state == "offer" then
 					kids[#kids + 1] = u.row({ u.button(tr(X.accept), function() req("answer", { id = gid, accept = true }) end, true, not off),
 						u.button(tr(X.refuse), function() req("answer", { id = gid, accept = false }) end, false, not off) })
+				elseif g.ask then
+					kids[#kids + 1] = u.muted(tr(X.end_from, name(g.owner)))
+					kids[#kids + 1] = u.row({ u.button(tr(X.end_yes), function() req("endanswer", { id = gid, accept = true }) end, true, not off),
+						u.button(tr(X.refuse), function() req("endanswer", { id = gid, accept = false }) end, false, not off) })
 				else
 					kids[#kids + 1] = u.row({ u.button(tr(X.give_back), function() req("revoke", { id = gid }) end, false, not off) })
 				end
@@ -890,7 +946,8 @@ function M.uiRich(u, m, T)
 				local gid = g.id
 				u.add(u.card(M.assetText(T, g), {
 					u.text(tr(g.state == "offer" and X.offer_to or X.run_given, name(g.to), M.rightsText(T, g.rights), M.assetText(T, g), M.rentText(T, g.rent), M.lengthText(T, g.months))),
-					u.row({ u.button(tr(X.cancel), function() req("revoke", { id = gid }) end, false, not off) }),
+					(g.state == "active" and g.months > 0 and g.ask) and u.muted(tr(X.end_waiting, name(g.to)))
+						or u.row({ u.button((g.state == "active" and g.months > 0) and tr(X.end_btn) or tr(X.cancel), function() req("revoke", { id = gid }) end, false, not off) }),
 				}, { color = u.coColor(g.to) }))
 				u.add(u.gap(6))
 			end

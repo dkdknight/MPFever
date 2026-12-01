@@ -419,6 +419,50 @@ check(run(A, "return OBJ_N ~= nil and #OBJ_N.got == 0 and #OBJ_N.given == 0") is
 check(run(A, "return M.forObject(M.parse({}), 'depot', 'x', true) == nil and M.forObject(M.parse(FILES.share), 'road', 'x', true) == nil") is True, "no company or a kind with no grants: nil")
 same("after the object window's data")
 
+print("a grant of a fixed length ends with the grantee's agreement")
+both('''
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+sync(); M.sync(st, ENV)
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 100, months = 6, mpfCo = 1, mpfFrom = "Host" })
+FID = S().seq
+ev("f_share_answer", { id = FID, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+E1 = ev("f_share_revoke", { id = FID, mpfCo = 1, mpfFrom = "Host" })
+''')
+check(run(A, "return E1 == true and grants() == 1 and S().grants[1].ask ~= nil and M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'u')") is True, "the owner's « take back » only asks: the grant goes on")
+both('E2 = ev("f_share_revoke", { id = FID, mpfCo = 1, mpfFrom = "Host" })')
+check(run(A, "return E2 == false and grants() == 1") is True, "asking twice is refused")
+both('''
+E3 = ev("f_share_endanswer", { id = FID, accept = true, mpfCo = 1, mpfFrom = "Host" })
+E4 = ev("f_share_endanswer", { id = FID, accept = true, mpfCo = 2, mpfFrom = "Eve#4" })
+E5 = ev("f_share_endanswer", { id = FID, accept = true, mpfCo = 3, mpfFrom = "Carl" })
+''')
+check(run(A, "return not E3 and not E4 and not E5 and grants() == 1") is True, "only the grantee's chief (or lead) answers: not the owner, not an outsider, not another company")
+both('ev("f_share_endanswer", { id = FID, accept = false, mpfCo = 2, mpfFrom = "Bob" })')
+check(run(A, "return grants() == 1 and S().grants[1].ask == nil") is True, "refused: the grant goes on, nothing asked any more")
+both('ev("f_share_revoke", { id = FID, mpfCo = 1, mpfFrom = "Host" }); newMonth(); newMonth(); newMonth()')
+check(run(A, "return grants() == 1 and S().grants[1].ask == nil and logHas('ask')") is True, "a request not answered within 2 months goes: the grant goes on")
+same("after the refused and the expired requests")
+both('ev("f_share_revoke", { id = FID, mpfCo = 1, mpfFrom = "Host" }); ev("f_share_endanswer", { id = FID, accept = true, mpfCo = 2, mpfFrom = "Bob" })')
+check(run(A, "return grants() == 0 and st.co.useGrants == nil") is True, "agreed: the grant ends and the use right goes")
+both('''
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 3, mpfCo = 1, mpfFrom = "Host" })
+FID = S().seq
+ev("f_share_answer", { id = FID, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+ev("f_share_revoke", { id = FID, mpfCo = 1, mpfFrom = "Host" })
+ev("f_share_revoke", { id = FID, mpfCo = 2, mpfFrom = "Bob" })
+''')
+check(run(A, "return grants() == 0") is True, "the grantee gives a grant back at any time, even when the end is asked")
+both('''
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+FID = S().seq
+ev("f_share_answer", { id = FID, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+ev("f_share_revoke", { id = FID, mpfCo = 1, mpfFrom = "Host" })
+''')
+check(run(A, "return grants() == 0") is True, "a grant until taken back: the owner takes it back alone")
+local_news = run(A, "return M.newsText(GENV.T, { kind = 'end_ask', owner = 1, to = 2, what = { kind = 'depot', label = 'Garage' } }, function(id) return 'C' .. id end)")
+check(local_news is not None and 'Garage' in local_news, "the news of a request reads")
+same("after the end requests")
+
 print()
 if failures:
     print("FAILED: %d check(s)" % len(failures))

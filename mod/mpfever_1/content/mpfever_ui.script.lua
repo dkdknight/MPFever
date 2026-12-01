@@ -6669,20 +6669,33 @@ U.shareWinRows = function(K, sel)
 		any = true
 		local id = g.id
 		local btns = {}
+		local text = sentence(g, false)
 		if o.chief then
 			if g.state == "offer" then
 				btns[1] = K.btn(tr(X.accept), nil, function() req("answer", { id = id, accept = true }) end, true)
 				btns[2] = K.btn(tr(X.refuse), nil, function() req("answer", { id = id, accept = false }) end)
+			elseif g.ask then
+				text = text .. " " .. tr(X.end_from, name(g.owner))
+				btns[1] = K.btn(tr(X.end_yes), nil, function() req("endanswer", { id = id, accept = true }) end, true)
+				btns[2] = K.btn(tr(X.refuse), nil, function() req("endanswer", { id = id, accept = false }) end)
 			else
 				btns[1] = K.btn(tr(X.give_back), nil, function() req("revoke", { id = id }) end)
 			end
 		end
-		rows[#rows + 1] = line(sentence(g, false), btns)
+		rows[#rows + 1] = line(text, btns)
 	end
 	for _, g in ipairs(o.given) do
 		any = true
 		local id = g.id
-		rows[#rows + 1] = line(sentence(g, true), o.chief and { K.btn(tr(X.cancel), nil, function() req("revoke", { id = id }) end) } or {})
+		local fixed = g.state == "active" and g.months > 0
+		local text = sentence(g, true)
+		local btns = {}
+		if fixed and g.ask then
+			text = text .. " " .. tr(X.end_waiting, name(g.to))
+		elseif o.chief then
+			btns[1] = K.btn(fixed and tr(X.end_btn) or tr(X.cancel), nil, function() req("revoke", { id = id }) end)
+		end
+		rows[#rows + 1] = line(text, btns)
 	end
 	if not any then rows[#rows + 1] = K.muted(tr(X.none), W) end
 	-- 3. give one
