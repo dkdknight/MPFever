@@ -3100,7 +3100,7 @@ U.HUB_ICON = {
 	game = "::/gui/menu/icons/configure.tga", f_public = "::/gui/menu/icons/mod_management/mod-public.tga",
 	settings = "::/gui/menu/icons/settings.tga", company = "::/gui/main/icons/headquarter.tga",
 	auction = "::/game_mechanics/finance/icons/symbol_hand_dollar.tga", rules = "::/game_mechanics/finance/icons/relation_street_track.tga",
-	f_team = "::/gui/menu/icons/profile.tga", f_trade = "::/gui/entity_window/icons/symbol_shopping_cart.tga",
+	f_team = "::/gui/menu/icons/profile.tga", f_trade = "::/gui/entity_window/icons/symbol_shopping_cart.tga", f_share = "::/game_mechanics/finance/icons/relation_street_track.tga",
 	f_stock = "::/game_mechanics/finance/icons/symbol_chart_arrow_up.tga", f_stats = "::/gui/menu/icons/symbol_crown_laurels.tga",
 	f_market = "::/gui/radial_menu/icons/symbol_bars_arrow_down_48.tga", f_tenders = "::/game_mechanics/subventions/icons/radial_menu_subventions.tga",
 	f_territory = "::/gui/menu/icons/map_town.tga", f_journal = "::/gui/game_bar/icons/notifications.tga",
@@ -3109,7 +3109,7 @@ U.HUB_ICON = {
 U.hubIcon = function(id) return U.HUB_ICON[id] or "::/gui/menu/icons/settings.tga" end
 U.HUB_GROUPS = {
 	{ key = "game", pages = { "session", "chat", "game", "f_public", "settings" } },
-	{ key = "company", pages = { "company", "auction", "rules", "f_team", "f_trade", "f_stock" } },
+	{ key = "company", pages = { "company", "auction", "rules", "f_team", "f_trade", "f_share", "f_stock" } },
 	{ key = "competition", pages = { "f_stats", "f_market", "f_tenders", "f_territory", "f_journal", "ai" } },
 }
 U.hubGroupTitle = function(key)

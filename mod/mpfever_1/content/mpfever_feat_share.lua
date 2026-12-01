@@ -1,0 +1,796 @@
+-- MPFever game option "grants": rights a company gives to another company on what it owns, in the "one company per player" mode.
+-- A feature module of the options host (mpfever_feat.lua, contract docs/FEATURES-0.6.md). Study: docs/SHARING-MAP.md.
+--
+-- Without a grant, what belongs to another company is refused (the bridge's owner guard, mpfever_common.lua's C.OWNER_ARGS, and,
+-- with this option on, a build that removes another company's construction). A grant lifts that for one asset and one company:
+--   kinds   line, station, depot, warehouse (the keys of mpfever_eco.lua's E.lotsOf: the same on every game)
+--   rights  u use     a line: the grantee's vehicles may be sent to it; a depot: its vehicles may be bought or sent there; a station or
+--                     a warehouse: the grantee's lines may stop there (its own rule, mpfever_eco.lua, still decides the toll)
+--           m manage  change or destroy the line, rename or recolour the asset
+--           b build   demolish or replace the construction (a station, a depot, a warehouse)
+--   rent    dollars a month the grantee pays the owner while the grant runs (0 = free)
+--   months  0 = until it is taken back, else that many game months
+-- Only the chief of the owner offers and takes back; only the chief of the grantee accepts, or gives the grant back.
+--
+-- Events (sent by a game's GUI half; the bridge adds param.mpfCo, the sender's company, and param.mpfFrom, the sender's name):
+--   f_share_offer   {to, kind, key, rights, rent, months}   the owner's chief offers a grant to company `to`
+--   f_share_answer  {id, accept}                             the grantee's chief answers
+--   f_share_revoke  {id}                                     the owner's chief takes an offer or a grant back; the grantee's chief gives one back
+--
+-- The state (st.feat.share, saved with the game, plain data):
+--   seq, grants = { {id, owner, to, kind, key, label, rights, rent, months, state = "offer"|"active", mon, start} }, news, newsSeq
+--
+-- Everything here that every game runs at the same step (M.event, M.month, M.allows*) is deterministic: no clock, no random, no
+-- file. The guard reads the saved state only (and the keys of the world, the same on every game).
+
+local M = {}
+M.ID = "share"
+M.FILE = "share"
+M.OPTIONS = {
+	{ id = "grants", title = { "Droits entre entreprises", "Rights between companies" },
+		desc = { "Le chef d'une entreprise peut donner à une autre, gratuitement ou contre un loyer, le droit d'utiliser, de gérer ou de démolir une ligne, une gare, un dépôt ou un entrepôt. Sans droit donné, rien de ce qui appartient à une autre entreprise ne se touche.",
+			"A company's chief can give another company, free or for a rent, the right to use, manage or demolish a line, a station, a depot or a warehouse. Without a grant, nothing that belongs to another company can be touched." },
+		modes = "separate" },
+}
+M.EVENTS = { f_share_offer = true, f_share_answer = true, f_share_revoke = true }
+M.TAB = { id = "share", title = { "Partages", "Sharing" } }
+
+-- the rights each kind of asset may carry
+M.KINDS = { line = "um", station = "umb", depot = "umb", warehouse = "umb" }
+M.RIGHT_ORDER = "umb"
+M.MAX_RENT = 100000000
+M.MAX_OPEN = 20               -- offers and grants (running or not) a company is the owner of
+M.OFFER_MONTHS = 2            -- an offer not answered within that many game months goes
+M.MONTHS = { 0, 1, 3, 6, 12 }
+M.NEWS_KEEP = 30
+
+-- which right a command needs on the entity at that argument (mpfever_common.lua's C.OWNER_ARGS lists the arguments checked)
+M.NEEDS = {
+	makeVehicleSetLineCmd = { [2] = "u" },
+	makeVehicleBuyCmd = { [2] = "u" },
+	makeVehicleSendToDepotCmd = { [3] = "u" },
+	makeLineUpdateCmd = { [1] = "m" },
+	makeLineDestroyCmd = { [1] = "m" },
+	makeEntitySetNameCmd = { [1] = "m" },
+	makeEntitySetColorCmd = { [1] = "m" },
+}
+
+-- ---------------------------------------------------------------------------------------------------------------- helpers
+local function keyOf(origin)
+	local plain = tostring(origin or ""):gsub("#.*$", "")
+	return plain:lower(), plain
+end
+
+local function findCo(reg, id)
+	for _, c in ipairs(type(reg) == "table" and reg.list or {}) do if c.id == id then return c end end
+	return nil
+end
+
+local function members(c)
+	if not c then return {} end
+	if type(c.members) == "table" then return c.members end
+	if type(c.key) == "string" and c.key ~= "" then return { { key = c.key } } end
+	return {}
+end
+
+local function chief(c)
+	if not c then return nil end
+	if c.chief then return c.chief end
+	local m = members(c)[1]
+	return m and m.key or nil
+end
+
+local function isAi(c)
+	if not c then return false end
+	if c.ai or tostring(c.key or ""):sub(1, 3) == "ai:" then return true end
+	for _, m in ipairs(members(c)) do if tostring(m.key or ""):sub(1, 3) == "ai:" then return true end end
+	return false
+end
+
+-- a company that may give or receive: playing (not bankrupt, merged or empty) and not a computer company
+local function playing(c) return c ~= nil and not c.gone and not isAi(c) end
+M.playing, M.chief, M.keyOf = playing, chief, keyOf
+
+local function int(x)
+	local n = tonumber(x)
+	if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+	return math.floor(n)
+end
+
+local function oneOf(x, list)
+	for _, v in ipairs(list) do if v == x then return true end end
+	return false
+end
+
+local function peek(st)
+	return type(st) == "table" and type(st.feat) == "table" and st.feat[M.ID] or nil
+end
+
+local function state(st, env)
+	local s = env.state(st)
+	s.seq = s.seq or 0
+	s.grants = s.grants or {}
+	s.news = s.news or {}
+	s.newsSeq = s.newsSeq or 0
+	return s
+end
+
+local function monthNow(env, s)
+	if env.month then
+		local ok, m = pcall(env.month)
+		if ok and tonumber(m) then return math.floor(tonumber(m)) end
+	end
+	return s and s.mon or 0
+end
+
+local function news(s, t)
+	s.newsSeq = (s.newsSeq or 0) + 1
+	t.n = s.newsSeq
+	s.news[#s.news + 1] = t
+	while #s.news > M.NEWS_KEEP do table.remove(s.news, 1) end
+end
+
+local function book(env, c, amount, kind)
+	amount = math.floor(amount + 0.5)
+	if amount == 0 or not (c and c.ent) then return end
+	env.book(c.ent, amount, kind)
+end
+
+-- "ub" from any order of the letters, only those the kind may carry; nil when none
+function M.normRights(kind, rights)
+	local allowed = M.KINDS[kind]
+	if not allowed then return nil end
+	local have, out = {}, {}
+	for ch in tostring(rights or ""):gmatch(".") do have[ch] = true end
+	for ch in M.RIGHT_ORDER:gmatch(".") do
+		if have[ch] then
+			if not allowed:find(ch, 1, true) then return nil end
+			out[#out + 1] = ch
+		end
+	end
+	if #out == 0 then return nil end
+	return table.concat(out)
+end
+
+local function countOf(s, id)
+	local n = 0
+	for _, g in ipairs(s and s.grants or {}) do if g.owner == id then n = n + 1 end end
+	return n
+end
+
+local function byId(list, id)
+	for i, x in ipairs(list or {}) do if x.id == id then return x, i end end
+	return nil
+end
+
+-- ---------------------------------------------------------------------------------------------------------------- the world
+-- Read through these functions, which the integration (or the offline test) may replace.
+M.rt = {}
+local loaded = {}
+local function modFile(name)
+	if loaded[name] == nil then
+		loaded[name] = false
+		if type(ug_require) == "function" then
+			local ok, m = pcall(ug_require, name)
+			if not (ok and type(m) == "table") then ok, m = pcall(ug_require, "mpfever_1::/" .. name) end
+			if ok and type(m) == "table" then loaded[name] = m end
+		end
+	end
+	return loaded[name] or nil
+end
+
+function M.rt.R(env) return (env and env.R) or modFile("mpfever_refs.lua") end
+
+-- the assets a company owns: { {kind, key, label} } as mpfever_eco.lua's E.lotsOf (the same keys on every game)
+function M.rt.lots(env, st, c)
+	if not (c and c.ent) then return {} end
+	if env.lots then
+		local lots = env.lots(c.id)
+		if type(lots) == "table" then return lots end
+	end
+	local E = modFile("mpfever_eco.lua")
+	if E and E.lotsOf then
+		local ok, lots = pcall(E.lotsOf, { R = M.rt.R(env), log = env.log }, c)
+		if ok and type(lots) == "table" then return lots end
+	end
+	return {}
+end
+
+-- What an entity of the world is, as the keys of the lots: kind, key (nil when it is none of them). A line, a station group, or a
+-- construction (a depot, a warehouse, a station's).
+function M.rt.describe(env, e)
+	local E, R = (env and env.E) or modFile("mpfever_eco.lua"), M.rt.R(env)
+	if not (E and R and type(e) == "number") then return nil end
+	local function comp(name) local ok, c = pcall(function() return api.engine.getComponent(e, api.type.ComponentType[name]) end) return ok and c or nil end
+	if comp("LINE") then return "line", E.lineKey({ R = R }, e) end
+	if comp("STATION_GROUP") then return "station", R.sgKey(e) end
+	local con = comp("CONSTRUCTION")
+	if con then
+		if con.depots and #con.depots > 0 then return "depot", E.depotKey(e) end
+		if E.isWarehouseFile(con.fileName) then return "warehouse", E.warehouseKey(e) end
+		if con.stations and #con.stations > 0 then
+			-- (a station's construction: its station group, found among the owner's)
+			local owner = R.ownerOf(e)
+			for _, sg in ipairs(R.entitiesWith("STATION_GROUP")) do
+				if R.ownerOf(sg) == owner then
+					for _, x in ipairs(E.stationEntities({ R = R }, sg)) do if x == e then return "station", R.sgKey(sg) end end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- ---------------------------------------------------------------------------------------------------------------- the rights
+-- Whether company `to` holds an active grant from `owner` on that asset with that right
+function M.has(st, owner, to, kind, key, right)
+	local s = peek(st)
+	if not s then return false end
+	for _, g in ipairs(s.grants or {}) do
+		if g.state == "active" and g.owner == owner and g.to == to and g.kind == kind and g.key == key and g.rights:find(right, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- The guard's question for a command (docs/SHARING-MAP.md section 1): may company `actor` do `fn` on entity `e` (argument `i`) of
+-- company `owner`? env is the options host's (env.on, env.R). The same answer on every game.
+function M.allows(st, env, fn, i, e, actor, owner)
+	if not (env and env.on and env.on("grants")) then return false end
+	local need = M.NEEDS[fn] and M.NEEDS[fn][i]
+	if not need then return false end
+	local kind, key = M.rt.describe(env, e)
+	if not kind then return false end
+	return M.has(st, owner, actor, kind, key, need)
+end
+
+-- A build by company `actor` that removes construction `e` of company `owner`: allowed with the right "b" on it
+function M.allowsRemove(st, env, e, actor, owner)
+	if not (env and env.on and env.on("grants")) then return false end
+	local kind, key = M.rt.describe(env, e)
+	if not kind then return false end
+	return M.has(st, owner, actor, kind, key, "b")
+end
+
+-- ---------------------------------------------------------------------------------------------------------------- the events
+function M.event(st, name, param, env)
+	if not M.EVENTS[name] then return false end
+	param = type(param) == "table" and param or {}
+	local function refuse(why)
+		env.log("share: " .. name .. " of '" .. tostring(param.mpfFrom) .. "' refused: " .. why)
+		return false
+	end
+	if env.mode ~= "separate" or type(env.co) ~= "table" then return refuse("not in the one company per player mode") end
+	if not env.on("grants") then return refuse("the grants are off") end
+	local reg = env.co
+	local key = keyOf(param.mpfFrom)
+	local mine = findCo(reg, int(param.mpfCo))
+	local s = peek(st)
+	if name == "f_share_offer" then
+		if not playing(mine) then return refuse("company " .. tostring(param.mpfCo) .. " may not give rights") end
+		if chief(mine) ~= key then return refuse("not the chief of company " .. mine.id) end
+		local to = findCo(reg, int(param.to))
+		if not playing(to) or to.id == mine.id then return refuse("company " .. tostring(param.to)) end
+		local kind, akey = tostring(param.kind), param.key
+		if not M.KINDS[kind] or type(akey) ~= "string" or akey == "" then return refuse("asset " .. kind) end
+		local rights = M.normRights(kind, param.rights)
+		if not rights then return refuse("rights " .. tostring(param.rights) .. " for a " .. kind) end
+		local rent, months = int(param.rent) or 0, int(param.months)
+		if rent ~= tonumber(param.rent or 0) or rent < 0 or rent > M.MAX_RENT then return refuse("rent " .. tostring(param.rent)) end
+		if not oneOf(months, M.MONTHS) then return refuse("months " .. tostring(param.months)) end
+		local found = nil
+		for _, l in ipairs(M.rt.lots(env, st, mine)) do if l.kind == kind and l.key == akey then found = l end end
+		if not found then return refuse("company " .. mine.id .. " has no such " .. kind) end
+		-- (the same asset to the same company again: the new offer replaces the old one, a running grant included)
+		local again = nil
+		for i, g in ipairs(s and s.grants or {}) do if g.owner == mine.id and g.to == to.id and g.kind == kind and g.key == akey then again = i end end
+		if not again and countOf(s, mine.id) >= M.MAX_OPEN then return refuse("company " .. mine.id .. " has " .. M.MAX_OPEN .. " grants open") end
+		s = state(st, env)
+		if again then table.remove(s.grants, again) end
+		s.seq = s.seq + 1
+		local g = { id = s.seq, owner = mine.id, to = to.id, kind = kind, key = akey, label = tostring(found.label or ""), rights = rights,
+			rent = rent, months = months, state = "offer", mon = monthNow(env, s) }
+		s.grants[#s.grants + 1] = g
+		news(s, { kind = "offer", owner = g.owner, to = g.to, what = { kind = kind, label = g.label }, rights = rights, rent = rent, months = months })
+		env.log("share: company " .. mine.id .. " offers " .. rights .. " on " .. kind .. " '" .. g.label .. "' to company " .. to.id .. " (rent " .. rent .. ", " .. months .. " months, grant " .. g.id .. ")")
+		return true
+	end
+	if not s then return refuse("no grant") end
+	local g, i = byId(s.grants, int(param.id))
+	if not g then return refuse("no grant " .. tostring(param.id)) end
+	if name == "f_share_answer" then
+		if g.state ~= "offer" then return refuse("grant " .. g.id .. " is not an offer") end
+		if not (mine and mine.id == g.to and playing(mine) and chief(mine) == key) then return refuse("not the chief of the grantee") end
+		if not param.accept then
+			table.remove(s.grants, i)
+			news(s, { kind = "refused", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+			return true
+		end
+		local owner = findCo(reg, g.owner)
+		if not playing(owner) then
+			table.remove(s.grants, i)
+			return refuse("the owner is gone")
+		end
+		-- (the asset must still be the owner's)
+		local found = false
+		for _, l in ipairs(M.rt.lots(env, st, owner)) do if l.kind == g.kind and l.key == g.key then found = true end end
+		if not found then
+			table.remove(s.grants, i)
+			news(s, { kind = "changed", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+			return refuse("the asset changed")
+		end
+		g.state, g.start = "active", monthNow(env, s)
+		news(s, { kind = "start", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label }, rights = g.rights, rent = g.rent, months = g.months })
+		env.log("share: grant " .. g.id .. " accepted by company " .. mine.id .. ", from month " .. g.start)
+		return true
+	end
+	-- f_share_revoke: the owner's chief takes an offer or a grant back; the grantee's chief gives a running grant back
+	local byOwner = mine and mine.id == g.owner and chief(mine) == key
+	local byGrantee = mine and mine.id == g.to and chief(mine) == key and g.state == "active"
+	if not (byOwner or byGrantee) then return refuse("not the chief of a company of the grant") end
+	table.remove(s.grants, i)
+	news(s, { kind = g.state == "offer" and "cancelled" or (byOwner and "revoked" or "given_back"), owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+	env.log("share: grant " .. g.id .. " ended by company " .. mine.id)
+	return true
+end
+
+-- At the start of every game month, on every game: the rents of the running grants (the grantee pays the owner), the ones that
+-- reached their length, the offers not answered, and everything that involves a company gone or an asset that is no more.
+function M.month(st, env)
+	if env.mode ~= "separate" or not env.on("grants") then return end
+	local s = peek(st)
+	if not (s and #s.grants > 0) then return end
+	local reg = env.co
+	local m = env.month and monthNow(env, nil) or ((s.mon or 0) + 1)
+	s.mon = m
+	local lotsOf = {}
+	local function has(owner, kind, key)
+		if not lotsOf[owner.id] then lotsOf[owner.id] = M.rt.lots(env, st, owner) end
+		for _, l in ipairs(lotsOf[owner.id]) do if l.kind == kind and l.key == key then return true end end
+		return false
+	end
+	local i = 1
+	while i <= #s.grants do
+		local g = s.grants[i]
+		local owner, to = findCo(reg, g.owner), findCo(reg, g.to)
+		local drop, why = false, nil
+		if not (playing(owner) and playing(to)) then drop, why = true, "gone"
+		elseif g.state == "offer" then
+			if m - (g.mon or m) >= M.OFFER_MONTHS then drop, why = true, "expired" end
+		else
+			if not has(owner, g.kind, g.key) then drop, why = true, "asset" end
+			-- (the month's rent first: a grant of three months pays three rents, then ends)
+			if not drop and g.rent > 0 and m > (g.start or m) then
+				book(env, to, -g.rent, "maintenance")
+				book(env, owner, g.rent, "income")
+				g.paid = (g.paid or 0) + g.rent
+			end
+			if not drop and g.months > 0 and m - (g.start or m) >= g.months then drop, why = true, "done" end
+		end
+		if drop then
+			table.remove(s.grants, i)
+			news(s, { kind = "ended", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label }, why = why })
+			env.log("share: grant " .. g.id .. " ended (" .. tostring(why) .. ")")
+		else
+			i = i + 1
+		end
+	end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------- texts
+M.TX = {
+	only_chief = { "Seul le chef de l'entreprise donne, accepte ou reprend un droit.", "Only the company's chief gives, accepts or takes back a right." },
+	only_separate = { "Les droits entre entreprises demandent une partie « une entreprise par joueur ».", "Rights between companies need a game with one company per player." },
+	no_company = { "Votre entreprise arrive dans un instant.", "Your company is arriving in a moment." },
+	no_other = { "Aucune autre entreprise de joueur dans cette partie.", "No other player's company in this game." },
+	given = { "Droits que vous avez donnés", "Rights you gave" },
+	got = { "Droits reçus", "Rights you received" },
+	none = { "Rien pour l'instant.", "Nothing yet." },
+	offer_to = { "Proposé à %s : %s sur %s, %s, %s.", "Offered to %s: %s on %s, %s, %s." },
+	offer_from = { "Proposé par %s : %s sur %s, %s, %s.", "Offered by %s: %s on %s, %s, %s." },
+	run_given = { "%s a %s sur %s, %s, %s.", "%s has %s on %s, %s, %s." },
+	run_got = { "%s vous donne %s sur %s, %s, %s.", "%s gives you %s on %s, %s, %s." },
+	accept = { "Accepter", "Accept" },
+	refuse = { "Refuser", "Refuse" },
+	cancel = { "Reprendre", "Take back" },
+	give_back = { "Rendre", "Give back" },
+	new = { "Donner un droit", "Give a right" },
+	to_co = { "À l'entreprise : %s", "To company: %s" },
+	asset = { "Bien : %s", "Asset: %s" },
+	rights = { "Droits : %s", "Rights: %s" },
+	rent = { "Loyer : %s par mois", "Rent: %s a month" },
+	length = { "Durée : %s", "Length: %s" },
+	propose = { "Proposer", "Offer" },
+	none_assets = { "Votre entreprise n'a rien à partager.", "Your company has nothing to share." },
+	r_u = { "utiliser", "use" },
+	r_m = { "gérer", "manage" },
+	r_b = { "démolir", "demolish" },
+	free = { "gratuit", "free" },
+	rent_n = { "%s par mois", "%s a month" },
+	until_back = { "jusqu'à reprise", "until taken back" },
+	months_n = { "%s mois", "%s months" },
+	k_line = { "ligne « %s »", "line « %s »" },
+	k_station = { "gare « %s »", "station « %s »" },
+	k_depot = { "dépôt « %s »", "depot « %s »" },
+	k_warehouse = { "entrepôt « %s »", "warehouse « %s »" },
+	how = { "Utiliser : vos véhicules peuvent aller sur la ligne ou dans le dépôt ; gérer : modifier, renommer ; démolir : retirer la construction. Le loyer est payé chaque mois par celui qui reçoit.",
+		"Use: your vehicles can go on the line or into the depot; manage: change, rename; demolish: remove the construction. The rent is paid every month by the one who receives." },
+	news = { "Dernières nouvelles", "Latest news" },
+	n_offer = { "%s propose à %s : %s sur %s.", "%s offers %s: %s on %s." },
+	n_refused = { "%s refuse le droit de %s sur %s.", "%s refuses the right from %s on %s." },
+	n_start = { "%s a maintenant %s sur %s de %s.", "%s now has %s on %s from %s." },
+	n_cancelled = { "%s reprend son offre à %s sur %s.", "%s takes back its offer to %s on %s." },
+	n_revoked = { "%s reprend ses droits à %s sur %s.", "%s takes back its rights from %s on %s." },
+	n_given_back = { "%s rend ses droits à %s sur %s.", "%s gives its rights back to %s on %s." },
+	n_changed = { "L'offre de %s sur %s n'est plus possible : le bien a changé.", "The offer from %s on %s is no longer possible: the asset changed." },
+	n_ended = { "Le droit de %s sur %s de %s prend fin.", "%s's right on %s of %s ends." },
+}
+
+function M.tr(T, pair, ...)
+	local values, i = { ... }, 0
+	local s = T(pair[1], pair[2])
+	return (s:gsub("%%s", function() i = i + 1; return tostring(values[i] == nil and "" or values[i]) end))
+end
+
+function M.T(env)
+	if env and type(env.T) == "function" then return env.T end
+	local C = modFile("mpfever_common.lua")
+	if C and type(C.T) == "function" then return C.T end
+	return function(fr, en) return en end
+end
+
+function M.money(n)
+	local s = tostring(math.floor(tonumber(n) or 0))
+	local neg = s:sub(1, 1) == "-"
+	if neg then s = s:sub(2) end
+	local out = s:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
+	return (neg and "-$" or "$") .. out
+end
+
+function M.assetText(T, w)
+	local pair = w and M.TX["k_" .. tostring(w.kind)] or nil
+	if not pair then return "?" end
+	return M.tr(T, pair, w.label or "")
+end
+
+function M.rightsText(T, rights)
+	local out = {}
+	for ch in tostring(rights or ""):gmatch(".") do
+		local pair = M.TX["r_" .. ch]
+		if pair then out[#out + 1] = T(pair[1], pair[2]) end
+	end
+	return table.concat(out, ", ")
+end
+
+function M.rentText(T, rent)
+	if (tonumber(rent) or 0) <= 0 then return T(M.TX.free[1], M.TX.free[2]) end
+	return M.tr(T, M.TX.rent_n, M.money(rent))
+end
+
+function M.lengthText(T, months)
+	if (tonumber(months) or 0) <= 0 then return T(M.TX.until_back[1], M.TX.until_back[2]) end
+	return M.tr(T, M.TX.months_n, months)
+end
+
+-- a news of the state as the players read it; name(id) = a company's name
+function M.newsText(T, n, name)
+	local k, X = n.kind, M.TX
+	local tr = function(pair, ...) return M.tr(T, pair, ...) end
+	local what = M.assetText(T, n.what)
+	if k == "offer" then return tr(X.n_offer, name(n.owner), name(n.to), M.rightsText(T, n.rights), what) end
+	if k == "refused" then return tr(X.n_refused, name(n.to), name(n.owner), what) end
+	if k == "start" then return tr(X.n_start, name(n.to), M.rightsText(T, n.rights), what, name(n.owner)) end
+	if k == "cancelled" then return tr(X.n_cancelled, name(n.owner), name(n.to), what) end
+	if k == "revoked" then return tr(X.n_revoked, name(n.owner), name(n.to), what) end
+	if k == "given_back" then return tr(X.n_given_back, name(n.to), name(n.owner), what) end
+	if k == "changed" then return tr(X.n_changed, name(n.owner), what) end
+	if k == "ended" then return tr(X.n_ended, name(n.to), what, name(n.owner)) end
+	return nil
+end
+
+-- ---------------------------------------------------------------------------------------------------------------- GUI half
+M.g = { seen = nil, lookAt = nil, heavy = nil, heavyAt = nil }
+
+function M.enc(s)
+	return (tostring(s == nil and "" or s):gsub("[%%\t\r\n;=]", function(ch) return string.format("%%%02X", ch:byte()) end))
+end
+function M.dec(s)
+	return (tostring(s or ""):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+function M.encode(t)
+	local keys = {}
+	for k in pairs(t) do keys[#keys + 1] = tostring(k) end
+	table.sort(keys)
+	local out = {}
+	for _, k in ipairs(keys) do
+		local v = t[k]
+		if v == true then v = "1" elseif v == false then v = "0" end
+		out[#out + 1] = M.enc(k) .. "=" .. M.enc(v)
+	end
+	return table.concat(out, ";")
+end
+function M.decode(s)
+	local t = {}
+	for part in tostring(s or ""):gmatch("[^;]+") do
+		local k, v = part:match("^([^=]*)=(.*)$")
+		if k then t[M.dec(k)] = M.dec(v) end
+	end
+	return t
+end
+
+local function coName(st, c)
+	return (c and (c.name ~= "" and c.name) or nil) or (c and ("#" .. tostring(c.id))) or "?"
+end
+
+local function sayNews(s, reg, st, env)
+	local last = s and s.newsSeq or 0
+	if M.g.seen == nil then M.g.seen = last; return end
+	if last <= M.g.seen then
+		if last < M.g.seen then M.g.seen = last end
+		return
+	end
+	local T = M.T(env)
+	local me = tonumber(env.myCo)
+	local function name(id) return coName(st, findCo(reg, id)) end
+	for _, n in ipairs(s.news or {}) do
+		if n.n > M.g.seen and (n.owner == me or n.to == me) then
+			local ok, t = pcall(M.newsText, T, n, name)
+			if ok and t then env.chat(t) end
+		end
+	end
+	M.g.seen = last
+end
+
+-- the window's file (M.FILE): what this player's company can do and sees
+local function windowFile(st, s, reg, env)
+	local mine = findCo(reg, tonumber(env.myCo))
+	local isChief = mine ~= nil and chief(mine) == keyOf(env.me)
+	local L = { "me\t" .. tostring(mine and mine.id or 0) .. "\t" .. (isChief and 1 or 0) }
+	local names = {}
+	for _, c in ipairs(reg.list or {}) do
+		names[c.id] = coName(st, c)
+		L[#L + 1] = "co\t" .. c.id .. "\t" .. M.enc(names[c.id]) .. "\t" .. (playing(c) and 1 or 0)
+	end
+	-- (the assets, which look through the map: only while the player looks at the page, every 10 s of real time)
+	local now = env.realTime and env.realTime() or 0
+	local looking = M.g.lookAt ~= nil and now - M.g.lookAt < 60 and now >= M.g.lookAt
+	if not M.g.heavy then M.g.heavy = { lots = {} } end
+	if looking and isChief and mine and (now - (M.g.heavyAt or -1000) >= 10 or now < (M.g.heavyAt or 0)) then
+		M.g.heavyAt = now
+		M.g.heavy = { lots = M.rt.lots(env, st, mine) }
+	end
+	if isChief then
+		for _, l in ipairs(M.g.heavy.lots) do
+			if M.KINDS[l.kind] then L[#L + 1] = "lot\t" .. tostring(l.kind) .. "\t" .. M.enc(l.key) .. "\t" .. M.enc(l.label) end
+		end
+	end
+	local me = mine and mine.id or -1
+	for _, g in ipairs(s and s.grants or {}) do
+		if g.owner == me or g.to == me then
+			L[#L + 1] = "grant\t" .. g.id .. "\t" .. g.state .. "\t" .. g.owner .. "\t" .. g.to .. "\t" .. g.kind .. "\t" .. M.enc(g.label) .. "\t" .. g.rights
+				.. "\t" .. g.rent .. "\t" .. g.months
+		end
+	end
+	local T = M.T(env)
+	local function name(id) return names[id] or ("#" .. tostring(id)) end
+	local list = s and s.news or {}
+	for i = math.max(1, #list - 7), #list do
+		local n = list[i]
+		if n.owner == me or n.to == me then
+			local ok, t = pcall(M.newsText, T, n, name)
+			if ok and t then L[#L + 1] = "news\t" .. M.enc(t) end
+		end
+	end
+	env.write(M.FILE, L)
+end
+
+function M.gui(st, env)
+	if not env.on("grants") then return end
+	local reg = type(st) == "table" and st.co or nil
+	if not (type(reg) == "table" and reg.mode == "separate") then return end
+	local s = peek(st)
+	sayNews(s, reg, st, env)
+	windowFile(st, s, reg, env)
+end
+
+function M.request(kind, payload, st, env)
+	if kind == "look" then
+		M.g.lookAt = env.realTime and env.realTime() or 0
+		return false
+	end
+	local p = type(payload) == "table" and payload or M.decode(payload)
+	local reg = type(st) == "table" and st.co or nil
+	if not (type(reg) == "table" and reg.mode == "separate") or not env.on("grants") then return false end
+	local T = M.T(env)
+	local mine = findCo(reg, tonumber(env.myCo))
+	if not (mine and chief(mine) == keyOf(env.me)) then
+		env.chat(T(M.TX.only_chief[1], M.TX.only_chief[2]))
+		return false
+	end
+	local yes = p.accept == true or p.accept == "1"
+	if kind == "offer" then
+		env.send("f_share_offer", { to = tonumber(p.to), kind = p.kind, key = p.key, rights = p.rights, rent = tonumber(p.rent) or 0, months = tonumber(p.months) or 0 })
+	elseif kind == "answer" then
+		env.send("f_share_answer", { id = tonumber(p.id), accept = yes })
+	elseif kind == "revoke" then
+		env.send("f_share_revoke", { id = tonumber(p.id) })
+	else
+		return false
+	end
+	return true
+end
+
+-- ---------------------------------------------------------------------------------------------------------------- the page
+M.form = {}
+
+function M.parse(lines)
+	local m = { cos = {}, names = {}, lots = {}, grants = {}, news = {} }
+	for _, line in ipairs(lines or {}) do
+		local f = {}
+		for x in (tostring(line) .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = x end
+		local k = f[1]
+		if k == "me" then
+			m.known = true
+			m.me = tonumber(f[2]); if m.me == 0 then m.me = nil end
+			m.chief = f[3] == "1"
+		elseif k == "co" then
+			local c = { id = tonumber(f[2]), name = M.dec(f[3]), ok = f[4] == "1" }
+			m.cos[#m.cos + 1] = c
+			m.names[c.id] = c.name
+		elseif k == "lot" then
+			m.lots[#m.lots + 1] = { kind = f[2], key = M.dec(f[3]), label = M.dec(f[4]) }
+		elseif k == "grant" then
+			m.grants[#m.grants + 1] = { id = tonumber(f[2]), state = f[3], owner = tonumber(f[4]), to = tonumber(f[5]), kind = f[6], label = M.dec(f[7]),
+				rights = f[8] or "", rent = tonumber(f[9]) or 0, months = tonumber(f[10]) or 0 }
+		elseif k == "news" then
+			m.news[#m.news + 1] = M.dec(f[2])
+		end
+	end
+	return m
+end
+
+local function step(list, field, cur, d)
+	if #list == 0 then return nil end
+	local at = nil
+	for i, x in ipairs(list) do if x[field] == cur then at = i end end
+	if not at then return list[1][field] end
+	return list[(at - 1 + d) % #list + 1][field]
+end
+
+local function pick(list, field, cur)
+	for _, x in ipairs(list) do if x[field] == cur then return x end end
+	return list[1]
+end
+
+-- the page's rows: { { item, ... }, ... }, an item = { text, cls } or { button, req = { kind, payload }, off } or { button, set = { field = value } }
+function M.view(m, T, f)
+	f = f or {}
+	local X = M.TX
+	local rows = {}
+	local function tr(pair, ...) return M.tr(T, pair, ...) end
+	local function text(s, cls) rows[#rows + 1] = { { text = s, cls = cls } } end
+	local function row(items) rows[#rows + 1] = items end
+	if not m.me then text(tr(m.known and X.no_company or X.only_separate)); return rows end
+	local function name(id) return m.names[id] or ("#" .. tostring(id)) end
+	local others = {}
+	for _, c in ipairs(m.cos) do if c.ok and c.id ~= m.me then others[#others + 1] = c end end
+	local off = not m.chief
+	if off then text(tr(X.only_chief), "warning") end
+	if #others == 0 then text(tr(X.no_other)) end
+	text(tr(X.given), "title")
+	local any = false
+	for _, g in ipairs(m.grants) do
+		if g.owner == m.me then
+			any = true
+			local w = M.assetText(T, g)
+			local key = g.state == "offer" and X.offer_to or X.run_given
+			row({ { text = tr(key, name(g.to), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) },
+				{ button = tr(X.cancel), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+		end
+	end
+	if not any then text(tr(X.none)) end
+	text(tr(X.got), "title")
+	any = false
+	for _, g in ipairs(m.grants) do
+		if g.to == m.me then
+			any = true
+			local w = M.assetText(T, g)
+			if g.state == "offer" then
+				row({ { text = tr(X.offer_from, name(g.owner), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) },
+					{ button = tr(X.accept), req = { "answer", M.encode({ id = g.id, accept = true }) }, off = off },
+					{ button = tr(X.refuse), req = { "answer", M.encode({ id = g.id, accept = false }) }, off = off } })
+			else
+				row({ { text = tr(X.run_got, name(g.owner), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months)) },
+					{ button = tr(X.give_back), req = { "revoke", M.encode({ id = g.id }) }, off = off } })
+			end
+		end
+	end
+	if not any then text(tr(X.none)) end
+	if m.chief and #others > 0 then
+		text(tr(X.new), "title")
+		if #m.lots == 0 then
+			text(tr(X.none_assets))
+		else
+			local lot = pick(m.lots, "key", f.lot)
+			local to = pick(others, "id", f.to)
+			local allowed = M.KINDS[lot.kind] or "u"
+			local want = {}
+			for ch in tostring(f.rights or "u"):gmatch(".") do if allowed:find(ch, 1, true) then want[ch] = true end end
+			if next(want) == nil then want.u = true end
+			local rights = ""
+			for ch in M.RIGHT_ORDER:gmatch(".") do if want[ch] then rights = rights .. ch end end
+			local rent = math.max(0, math.min(M.MAX_RENT, math.floor(tonumber(f.rent) or 0)))
+			local months = oneOf(tonumber(f.months), M.MONTHS) and tonumber(f.months) or 0
+			row({ { text = tr(X.asset, M.assetText(T, lot)) }, { button = "<", set = { lot = step(m.lots, "key", lot.key, -1), rights = false } },
+				{ button = ">", set = { lot = step(m.lots, "key", lot.key, 1), rights = false } } })
+			row({ { text = tr(X.to_co, to.name) }, { button = "<", set = { to = step(others, "id", to.id, -1) } },
+				{ button = ">", set = { to = step(others, "id", to.id, 1) } } })
+			local items = { { text = tr(X.rights, M.rightsText(T, rights)) } }
+			for ch in allowed:gmatch(".") do
+				local on = want[ch] == true
+				local nw = {}
+				for c2 in M.RIGHT_ORDER:gmatch(".") do if (c2 == ch) ~= (want[c2] == true) then nw[#nw + 1] = c2 end end
+				items[#items + 1] = { button = (on and "[x] " or "[ ] ") .. T(X["r_" .. ch][1], X["r_" .. ch][2]), set = { rights = #nw > 0 and table.concat(nw) or "u" } }
+			end
+			row(items)
+			local ri = { { text = tr(X.rent, M.money(rent)) } }
+			for _, d in ipairs({ -100000, -10000, 10000, 100000 }) do
+				ri[#ri + 1] = { button = (d > 0 and "+" or "-") .. (math.abs(d) >= 100000 and "100 k" or "10 k"), set = { rent = math.max(0, math.min(M.RENT_CAP or M.MAX_RENT, rent + d)) } }
+			end
+			row(ri)
+			local nextMonths = M.MONTHS[1]
+			for i, x in ipairs(M.MONTHS) do if x == months then nextMonths = M.MONTHS[i % #M.MONTHS + 1] end end
+			row({ { text = tr(X.length, M.lengthText(T, months)) }, { button = ">", set = { months = nextMonths } } })
+			row({ { button = tr(X.propose), req = { "offer", M.encode({ to = to.id, kind = lot.kind, key = lot.key, rights = rights, rent = rent, months = months }) } } })
+			text(tr(X.how))
+		end
+	end
+	if #m.news > 0 then
+		text(tr(X.news), "title")
+		for _, t in ipairs(m.news) do text(t) end
+	end
+	return rows
+end
+
+function M.act(u, item)
+	if item.off then return end
+	if item.req then
+		u.request(item.req[1], item.req[2])
+	elseif item.set then
+		for k, v in pairs(item.set) do
+			if v == false then M.form[k] = nil else M.form[k] = v end
+		end
+	end
+	if u.refresh then u.refresh() end
+end
+
+function M.ui(u)
+	local T = u.T or function(fr, en) return en end
+	local now = os.clock()
+	if not M.lookAt or now - M.lookAt >= 15 or now < M.lookAt then
+		M.lookAt = now
+		u.request("look", "")
+	end
+	local rows = M.view(M.parse(u.read(M.FILE) or {}), T, M.form)
+	local nodes = {}
+	local function add(n) if n ~= nil then if u.add then u.add(n) else nodes[#nodes + 1] = n end end end
+	for _, r in ipairs(rows) do
+		local buttons = {}
+		for _, it in ipairs(r) do
+			if it.button then
+				local item = it
+				buttons[#buttons + 1] = u.button(it.button, function() M.act(u, item) end, false, not it.off)
+			elseif it.cls == "title" and u.title then
+				add(u.gap and u.gap(6) or nil)
+				add(u.title(it.text))
+			else
+				add(u.text(it.text, it.cls))
+			end
+		end
+		if #buttons > 0 then add(u.row and u.row(buttons) or buttons[1]) end
+	end
+	return nodes
+end
+
+return M

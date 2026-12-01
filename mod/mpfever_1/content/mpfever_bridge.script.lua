@@ -1193,6 +1193,62 @@ local function buildCommand(fn, srcArgs, tries)
 	return nil, nil, errs
 end
 
+-- (sharing system) whether company `actor` holds a right of company `owner`'s on entity `e` for this command (remove = a build that
+-- demolishes it): read from the saved state the simulation (a fresh state:get() in the simulation's Lua state, SIM.stGui in the interface's) holds, the same on every game.
+-- Nothing while the option "grants" is off.
+SIM.shareCheck = function(fn, i, e, actor, owner, remove)
+	local ok, res = pcall(function()
+		local function why(t)
+			SIM.shareWhyN = (SIM.shareWhyN or 0) + 1
+			if SIM.shareWhyN <= 12 then log("share: " .. tostring(fn) .. "#" .. tostring(i) .. " of company " .. tostring(actor) .. ": no right looked for: " .. t) end
+			return false
+		end
+		local F = C.feat()
+		if not F then return why("no options host") end
+		-- (the state the simulation holds, else the interface's: whichever of the two has the option on; each is the saved state of
+		-- the game, the options as the options host keeps them in st.opts, else read again from the text every game applied)
+		local st, opts = nil, nil
+		-- (state:get() copies the whole state: only here, when a command or a build on another company's object is looked at; the
+		-- state captured at the top of an update is a stale copy by the time the events of that update have been applied)
+		local fresh = false
+		if SIM.stateObj then
+			local okG, got = pcall(function() return SIM.stateObj:get() end)
+			if okG and type(got) == "table" then fresh = got end
+		end
+		for _, cand in ipairs({ fresh, SIM.stGui or false }) do
+			if type(cand) == "table" then
+				local o = cand.opts
+				if not F.on(o, "grants") and type(cand.optsText) == "string" then o = F.parse(cand.optsText) end
+				if F.on(o, "grants") then st, opts = cand, o; break end
+			end
+		end
+		if not st then
+			local function peek(c) return type(c) ~= "table" and type(c) or ("opts " .. tostring(c.opts ~= nil) .. ", text '" .. tostring(c.optsText) .. "'") end
+			return why("the option grants is off in both states (sim: " .. peek(fresh) .. "; interface: " .. peek(SIM.stGui) .. ")")
+		end
+		F.load(log)
+		local SH = F.byId and F.byId.share
+		if not SH then return why("no share module") end
+		local env = { on = function(id) return F.on(opts, id) end, R = R, E = C.eco() }
+		local yes
+		if remove then yes = SH.allowsRemove(st, env, e, actor, owner) else yes = SH.allows(st, env, fn, i, e, actor, owner) end
+		-- (a few lines for the in-game checks: what the entity is and whether a grant was found)
+		SIM.shareLogs = (SIM.shareLogs or 0) + 1
+		if SIM.shareLogs <= 12 then
+			local k, key = SH.rt.describe(env, e)
+			log("share: " .. tostring(fn) .. "#" .. tostring(i) .. " of company " .. tostring(actor) .. " on entity " .. tostring(e) .. " of company " .. tostring(owner)
+				.. (remove and " (a build that demolishes it)" or "") .. ": it is " .. tostring(k) .. " " .. tostring(key) .. ", " .. #((st.feat and st.feat.share and st.feat.share.grants) or {})
+				.. " grant(s) in the state: " .. (yes and "allowed" or "refused"))
+		end
+		return yes
+	end)
+	if not ok then
+		SIM.shareErrs = (SIM.shareErrs or 0) + 1
+		if SIM.shareErrs <= 5 then log("share: the check failed: " .. tostring(res)) end
+	end
+	return ok and res == true
+end
+
 -- Executes one replicated action. Returns a result record (for the originator's UI and the bindings).
 -- done (optional, with useCallback): called with the result once the engine has answered (or at once on failure)
 -- (in a block: the main chunk of this script is at Lua's limit of 200 locals)
@@ -1355,6 +1411,29 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 			end)
 		end
 	end
+	-- companies mode, builds (sharing system, docs/SHARING-MAP.md section 11): the simulation never checked who owns the
+	-- constructions a build removes (only the tools' filter did), so a modified client could demolish another company's depot, station
+	-- or warehouse. Such a build is refused on every game unless its owner gave that company the right to build on it
+	-- (mpfever_feat_share.lua). MPFEVER_NOBUILDGUARD=1 turns it off (on every game); MPFEVER_NOOWNERGUARD=1 turns off both guards.
+	if a.co and R.CO and R.CO.mode == "separate" and a.fn == "makeWorldBuildProposalCmd" and type(a.args) == "table" and type(a.args[1]) == "table"
+		and type(a.args[1].toRemove) == "table" and os.getenv("MPFEVER_NOOWNERGUARD") ~= "1" and os.getenv("MPFEVER_NOBUILDGUARD") ~= "1" then
+		local refusedB = nil
+		pcall(function()
+			for _, x in ipairs(a.args[1].toRemove) do
+				local owner = type(x) == "number" and CO.idOfEntity(R.CO, R.ownerOf(x)) or nil
+				if owner and owner ~= a.co and not (SIM and SIM.shareCheck and SIM.shareCheck(a.fn, 0, x, a.co, owner, true)) then
+					local c = CO.find(R.CO, owner)
+					refusedB = "a construction to demolish belongs to company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
+					break
+				end
+			end
+		end)
+		if refusedB then
+			result.err = refusedB
+			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " of company " .. tostring(a.co) .. " refused on every game: " .. refusedB)
+			return result
+		end
+	end
 	-- companies mode: what belongs to another company is not touched by this one, the same on every game (ported from TPF3-MP's
 	-- companies.mayTouch and mayBuyAtDepot): its vehicles, lines, depots and stations (selling, sending to a line or a depot,
 	-- editing, renaming, recolouring, buying a vehicle in its depot). What belongs to no company (the towns' streets, the
@@ -1380,6 +1459,8 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 					if ((a.fn == "makeVehicleBuyCmd" and i == 2) or (a.fn == "makeVehicleSendToDepotCmd" and i == 3)) and C.eco() then
 						open, fee = C.eco().depotUse(R.CO, nil, e, a.co, owner)
 					end
+					-- (a right the owner gave this company on this asset, mpfever_feat_share.lua)
+					if not open and SIM and SIM.shareCheck and SIM.shareCheck(a.fn, i, e, a.co, owner) then open, fee = true, 0 end
 					if open then
 						if fee > 0 then toll = { to = owner, fee = fee } end
 					else
@@ -3250,6 +3331,7 @@ local function update(userParams, state, dt)
 	pcall(function()
 		local st0 = state:get()
 		SIM.coRegistry = st0 and st0.co or nil
+		SIM.stateObj = state
 		-- (0.6) whether a game option is on (st.optsText, the options every game applied from the host's f_opts): the only thing of
 		-- them read while none is on (see SIM.featBridge)
 		SIM.featOn = K.FEAT and type(st0) == "table" and type(st0.optsText) == "string" and st0.optsText ~= ""
@@ -11013,6 +11095,32 @@ end
 -- station's new nodes ('it != components.end()', UI::CSelector) before the resynchronisation could reload it. Left out, a build
 -- comes back with the host's game, as a late one does (G.lateSkip). Only for HOLD seconds: when no resynchronisation comes (the
 -- launcher waits 15 s between two), the builds are applied again, as before. MPFEVER_FAILHOLD=0: applied as before
+-- (sharing system, docs/SHARING-MAP.md section 11) Whether a player's build, as the other games replay it, demolishes a construction of
+-- another company that this company has no right to build on (mpfever_feat_share.lua): the simulation never checked who owns what
+-- a build removes, only the tools' filter did, so a modified client could demolish another company's depot, station or warehouse.
+-- The same answer on every game (the owners and the saved grants are the same); the builder's own game differs from then on, as a
+-- game that cheats does. MPFEVER_NOBUILDGUARD=1 turns it off (on every game); MPFEVER_NOOWNERGUARD=1 turns off both owner guards
+function G.ownerSkip(a)
+	if not (a.co and R.CO and R.CO.mode == "separate" and type(a.args) == "table" and type(a.args[1]) == "table" and type(a.args[1].toRemove) == "table") then return false end
+	if os.getenv("MPFEVER_NOOWNERGUARD") == "1" or os.getenv("MPFEVER_NOBUILDGUARD") == "1" then return false end
+	local why = nil
+	pcall(function()
+		for _, x in ipairs(a.args[1].toRemove) do
+			local e = x
+			if type(x) == "table" then e = x.__ref and R.resolve(x, G.bind or {}) or x.entity end
+			local owner = type(e) == "number" and e >= 0 and CO.idOfEntity(R.CO, R.ownerOf(e)) or nil
+			if owner and owner ~= a.co and not SIM.shareCheck("makeWorldBuildProposalCmd", 0, e, a.co, owner, true) then
+				local c = CO.find(R.CO, owner)
+				why = "a construction to demolish belongs to company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
+				return
+			end
+		end
+	end)
+	if not why then return false end
+	log("NATIVE REPLAY " .. tostring(a.uid) .. " of company " .. tostring(a.co) .. " refused on every game: " .. why)
+	return true
+end
+
 G.BROKEN_HOLD = 45
 function G.brokenSkip(a)
 	-- (0.8.9, #305: seaso's game, the host, 2026-11-14 15:49) Brumaren's edit of a modular station was rebuilt there without the
@@ -11883,7 +11991,7 @@ local function runNativeReplays()
 			-- see G.featNativeAct; nothing while no option is on)
 			if G.featOn then pcall(G.featNativeAct, a) end
 			local okr, errr
-			local skip = G.brokenSkip(a) or G.lateSkip(a, now)
+			local skip = G.brokenSkip(a) or G.lateSkip(a, now) or G.ownerSkip(a)
 			if skip then okr = true
 			elseif a.fn == "terrainEdit" then okr, errr = pcall(withActor, PL(a), replayTerrain, a)
 			elseif a.fn == "assetBuild" then okr, errr = pcall(withActor, PL(a), replayAssets, a)
@@ -19277,6 +19385,199 @@ H.tradetest = function(from, p)
 	nextStep()
 end
 
+-- Owner scenario (sharing system, MPFEVER_SCENARIO=ownertest with MPFEVER_TOGETHER=1, MPFEVER_COMPANIES=separate, the host with
+-- MPFEVER_COAUTO=1, on a COPY of a savegame whose savegame company has lines, vehicles, stations and depots; the client's company
+-- is the empty one): what the client's company may do to the host's company's objects today. Read-only for the host: it notes
+-- the same counts. The client tries, one after the other, as a player's action: to sell a vehicle of the host, to rename a station,
+-- to destroy a line, and (a build, as a tool would send it) to remove a station and a depot. Each attempt notes what this game
+-- sees after it, and both games note the host company's counts again at the end (they must be the same). The answer to the
+-- question "is a demolition by a non-owner refused by the guard, by the engine on this game, or by the engine on the other game".
+H.ownertest = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function note(t) AUTO.results[#AUTO.results + 1] = t; log("AUTOTEST ownertest " .. t) end
+	local E = C.eco()
+	local function otherCo()
+		for _, c in ipairs(G.co.list) do if c.id ~= G.myCo and c.ent and not c.gone and not (E and E.isAi(c)) then return c end end
+		return nil
+	end
+	local function victim()
+		if C.ROLE == "host" then return G.myCo end
+		local o = otherCo()
+		return o and o.id or nil
+	end
+	local function coOf(e)
+		local okO, o = pcall(function() return CO.idOfEntity(G.co, R.ownerOf(e)) end)
+		return okO and o or nil
+	end
+	local function ownedBy(co, kind)
+		local out = {}
+		for _, e in ipairs(R.entitiesWith(kind)) do if coOf(e) == co then out[#out + 1] = e end end
+		table.sort(out)
+		return out
+	end
+	local function constructionsOf(co, what)
+		local out = {}
+		for _, e in ipairs(ownedBy(co, "CONSTRUCTION")) do
+			local okc, c = pcall(function() return api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION) end)
+			if okc and c then
+				local n = 0
+				pcall(function() n = #c[what] end)
+				if n > 0 then out[#out + 1] = e end
+			end
+		end
+		return out
+	end
+	local function nameOf(e)
+		local okN, n = pcall(function() return api.engine.getComponent(e, api.type.ComponentType.NAME).name end)
+		return okN and tostring(n) or "?"
+	end
+	local function counts(tag)
+		local v = victim()
+		if not v then note(tag .. ": no company to look at"); return end
+		note(tag .. ": company " .. v .. " has " .. #ownedBy(v, "TRANSPORT_VEHICLE") .. " vehicle(s), " .. #ownedBy(v, "LINE") .. " line(s), "
+			.. #constructionsOf(v, "stations") .. " station construction(s), " .. #constructionsOf(v, "depots") .. " depot(s)")
+	end
+	local targets = {}
+	local function removeTry(what, e)
+		local okP, errP = pcall(function()
+			local P = api.type.Proposal.new()
+			P.toRemove = { e }
+			local ctx = api.type.Context.new()
+			ctx.checkTerrainAlignment = true
+			ctx.cleanupStreetGraph = false
+			ctx.gatherBuildings = true
+			ctx.player = api.engine.util.getPlayer()
+			deferredSend(G.wbp(P, ctx, false, true), function(res, success)
+				local why = ""
+				if not success then pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end) end
+				note("remove " .. what .. " " .. tostring(e) .. ": the engine here says " .. (success and "built (accepted)" or ("refused " .. why)))
+			end)
+		end)
+		if not okP then note("remove " .. what .. " " .. tostring(e) .. ": the proposal could not be made: " .. shortErr(errP)) end
+	end
+	local steps = {}
+	local function step(what, start, done) steps[#steps + 1] = { what = what, start = start, done = done } end
+	step("a company here", function() end, function() return G.co ~= nil and G.myCo ~= nil and otherCo() ~= nil or C.ROLE == "host" and G.co ~= nil end)
+	step("settle", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 300 end end)())
+	step("before", function()
+			counts("before")
+			local v = victim()
+			targets.veh = (ownedBy(v, "TRANSPORT_VEHICLE"))[1]
+			targets.line = (ownedBy(v, "LINE"))[1]
+			targets.station = constructionsOf(v, "stations")[1]
+			targets.depot = constructionsOf(v, "depots")[1]
+			note("targets: vehicle " .. tostring(targets.veh) .. ", line " .. tostring(targets.line) .. ", station " .. tostring(targets.station) .. " '" .. nameOf(targets.station or -1)
+				.. "', depot " .. tostring(targets.depot))
+		end, function() return true end)
+	-- the sharing system (MPFEVER_OWNERGRANT=0: the option "grants" on, nothing given; =1: the host's chief gives the client's company
+	-- the right to build on its depot (b), to manage its station and its line (m); the client accepts; its attempts then follow)
+	local grantMode = os.getenv("MPFEVER_OWNERGRANT")
+	local F = C.feat()
+	local SH = nil
+	if grantMode and F then
+		F.load(log)
+		SH = F.byId and F.byId.share
+		if C.ROLE == "host" then G.featOpts = F.canon("grants=1", "separate"); G.featTestOpts = G.featOpts; G.featOptsAt = nil end
+	end
+	local function GS() return G.featSt and G.featSt.feat and G.featSt.feat.share end
+	local function gReq(kind, t) F.request("share", kind, SH.encode(t), G.featSt or {}, G.featBridge()) end
+	local function activeGrants()
+		local n = 0
+		for _, g in ipairs((GS() or {}).grants or {}) do if g.state == "active" then n = n + 1 end end
+		return n
+	end
+	if grantMode == "1" and SH then
+		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
+		if C.ROLE == "host" then
+			step("give the rights", function()
+					local other = otherCo()
+					local function give(kind, e, rights)
+						local k, key = SH.rt.describe({ R = R, E = C.eco() }, e or -1)
+						if k ~= kind or not other then return note("cannot give: " .. tostring(kind) .. " " .. tostring(e) .. " is " .. tostring(k)) end
+						note("host gives " .. rights .. " on " .. kind .. " '" .. tostring(key) .. "' to company " .. other.id)
+						gReq("offer", { to = other.id, kind = kind, key = key, rights = rights, rent = 0, months = 0 })
+					end
+					give("depot", targets.depot, "b")
+					give("station", targets.station, "m")
+					give("line", targets.line, "m")
+				end, function() return activeGrants() == 3 end)
+		else
+			local answered = {}
+			step("accept the rights", function() end, function()
+				for _, g in ipairs((GS() or {}).grants or {}) do
+					if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
+				end
+				if activeGrants() == 3 then note("client: the three rights are active"); return true end
+				return false
+			end)
+		end
+	elseif grantMode == "0" then
+		note(C.ROLE .. ": the option 'grants' is on, nothing given")
+	end
+	if C.ROLE == "client" then
+		step("sell the host's vehicle", function()
+				if not targets.veh then return note("no vehicle to try") end
+				uiRequest("makeVehicleSellCmd", { n = 1, [1] = { targets.veh } })
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 240 then
+				note("sell vehicle " .. tostring(targets.veh) .. ": it " .. (targets.veh and api.engine.entityExists(targets.veh) and "still exists" or "is gone")); return true end end end)())
+		step("rename the host's station", function()
+				if not targets.station then return note("no station to try") end
+				uiRequest("makeEntitySetNameCmd", { n = 2, [1] = targets.station, [2] = "OWNERTEST" })
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 240 then
+				note("rename station " .. tostring(targets.station) .. ": its name is now '" .. nameOf(targets.station or -1) .. "'"); return true end end end)())
+		step("destroy the host's line", function()
+				if not targets.line then return note("no line to try") end
+				uiRequest("makeLineDestroyCmd", { n = 1, [1] = targets.line })
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 240 then
+				note("destroy line " .. tostring(targets.line) .. ": it " .. (targets.line and api.engine.entityExists(targets.line) and "still exists" or "is gone")); return true end end end)())
+		step("remove the host's station", function()
+				if not targets.station then return note("no station to try") end
+				removeTry("station", targets.station)
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
+				note("station " .. tostring(targets.station) .. " " .. (targets.station and api.engine.entityExists(targets.station) and "still exists here" or "is gone here")); return true end end end)())
+		step("remove the host's depot", function()
+				if not targets.depot then return note("no depot to try") end
+				removeTry("depot", targets.depot)
+			end,
+			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
+				note("depot " .. tostring(targets.depot) .. " " .. (targets.depot and api.engine.entityExists(targets.depot) and "still exists here" or "is gone here")); return true end end end)())
+	else
+		step("watch", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 4200 end end)())
+	end
+	local i, since = 0, 0
+	local function nextStep()
+		i = i + 1
+		local s = steps[i]
+		if not s then
+			G.waits[#G.waits + 1] = { at = G.frames + 120, fn = function()
+				counts("after")
+				for _, k in ipairs({ "veh", "line", "station", "depot" }) do
+					note("on this game (" .. C.ROLE .. "): " .. k .. " " .. tostring(targets[k]) .. " " .. ((targets[k] and api.engine.entityExists(targets[k])) and "exists" or "is gone"))
+				end
+				G.waits[#G.waits + 1] = { at = G.frames + 300, fn = autoFinish }
+			end }
+			return
+		end
+		pcall(s.start)
+		since = G.frames
+		local function poll()
+			local ok, d = pcall(s.done)
+			if ok and d then return nextStep() end
+			if G.frames - since > 2400 then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within 40 s"); return nextStep() end
+			G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
+		end
+		G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
+	end
+	nextStep()
+end
+
 -- Bankruptcy scenario (MPFEVER_SCENARIO=cobroke, companies mode, MPFEVER_BANKRUPT=3 for the host's rule): the client's company
 -- spends all its money and 100000 more; the host's look at each new month counts it in debt; after 3 months it goes bankrupt
 -- and the client gets a new company. Waits at most 12 minutes (the game's speed: MPFEVER_SPEED).
@@ -24524,6 +24825,7 @@ G.featGui = function(st)
 	local have = type(st.optsText) == "string" and st.optsText or ""
 	G.featOn = have ~= ""
 	G.featSt = st
+	if SIM then SIM.stGui = st end
 	-- (G.featTestOpts: the options an autotest scenario puts into a test's session, see H.journaltest and H.permstest; never set
 	-- otherwise)
 	local want = G.featTestOpts or G.featOpts

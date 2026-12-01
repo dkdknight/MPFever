@@ -297,6 +297,7 @@ local function lineKey(env, line)
 	end)
 	return "L:" .. nameOf(line) .. "|" .. table.concat(parts, ";")
 end
+E.lineKey = lineKey
 
 local function depotKey(con)
 	local ok, k = pcall(function()
@@ -328,6 +329,8 @@ local function stationEntities(env, sg)
 	end)
 	return out
 end
+
+E.stationEntities = stationEntities
 
 local function depotsOf(env, ent)
 	local out = {}
