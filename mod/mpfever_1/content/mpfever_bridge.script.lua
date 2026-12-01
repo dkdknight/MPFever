@@ -19500,7 +19500,7 @@ H.ownertest = function(from, p)
 				note("host: the company's stations and depots are private")
 			end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 240 end end)())
 	end
-	if (grantMode == "1" or grantMode == "2") and SH then
+	if (grantMode == "1" or grantMode == "2" or grantMode == "4") and SH then
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
 		if C.ROLE == "host" and grantMode == "2" then
 			step("give the use right", function()
@@ -19521,7 +19521,7 @@ H.ownertest = function(from, p)
 						local k, key = SH.rt.describe({ R = R, E = C.eco() }, e or -1)
 						if k ~= kind or not other then return note("cannot give: " .. tostring(kind) .. " " .. tostring(e) .. " is " .. tostring(k)) end
 						note("host gives " .. rights .. " on " .. kind .. " '" .. tostring(key) .. "' to company " .. other.id)
-						gReq("offer", { to = other.id, kind = kind, key = key, rights = rights, rent = 0, months = 0 })
+						gReq("offer", { to = other.id, kind = kind, key = key, rights = grantMode == "4" and ("u" .. rights) or rights, rent = grantMode == "4" and 5000 or 0, months = grantMode == "4" and 3 or 0 })
 					end
 					give("depot", targets.depot, "b")
 					give("station", targets.station, "m")
@@ -19561,7 +19561,7 @@ H.ownertest = function(from, p)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 400 then
 				note("vehicle bought at the host's private depot: vehicles " .. veh0 .. " -> " .. #R.entitiesWith("TRANSPORT_VEHICLE")); return true end end end)())
-	elseif C.ROLE == "client" then
+	elseif C.ROLE == "client" and grantMode ~= "4" then
 		step("sell the host's vehicle", function()
 				if not targets.veh then return note("no vehicle to try") end
 				uiRequest("makeVehicleSellCmd", { n = 1, [1] = { targets.veh } })
@@ -19592,8 +19592,13 @@ H.ownertest = function(from, p)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
 				note("depot " .. tostring(targets.depot) .. " " .. (targets.depot and api.engine.entityExists(targets.depot) and "still exists here" or "is gone here")); return true end end end)())
-	else
+	elseif C.ROLE ~= "client" then
 		step("watch", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 4200 end end)())
+	end
+	-- (MPFEVER_OWNERWATCH=<frames>: both games stay open that long, for a person to look at the pages and to take pictures)
+	if tonumber(os.getenv("MPFEVER_OWNERWATCH") or "") then
+		local keep = tonumber(os.getenv("MPFEVER_OWNERWATCH"))
+		step("stay open", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > keep end end)())
 	end
 	local i, since = 0, 0
 	local function nextStep()
