@@ -192,3 +192,15 @@ host depot.
 
 The host's stops include street stops (key `e:...`) and industries' stations; each is its own `station` lot and needs its own grant.
 Not run in game: the team leads (offline test only), a warehouse's `u` right.
+
+## 15. Third round (the remaining list)
+
+- **Build guard, constructions only.** `executeActionOnce` and `G.ownerSkip` looked at every entity a build removes. A connection to another company's open track removes (splits) that company's segment: it would have been refused. They now look at constructions only (a station, a depot, a warehouse). Track and street segments of another company are still not guarded against a modified client.
+- **Tools of the receiving company.** `G.grantNet` (bridge) lists the entities of the objects other companies gave this company the right to build on (`b`): station groups and their stations, depots and their depot entities, warehouses; and, for a grant on the network (kind `net`), `G.openNet` puts that company in the `open` and `roads` maps, so all its tracks and streets are listed. They go into `open_net.txt`, which the native `IsOwnedByOtherPlayer` hook answers false for, on the interface thread (as for open tracks).
+- **Kind `net`.** One lot a company, key `N:<company>`, the right `b` only.
+- **A line's key without its name.** `M.normKey`: `L:<name>|<stops>` becomes `L|<stops>`; renaming a line keeps its grants; two lines with the same stops share a grant.
+- **The right to use a line is the right to stop at its stops** (`sync` derives `station|<stop>` from the key); a warehouse lot carries its station group (`sg`) for the same reason.
+- **Managers.** The chief names members of its company (`f_share_manager`, `s.mgr`) who give, accept and take back rights, as a team lead does; a list of the members on the first tab of the Hub page.
+- **Unpaid rent.** A company that cannot pay a month's rent has the right suspended (`g.unpaid`, no `M.has`, nothing in the registry); paid the next month, it is back; unpaid two months running, the grant ends.
+- **An object of another company** with an offer or a right for this company on it shows a Sharing button of its own in its window (the game draws no action bar there).
+- Tests: `tests/test_feat_share.py` (keys, stops, warehouses, network, managers, unpaid rent); `ownertest` mode 1 now also reads the receiving game's `open_net.txt`.

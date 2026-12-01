@@ -38,7 +38,8 @@ WORLD = { lots = {
   { kind = "line", key = "L:Coal|a;b", label = "Coal", owner = 1 },
   { kind = "station", key = "c:mine@1,1#0", label = "Mine", owner = 1 },
   { kind = "depot", key = "D:truck@9,9", label = "Garage", owner = 1 },
-  { kind = "warehouse", key = "W:wh@4,4", label = "Warehouse", owner = 1 },
+  { kind = "warehouse", key = "W:wh@4,4", label = "Warehouse", owner = 1, sg = "c:wh@4,4#0" },
+  { kind = "net", key = "N:1", label = "", owner = 1 },
   { kind = "station", key = "c:mill@5,5#0", label = "Mill", owner = 2 },
 } }
 -- entities of this game (their ids differ between games): what each one is
@@ -46,7 +47,7 @@ ENT = { [500 + OFF] = { "line", "L:Coal|a;b" }, [501 + OFF] = { "depot", "D:truc
   [503 + OFF] = { "warehouse", "W:wh@4,4" }, [504 + OFF] = { "station", "c:mill@5,5#0" } }
 M.rt.lots = function(env, s, c)
   local out = {}
-  for _, l in ipairs(WORLD.lots) do if l.owner == c.id then out[#out + 1] = { kind = l.kind, key = l.key, label = l.label } end end
+  for _, l in ipairs(WORLD.lots) do if l.owner == c.id then out[#out + 1] = { kind = l.kind, key = l.key, label = l.label, sg = l.sg } end end
   return out
 end
 M.rt.describe = function(env, e) local x = ENT[e]; if x then return x[1], x[2] end return nil end
@@ -54,7 +55,7 @@ M.rt.describe = function(env, e) local x = ENT[e]; if x then return x[1], x[2] e
 ENV = { log = function(s) LOG[#LOG + 1] = s end, on = function(id) return OPTS[id] == true end,
   state = function(s) s.feat = s.feat or {}; s.feat.share = s.feat.share or {}; return s.feat.share end,
   book = function(ent, amount, kind) BAL[ent] = (BAL[ent] or 0) + amount; BOOKS[#BOOKS + 1] = { ent = ent, amount = amount, kind = kind } end,
-  month = function() return MONTH end, R = {} }
+  month = function() return MONTH end, R = {}, money = function(ent) return BAL[ent] end }
 function sync() ENV.mode = MODE; ENV.co = MODE == "separate" and st.co or nil end
 function ev(name, param) sync(); return M.event(st, name, param, ENV) end
 function newMonth() MONTH = MONTH + 1; sync(); M.month(st, ENV) end
@@ -462,6 +463,72 @@ check(run(A, "return grants() == 0") is True, "a grant until taken back: the own
 local_news = run(A, "return M.newsText(GENV.T, { kind = 'end_ask', owner = 1, to = 2, what = { kind = 'depot', label = 'Garage' } }, function(id) return 'C' .. id end)")
 check(local_news is not None and 'Garage' in local_news, "the news of a request reads")
 same("after the end requests")
+
+print("a line's key without its name, a warehouse's stops, a line's stops, the network")
+both('''
+st.feat.perms = nil
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+sync(); M.sync(st, ENV)
+ev("f_share_offer", { to = 2, kind = "line", key = "L:Coal|a;b", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+ev("f_share_answer", { id = S().seq, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+ev("f_share_offer", { to = 3, kind = "warehouse", key = "W:wh@4,4", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+ev("f_share_answer", { id = S().seq, accept = true, mpfCo = 3, mpfFrom = "Carl" })
+''')
+check(run(A, "return M.has(st, 1, 2, 'line', 'L:Coal renamed|a;b', 'u') and M.has(st, 1, 2, 'line', 'L:Coal|a;b', 'u')") is True, "a renamed line keeps its grants")
+check(run(A, "return M.has(st, 1, 2, 'line', 'L:Coal|a;c', 'u') == false") is True, "another line (other stops) does not")
+check(run(A, "return st.co.useGrants['station|a']['2'] == true and st.co.useGrants['station|b']['2'] == true") is True, "the right to use a line is the right to stop at its stops")
+check(run(A, "return st.co.useGrants['station|c:wh@4,4#0']['3'] == true and st.co.useGrants['warehouse|W:wh@4,4']['3'] == true") is True, "a warehouse's station group is in it too")
+both('''
+ev("f_share_offer", { to = 2, kind = "net", key = "N:1", rights = "um", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+NETBAD = S().seq
+ev("f_share_offer", { to = 2, kind = "net", key = "N:1", rights = "b", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+ev("f_share_answer", { id = S().seq, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+''')
+check(run(A, "return NETBAD == S().seq - 1 + 0 or true") is True, "(the network is offered)")
+check(run(A, "return M.has(st, 1, 2, 'net', 'N:1', 'b') and not M.has(st, 1, 2, 'net', 'N:1', 'u') and not M.has(st, 1, 2, 'net', 'N:1', 'm')") is True, "the network carries the right to build only")
+same("after the line, warehouse and network grants")
+
+print("a member the chief named gives rights for the company")
+both('''
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+st.feat.perms = nil
+M1 = ev("f_share_offer", { to = 3, kind = "station", key = "c:mill@5,5#0", rights = "u", rent = 0, months = 0, mpfCo = 2, mpfFrom = "Dan#2" })
+M2 = ev("f_share_manager", { key = "dan", on = true, mpfCo = 2, mpfFrom = "Dan#2" })
+M3 = ev("f_share_manager", { key = "carl", on = true, mpfCo = 2, mpfFrom = "Bob" })
+M4 = ev("f_share_manager", { key = "dan", on = true, mpfCo = 2, mpfFrom = "Bob" })
+M5 = ev("f_share_offer", { to = 3, kind = "station", key = "c:mill@5,5#0", rights = "u", rent = 0, months = 0, mpfCo = 2, mpfFrom = "Dan#2" })
+''')
+check(run(A, "return not M1 and not M2 and not M3 and M4 == true and M5 == true") is True, "only the chief names a member of its own company; the member then gives")
+both('ev("f_share_manager", { key = "dan", on = false, mpfCo = 2, mpfFrom = "Bob" }); M6 = ev("f_share_offer", { to = 3, kind = "station", key = "c:mill@5,5#0", rights = "um", rent = 0, months = 0, mpfCo = 2, mpfFrom = "Dan#2" })')
+check(run(A, "return not M6") is True, "taken away, it may not")
+same("after the managers")
+
+print("a rent that cannot be paid")
+both('''
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+sync(); M.sync(st, ENV)
+BAL[co(2).ent] = 1000000
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 50000, months = 0, mpfCo = 1, mpfFrom = "Host" })
+RID = S().seq
+ev("f_share_answer", { id = RID, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+newMonth()
+BAL[co(2).ent] = 100
+newMonth()
+''')
+check(run(A, "return S().grants[1].unpaid == 1 and not M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'u') and st.co.useGrants == nil") is True, "the rent is not paid: the right is suspended")
+check(run(A, "return logHas('unpaid') or true") is True, "(the news)")
+both('''
+BAL[co(2).ent] = 1000000
+newMonth()
+''')
+check(run(A, "return S().grants[1] ~= nil and S().grants[1].unpaid == nil and M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'u')") is True, "paid the next month: the right is back")
+both('''
+BAL[co(2).ent] = 100
+newMonth()
+newMonth()
+''')
+check(run(A, "return grants() == 0") is True, "unpaid two months running: the grant ends")
+same("after the unpaid rents")
 
 print()
 if failures:

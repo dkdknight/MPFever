@@ -1420,7 +1420,11 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 		local refusedB = nil
 		pcall(function()
 			for _, x in ipairs(a.args[1].toRemove) do
-				local owner = type(x) == "number" and CO.idOfEntity(R.CO, R.ownerOf(x)) or nil
+				-- (constructions only: a track or a street segment goes with the build of a connection to another company's open
+				-- network, a node or an edge is not a building)
+				local isCon = false
+				if type(x) == "number" then pcall(function() isCon = api.engine.getComponent(x, api.type.ComponentType.CONSTRUCTION) ~= nil end) end
+				local owner = isCon and CO.idOfEntity(R.CO, R.ownerOf(x)) or nil
 				if owner and owner ~= a.co and not (SIM and SIM.shareCheck and SIM.shareCheck(a.fn, 0, x, a.co, owner, true)) then
 					local c = CO.find(R.CO, owner)
 					refusedB = "a construction to demolish belongs to company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
@@ -11109,7 +11113,9 @@ function G.ownerSkip(a)
 		for _, x in ipairs(a.args[1].toRemove) do
 			local e = x
 			if type(x) == "table" then e = x.__ref and R.resolve(x, G.bind or {}) or x.entity end
-			local owner = type(e) == "number" and e >= 0 and CO.idOfEntity(R.CO, R.ownerOf(e)) or nil
+			local isCon = false
+			if type(e) == "number" and e >= 0 then pcall(function() isCon = api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION) ~= nil end) end
+			local owner = isCon and CO.idOfEntity(R.CO, R.ownerOf(e)) or nil
 			if owner and owner ~= a.co and not SIM.shareCheck("makeWorldBuildProposalCmd", 0, e, a.co, owner, true) then
 				local c = CO.find(R.CO, owner)
 				why = "a construction to demolish belongs to company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
@@ -19541,6 +19547,16 @@ H.ownertest = function(from, p)
 	elseif grantMode == "0" then
 		note(C.ROLE .. ": the option 'grants' is on, nothing given")
 	end
+	if C.ROLE == "client" and grantMode == "1" then
+		-- (the tools' list: the depot the host gave the right to build on is in this game's open_net.txt, see G.grantNet)
+		step("the tools' list", function() end, (function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 900 then
+			local f = C.IO.open(C.DIR .. BS .. "open_net.txt", "rb")
+			local txt = ""
+			if f then txt = f:read("*a") or ""; f:close() end
+			local inList = (" " .. txt:gsub("%s+", " ") .. " "):find(" " .. tostring(targets.depot) .. " ", 1, true) ~= nil
+			note("open_net.txt: the depot " .. tostring(targets.depot) .. " the host gave the right to build on is " .. (inList and "in" or "NOT in") .. " the list (" .. #txt .. " characters)")
+			return true end end end)())
+	end
 	if C.ROLE == "client" and useMode then
 		local lines0, veh0 = 0, 0
 		step("the host's rules are in", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 900 end end)())
@@ -23786,10 +23802,67 @@ end
 -- could ever connect to another's open tracks (open_net.txt held nothing, "0 entities" in native.log). A track is a segment without
 -- a street component, as the scenarios already tell them (see G.openTracks, which also keeps each segment's owner from one look to
 -- the next instead of reading every segment again). MPFEVER_TRACKTYPE=0: as before (BASE_EDGE_TRACK, MPFEVER_OPENNETFAST read).
+-- The objects other companies gave this company the right to build on (the right "b", mpfever_feat_share.lua), as the entities the
+-- tools of this game let its player work on (the open_net.txt list, see IsOwnedByOtherPlayer in the native module): the
+-- constructions of a station, a depot, a warehouse, and the companies that gave their network of tracks and roads. Returns the
+-- entities, a signature of the grants (nil, "" when there is none) and the companies whose network it is. Made again when the
+-- grants change, else every minute.
+G.grantNet = function(me)
+	local st = G.featSt
+	local s = st and st.feat and st.feat.share
+	if type(s) ~= "table" or type(s.grants) ~= "table" or #s.grants == 0 then return nil, "", {} end
+	local want, nets, sig = {}, {}, {}
+	for _, g in ipairs(s.grants) do
+		if g.state == "active" and g.to == me.id and not g.unpaid and tostring(g.rights):find("b", 1, true) then
+			if g.kind == "net" then nets[g.owner] = true
+			elseif g.kind == "station" or g.kind == "depot" or g.kind == "warehouse" then want[g.kind .. "|" .. tostring(g.key)] = true end
+			sig[#sig + 1] = g.id .. g.kind
+		end
+	end
+	if #sig == 0 then return nil, "", {} end
+	table.sort(sig)
+	local gsig = table.concat(sig, ",")
+	local C0 = G.grantNetCache
+	if C0 and C0.sig == gsig and G.frames - C0.at < 3600 then return C0.ids, gsig, nets end
+	local F = C.feat()
+	local E = C.eco()
+	local ids, seen = {}, {}
+	local function add(e) if type(e) == "number" and e >= 0 and not seen[e] then seen[e] = true; ids[#ids + 1] = e end end
+	if F and E and next(want) ~= nil then
+		pcall(function()
+			for _, sg in ipairs(R.entitiesWith("STATION_GROUP")) do
+				local okk, key = pcall(R.sgKey, sg)
+				if okk and want["station|" .. tostring(key)] then
+					add(sg)
+					for _, x in ipairs(E.stationEntities({ R = R }, sg)) do add(x) end
+				end
+			end
+			for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
+				local okc, con = pcall(api.engine.getComponent, e, api.type.ComponentType.CONSTRUCTION)
+				if okc and con then
+					if con.depots and #con.depots > 0 then
+						if want["depot|" .. tostring(E.depotKey(e))] then
+							add(e)
+							for i = 1, #con.depots do add(con.depots[i]) end
+						end
+					elseif E.isWarehouseFile(con.fileName) and want["warehouse|" .. tostring(E.warehouseKey(e))] then
+						add(e)
+					end
+				end
+			end
+		end)
+	end
+	G.grantNetCache = { sig = gsig, at = G.frames, ids = ids }
+	log("share: " .. #ids .. " entity(ies) of the objects given to company " .. tostring(me.id) .. " are open to its tools")
+	return ids, gsig, nets
+end
+
 G.openNet = function(reg, me)
 	local E = C.eco()
 	if not E then return end
 	local open, sig = {}, {}
+	local grantIds, grantSig, grantNets = G.grantNet(me)
+	if grantSig ~= "" then sig[#sig + 1] = "g" .. grantSig end
 	-- (0.6.2: the roads of the companies whose road rule is open, see E.roadRule; roads[ent] = true)
 	local roads = {}
 	for _, co in ipairs(reg.list) do
@@ -23797,6 +23870,8 @@ G.openNet = function(reg, me)
 			local r = E.trackRule(reg, co)
 			if r.rule == "open" or r.rule == "toll" then open[co.ent] = true; sig[#sig + 1] = co.ent end
 			if E.roadRule and E.roadRule(reg, co).rule == "open" then roads[co.ent] = true; sig[#sig + 1] = "r" .. co.ent end
+			-- (a company that gave its network of tracks and roads to this one: all of it, whatever its rules)
+			if grantNets[co.id] then open[co.ent] = true; roads[co.ent] = true; sig[#sig + 1] = "n" .. co.ent end
 		end
 	end
 	-- ((0.8.17, speed) nothing built since the last look and the same open companies: the list is the same, the look is skipped)
@@ -23852,6 +23927,7 @@ G.openNet = function(reg, me)
 			end
 		end
 	end
+	for _, e in ipairs(grantIds or {}) do add(e) end
 	G.openNetSkipKey, G.openNetSkipNext = G.openNetSkipNext, nil
 	table.sort(ids)
 	local txt = table.concat(ids, " ")

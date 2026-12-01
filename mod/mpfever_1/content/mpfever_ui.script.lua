@@ -1460,6 +1460,13 @@ local function installOwnerLine(react, builtin)
 		local ver = react.useState(U.shareVersion or 0)
 		local rver = react.useState(U.rulesVersion or 0)
 		local pending = react.useState(nil)   -- the choice just made, until every game has applied it: { v, at }
+		-- (the sharing page's text as last drawn: an offer or a right given to this company on the object shows a button, below)
+		local shSig = react.useState("")
+		react.onStepTimer(function()
+			if not p.shareEnt then return end
+			local okS, sig = pcall(U.shareObjModel)
+			if okS and shSig:old() ~= sig then shSig:set(sig) end
+		end, 1)
 		react.onStepTimer(function()
 			local v = U.shareVersion or 0
 			if ver:old() ~= v then ver:set(v) end
@@ -1591,6 +1598,16 @@ local function installOwnerLine(react, builtin)
 			end
 		end
 		children[#children + 1] = inner
+		-- (an object of another company, with an offer or a right given to this company on it: the game draws no action bar there,
+		-- so the Sharing button comes in a row of its own; the owner's has it in the action bar, see U.shareBarParam)
+		if p.shareEnt then
+			local okT, sel = pcall(U.shareTarget, p.shareEnt)
+			if okT and sel and not sel.owned then
+				children[#children + 1] = builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
+					builtin.Button { meta = { class = "secondary" }, content = builtin.TextView { text = T("Partage", "Sharing") },
+						onClick = function() U.openShareWin(sel) end } } }
+			end
+		end
 		return builtin.BoxLayout { orientation = builtin.type.Orientation.Vertical, children = children }
 	end)
 	local orig = mew.makeEntityWindowContent
@@ -1626,6 +1643,7 @@ local function installOwnerLine(react, builtin)
 			shareEdit = share and share.canEdit or nil, shareCo = share and share.co or nil, shareMine = share and share.mine or nil,
 			depotKey = depot and depot.key or nil, depotEdit = depot and depot.canEdit or nil, depotCo = depot and depot.co or nil,
 			depotEnts = depot and depot.ents or nil, depotOwner = depot and depot.owner or nil,
+			shareEnt = target,
 			keyEntity = type(r.param) == "table" and r.param.keyEntity or nil, meta = type(r.param) == "table" and r.param.meta or nil }
 		return w
 	end

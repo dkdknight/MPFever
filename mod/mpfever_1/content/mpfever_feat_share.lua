@@ -33,11 +33,11 @@ M.OPTIONS = {
 			"A company's chief can give another company, free or for a rent, the right to use, manage or demolish a line, a station, a depot or a warehouse. Without a grant, nothing that belongs to another company can be touched." },
 		modes = "separate" },
 }
-M.EVENTS = { f_share_offer = true, f_share_answer = true, f_share_revoke = true, f_share_endanswer = true }
+M.EVENTS = { f_share_offer = true, f_share_answer = true, f_share_revoke = true, f_share_endanswer = true, f_share_manager = true }
 M.TAB = { id = "share", title = { "Partages", "Sharing" } }
 
 -- the rights each kind of asset may carry
-M.KINDS = { line = "um", station = "umb", depot = "umb", warehouse = "umb" }
+M.KINDS = { line = "um", station = "umb", depot = "umb", warehouse = "umb", net = "b" }
 M.RIGHT_ORDER = "umb"
 M.MAX_RENT = 100000000
 M.MAX_OPEN = 20               -- offers and grants (running or not) a company is the owner of
@@ -98,7 +98,9 @@ local function mayAct(st, c, key)
 	if not c or not key then return false end
 	if chief(c) == key then return true end
 	local f = type(st) == "table" and type(st.feat) == "table" and st.feat.perms or nil
-	return type(f) == "table" and type(f.lead) == "table" and f.lead[key] == c.id or false
+	if type(f) == "table" and type(f.lead) == "table" and f.lead[key] == c.id then return true end
+	local me = type(st) == "table" and type(st.feat) == "table" and st.feat[M.ID] or nil
+	return type(me) == "table" and type(me.mgr) == "table" and me.mgr[key] == c.id or false
 end
 M.mayAct = mayAct
 
@@ -192,6 +194,16 @@ end
 
 function M.rt.R(env) return (env and env.R) or modFile("mpfever_refs.lua") end
 
+-- A line's key is "L:<name>|<its stops>": the grants name it by its stops ("L|<stops>"), so that renaming a line does not end them
+-- (two lines with the same stops share a grant). The other kinds' keys are kept.
+function M.normKey(kind, key)
+	if kind == "line" and type(key) == "string" then
+		local stops = key:match("^L:[^|]*|(.*)$")
+		if stops then return "L|" .. stops end
+	end
+	return key
+end
+
 -- the assets a company owns: { {kind, key, label} } as mpfever_eco.lua's E.lotsOf (the same keys on every game)
 function M.rt.lots(env, st, c)
 	if not (c and c.ent) then return {} end
@@ -202,7 +214,20 @@ function M.rt.lots(env, st, c)
 	local E = modFile("mpfever_eco.lua")
 	if E and E.lotsOf then
 		local ok, lots = pcall(E.lotsOf, { R = M.rt.R(env), log = env.log }, c)
-		if ok and type(lots) == "table" then return lots end
+		if ok and type(lots) == "table" then
+			-- (a warehouse's station group: the stops of lines are settled there, see E.useGranted; the network of tracks and roads)
+			pcall(function()
+				local R = M.rt.R(env)
+				local byKey = {}
+				for _, w in ipairs(E.warehousesOf({ R = R }, c.ent)) do
+					local okg, sg = pcall(R.stationGroupOf, w)
+					if okg and sg then byKey[E.warehouseKey(w)] = R.sgKey(sg) end
+				end
+				for _, l in ipairs(lots) do if l.kind == "warehouse" and byKey[l.key] then l.sg = byKey[l.key] end end
+			end)
+			lots[#lots + 1] = { kind = "net", key = "N:" .. tostring(c.id), label = "" }
+			return lots
+		end
 	end
 	return {}
 end
@@ -213,7 +238,7 @@ function M.rt.describe(env, e)
 	local E, R = (env and env.E) or modFile("mpfever_eco.lua"), M.rt.R(env)
 	if not (E and R and type(e) == "number") then return nil end
 	local function comp(name) local ok, c = pcall(function() return api.engine.getComponent(e, api.type.ComponentType[name]) end) return ok and c or nil end
-	if comp("LINE") then return "line", E.lineKey({ R = R }, e) end
+	if comp("LINE") then return "line", M.normKey("line", E.lineKey({ R = R }, e)) end
 	if comp("STATION_GROUP") then return "station", R.sgKey(e) end
 	local con = comp("CONSTRUCTION")
 	if con then
@@ -237,8 +262,10 @@ end
 function M.has(st, owner, to, kind, key, right)
 	local s = peek(st)
 	if not s then return false end
+	key = M.normKey(kind, key)
 	for _, g in ipairs(s.grants or {}) do
-		if g.state == "active" and g.owner == owner and g.to == to and g.kind == kind and g.key == key and g.rights:find(right, 1, true) then
+		if g.state == "active" and not g.unpaid and g.owner == owner and g.to == to and g.kind == kind and M.normKey(g.kind, g.key) == key
+			and g.rights:find(right, 1, true) then
 			return true
 		end
 	end
@@ -284,6 +311,7 @@ local function eventImpl(st, name, param, env)
 		local to = findCo(reg, int(param.to))
 		if not playing(to) or to.id == mine.id then return refuse("company " .. tostring(param.to)) end
 		local kind, akey = tostring(param.kind), param.key
+		akey = M.normKey(kind, akey)
 		if not M.KINDS[kind] or type(akey) ~= "string" or akey == "" then return refuse("asset " .. kind) end
 		local rights = M.normRights(kind, param.rights)
 		if not rights then return refuse("rights " .. tostring(param.rights) .. " for a " .. kind) end
@@ -291,7 +319,7 @@ local function eventImpl(st, name, param, env)
 		if rent ~= tonumber(param.rent or 0) or rent < 0 or rent > M.MAX_RENT then return refuse("rent " .. tostring(param.rent)) end
 		if not oneOf(months, M.MONTHS) then return refuse("months " .. tostring(param.months)) end
 		local found = nil
-		for _, l in ipairs(M.rt.lots(env, st, mine)) do if l.kind == kind and l.key == akey then found = l end end
+		for _, l in ipairs(M.rt.lots(env, st, mine)) do if l.kind == kind and M.normKey(l.kind, l.key) == akey then found = l end end
 		if not found then return refuse("company " .. mine.id .. " has no such " .. kind) end
 		-- (the same asset to the same company again: the new offer replaces the old one, a running grant included)
 		local again = nil
@@ -301,10 +329,24 @@ local function eventImpl(st, name, param, env)
 		if again then table.remove(s.grants, again) end
 		s.seq = s.seq + 1
 		local g = { id = s.seq, owner = mine.id, to = to.id, kind = kind, key = akey, label = tostring(found.label or ""), rights = rights,
-			rent = rent, months = months, state = "offer", mon = monthNow(env, s) }
+			rent = rent, months = months, state = "offer", mon = monthNow(env, s), sg = found.sg }
 		s.grants[#s.grants + 1] = g
 		news(s, { kind = "offer", owner = g.owner, to = g.to, what = { kind = kind, label = g.label }, rights = rights, rent = rent, months = months })
 		env.log("share: company " .. mine.id .. " offers " .. rights .. " on " .. kind .. " '" .. g.label .. "' to company " .. to.id .. " (rent " .. rent .. ", " .. months .. " months, grant " .. g.id .. ")")
+		return true
+	end
+	if name == "f_share_manager" then
+		-- the chief of a company names the members of its company who give and answer for it too (or takes that back)
+		if not (playing(mine) and chief(mine) == key) then return refuse("not the chief of company " .. tostring(param.mpfCo)) end
+		local target = keyOf(param.key)
+		local isMember = false
+		for _, m in ipairs(members(mine)) do if keyOf(m.key) == target then isMember = true end end
+		if not isMember or target == key then return refuse("'" .. tostring(param.key) .. "' is not another member of company " .. mine.id) end
+		s = state(st, env)
+		s.mgr = type(s.mgr) == "table" and s.mgr or {}
+		local on = param.on == true or param.on == 1 or param.on == "1"
+		s.mgr[target] = on and mine.id or nil
+		env.log("share: " .. target .. (on and " may give rights for company " or " no longer gives rights for company ") .. mine.id)
 		return true
 	end
 	if not s then return refuse("no grant") end
@@ -325,7 +367,7 @@ local function eventImpl(st, name, param, env)
 		end
 		-- (the asset must still be the owner's)
 		local found = false
-		for _, l in ipairs(M.rt.lots(env, st, owner)) do if l.kind == g.kind and l.key == g.key then found = true end end
+		for _, l in ipairs(M.rt.lots(env, st, owner)) do if l.kind == g.kind and M.normKey(l.kind, l.key) == M.normKey(g.kind, g.key) then found = true end end
 		if not found then
 			table.remove(s.grants, i)
 			news(s, { kind = "changed", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
@@ -379,11 +421,21 @@ local function sync(st, env)
 	local out, any = {}, false
 	if s and env.on and env.on("grants") then
 		for _, g in ipairs(s.grants or {}) do
-			if g.state == "active" and g.rights:find("u", 1, true) and (g.kind == "station" or g.kind == "depot" or g.kind == "warehouse") then
-				local k = g.kind .. "|" .. tostring(g.key)
-				out[k] = out[k] or {}
-				out[k][tostring(g.to)] = true
-				any = true
+			if g.state == "active" and not g.unpaid and g.rights:find("u", 1, true) then
+				local function give(kind, key)
+					local k = kind .. "|" .. tostring(key)
+					out[k] = out[k] or {}
+					out[k][tostring(g.to)] = true
+					any = true
+				end
+				if g.kind == "station" or g.kind == "depot" or g.kind == "warehouse" then give(g.kind, g.key) end
+				-- (a warehouse is a station group of lines' stops too)
+				if g.kind == "warehouse" and g.sg then give("station", g.sg) end
+				-- (the right to use a line is the right to stop at its stops)
+				if g.kind == "line" then
+					local stops = M.normKey("line", g.key):match("^L|(.*)$")
+					for stop in tostring(stops or ""):gmatch("[^;]+") do give("station", stop) end
+				end
 			end
 		end
 	end
@@ -409,7 +461,7 @@ local function monthImpl(st, env)
 	local lotsOf = {}
 	local function has(owner, kind, key)
 		if not lotsOf[owner.id] then lotsOf[owner.id] = M.rt.lots(env, st, owner) end
-		for _, l in ipairs(lotsOf[owner.id]) do if l.kind == kind and l.key == key then return true end end
+		for _, l in ipairs(lotsOf[owner.id]) do if l.kind == kind and M.normKey(l.kind, l.key) == M.normKey(kind, key) then return true end end
 		return false
 	end
 	local i = 1
@@ -428,9 +480,24 @@ local function monthImpl(st, env)
 			if not has(owner, g.kind, g.key) then drop, why = true, "asset" end
 			-- (the month's rent first: a grant of three months pays three rents, then ends)
 			if not drop and g.rent > 0 and m > (g.start or m) then
-				book(env, to, -g.rent, "maintenance")
-				book(env, owner, g.rent, "income")
-				g.paid = (g.paid or 0) + g.rent
+				local have = env.money and env.money(to.ent) or nil
+				if tonumber(have) and have < g.rent then
+					-- (the company that receives cannot pay: the right is suspended; unpaid two months running, it ends)
+					g.unpaid = (g.unpaid or 0) + 1
+					if g.unpaid >= 2 then
+						drop, why = true, "unpaid"
+					else
+						news(s, { kind = "rent_unpaid", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label }, rent = g.rent })
+					end
+				else
+					book(env, to, -g.rent, "maintenance")
+					book(env, owner, g.rent, "income")
+					g.paid = (g.paid or 0) + g.rent
+					if g.unpaid then
+						g.unpaid = nil
+						news(s, { kind = "rent_paid", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
+					end
+				end
 			end
 			if not drop and g.months > 0 and m - (g.start or m) >= g.months then drop, why = true, "done" end
 		end
@@ -496,6 +563,12 @@ M.TX = {
 	n_revoked = { "%s reprend ses droits à %s sur %s.", "%s takes back its rights from %s on %s." },
 	n_given_back = { "%s rend ses droits à %s sur %s.", "%s gives its rights back to %s on %s." },
 	n_changed = { "L'offre de %s sur %s n'est plus possible : le bien a changé.", "The offer from %s on %s is no longer possible: the asset changed." },
+	k_net = { "voies et routes", "tracks and roads" },
+	n_rent_unpaid = { "%s ne peut pas payer son loyer pour %s : le droit est suspendu.", "%s cannot pay its rent for %s: the right is suspended." },
+	n_rent_paid = { "%s a payé son loyer pour %s : le droit reprend.", "%s paid its rent for %s: the right is back." },
+	mgr_title = { "Qui donne des droits pour l'entreprise", "Who gives rights for the company" },
+	mgr_none = { "Aucun autre membre dans votre entreprise.", "No other member in your company." },
+	mgr_note = { "Le chef, ses chefs d'équipe et les membres choisis ici donnent, acceptent et reprennent les droits.", "The chief, its team leads and the members chosen here give, accept and take back the rights." },
 	end_btn = { "Demander la fin", "Ask to end" },
 	end_waiting = { "Fin demandée : la réponse de %s est attendue.", "End asked: the answer of %s is awaited." },
 	end_from = { "%s demande la fin de ce droit.", "%s asks to end this right." },
@@ -565,6 +638,8 @@ function M.newsText(T, n, name)
 	if k == "given_back" then return tr(X.n_given_back, name(n.to), name(n.owner), what) end
 	if k == "changed" then return tr(X.n_changed, name(n.owner), what) end
 	if k == "ended" then return tr(X.n_ended, name(n.to), what, name(n.owner)) end
+	if k == "rent_unpaid" then return tr(X.n_rent_unpaid, name(n.to), what) end
+	if k == "rent_paid" then return tr(X.n_rent_paid, name(n.to), what) end
 	if k == "end_ask" then return tr(X.n_end_ask, name(n.owner), name(n.to), what) end
 	if k == "end_refused" then return tr(X.n_end_refused, name(n.to), name(n.owner), what) end
 	if k == "end_expired" then return tr(X.n_end_expired, name(n.owner), name(n.to), what) end
@@ -647,6 +722,13 @@ local function windowFile(st, s, reg, env)
 			if M.KINDS[l.kind] then L[#L + 1] = "lot\t" .. tostring(l.kind) .. "\t" .. M.enc(l.key) .. "\t" .. M.enc(l.label) end
 		end
 	end
+	if mine and chief(mine) == keyOf(env.me) then
+		local mgr = s and type(s.mgr) == "table" and s.mgr or {}
+		for _, mm in ipairs(members(mine)) do
+			local k = keyOf(mm.key)
+			if k ~= keyOf(env.me) then L[#L + 1] = "member\t" .. M.enc(k) .. "\t" .. (mgr[k] == mine.id and 1 or 0) end
+		end
+	end
 	local me = mine and mine.id or -1
 	for _, g in ipairs(s and s.grants or {}) do
 		if g.owner == me or g.to == me then
@@ -691,6 +773,11 @@ function M.request(kind, payload, st, env)
 		return false
 	end
 	local yes = p.accept == true or p.accept == "1"
+	if kind == "manager" then
+		if chief(mine) ~= keyOf(env.me) then env.chat(T(M.TX.only_chief[1], M.TX.only_chief[2])); return false end
+		env.send("f_share_manager", { key = p.key, on = p.on == true or p.on == "1" })
+		return true
+	end
 	if kind == "offer" then
 		env.send("f_share_offer", { to = tonumber(p.to), kind = p.kind, key = p.key, rights = p.rights, rent = tonumber(p.rent) or 0, months = tonumber(p.months) or 0 })
 	elseif kind == "answer" then
@@ -709,7 +796,7 @@ end
 M.form = {}
 
 function M.parse(lines)
-	local m = { cos = {}, names = {}, lots = {}, grants = {}, news = {} }
+	local m = { cos = {}, names = {}, lots = {}, grants = {}, news = {}, members = {} }
 	for _, line in ipairs(lines or {}) do
 		local f = {}
 		for x in (tostring(line) .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = x end
@@ -724,6 +811,8 @@ function M.parse(lines)
 			m.names[c.id] = c.name
 		elseif k == "lot" then
 			m.lots[#m.lots + 1] = { kind = f[2], key = M.dec(f[3]), label = M.dec(f[4]) }
+		elseif k == "member" then
+			m.members[#m.members + 1] = { key = M.dec(f[2]), mgr = f[3] == "1" }
 		elseif k == "grant" then
 			m.grants[#m.grants + 1] = { id = tonumber(f[2]), state = f[3], owner = tonumber(f[4]), to = tonumber(f[5]), kind = f[6], label = M.dec(f[7]),
 				rights = f[8] or "", rent = tonumber(f[9]) or 0, months = tonumber(f[10]) or 0, key = f[11] and M.dec(f[11]) or "", ask = f[12] == "1" }
@@ -891,6 +980,7 @@ M.TX2 = {
 	h_lines = { "Lignes", "Lines" },
 	h_stations = { "Gares et arrêts", "Stations and stops" },
 	h_depots = { "Dépôts", "Depots" },
+	h_nets = { "Voies et routes", "Tracks and roads" },
 	h_warehouses = { "Entrepôts", "Warehouses" },
 	rent_field = { "Loyer par mois, en dollars (0 = gratuit)", "Rent a month, in dollars (0 = free)" },
 	obj_row = { "Droits entre entreprises : %s donné(s), %s reçu(s)", "Rights between companies: %s given, %s received" },
@@ -953,6 +1043,18 @@ function M.uiRich(u, m, T)
 			end
 		end
 		if not any then u.add(u.muted(tr(X.none))) end
+		-- who else gives rights for the company: the chief's own choice
+		if m.chief then
+			u.add(u.title(tr(X.mgr_title)))
+			if #m.members == 0 then u.add(u.muted(tr(X.mgr_none))) end
+			local bs = {}
+			for _, mm in ipairs(m.members) do
+				local k, on = mm.key, mm.mgr
+				bs[#bs + 1] = u.button(k, function() req("manager", { key = k, on = not on }) end, on)
+			end
+			if #bs > 0 then u.add(u.row(bs)) end
+			u.add(u.muted(tr(X.mgr_note)))
+		end
 	elseif m.chief and #others > 0 then
 		u.add(u.title(tr(X.new)))
 		local lot = nil
@@ -960,12 +1062,12 @@ function M.uiRich(u, m, T)
 		u.add(u.text(tr(Y.step1)))
 		if not lot then
 			if #m.lots == 0 then u.add(u.muted(tr(X.none_assets))) end
-			for _, kind in ipairs({ "line", "station", "depot", "warehouse" }) do
+			for _, kind in ipairs({ "line", "station", "depot", "warehouse", "net" }) do
 				local lines = {}
 				for _, l in ipairs(m.lots) do
 					if l.kind == kind then
 						local key, k2 = l.key, l.kind
-						lines[#lines + 1] = { l.label ~= "" and l.label or key, u.button(tr(Y.pick), function() f.lot, f.lotKind, f.rights = key, k2, nil end, false, true) }
+						lines[#lines + 1] = { (l.kind == "net") and tr(Y.h_nets) or (l.label ~= "" and l.label or key), u.button(tr(Y.pick), function() f.lot, f.lotKind, f.rights = key, k2, nil end, false, true) }
 					end
 				end
 				if #lines > 0 then
