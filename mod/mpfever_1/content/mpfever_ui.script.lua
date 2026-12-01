@@ -6492,12 +6492,26 @@ U.shareBarParam = function(param)
 				if b.tag == "mpfever.share" then done = true end
 				local con = type(b.onClick) == "function" and U.cfgEntity and U.cfgEntity[b.onClick] or nil
 				if con then ent = ent or con
-				elseif b.tag == "entityWindow.line.manageLine" and type(b.onClick) == "function" and type(debug) == "table" and type(debug.getupvalue) == "function" then
-					for i = 1, 30 do
-						local n, v = debug.getupvalue(b.onClick, i)
-						if not n then break end
-						if n == "entityId" and type(v) == "number" then ent = ent or v end
+				elseif b.tag == "entityWindow.line.manageLine" and type(b.onClick) == "function" then
+					-- (the line's window: its button opens the vehicle manager on the line; the line is read from that event, caught
+					-- while the button's function runs once, and kept for it)
+					U.lineOfButton = U.lineOfButton or setmetatable({}, { __mode = "k" })
+					local line = U.lineOfButton[b.onClick]
+					if line == nil then
+						line = false
+						local okR, rx = pcall(ug_require, "/gui/main/react.lua")
+						if not (okR and type(rx) == "table") then rx = U.react end
+						local fire = rx and rx.fireEvent
+						if fire then
+							rx.fireEvent = function(a, name, param)
+								if name == "openVehicleManager" and type(param) == "table" and type(param.openWithLineEntity) == "number" then line = param.openWithLineEntity end
+							end
+							pcall(b.onClick)
+							rx.fireEvent = fire
+						end
+						U.lineOfButton[b.onClick] = line
 					end
+					if line then ent = ent or line end
 				end
 			end
 		end
