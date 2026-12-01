@@ -808,12 +808,161 @@ function M.act(u, item)
 	if u.refresh then u.refresh() end
 end
 
+-- (the Hub's page, drawn as the trade page is: two tabs, the rights as cards, a right given in three steps, a field for the rent)
+M.TX2 = {
+	tab_now = { "Droits en cours", "Current rights" },
+	step1 = { "1. Ce que vous partagez", "1. What you share" },
+	step2 = { "2. L'entreprise qui le reçoit", "2. The company that receives it" },
+	step3 = { "3. Droits, loyer et durée", "3. Rights, rent and length" },
+	pick = { "Choisir", "Pick" },
+	change = { "Changer", "Change" },
+	chosen = { "Vous partagez %s.", "You share %s." },
+	h_asset = { "Bien", "Asset" },
+	h_lines = { "Lignes", "Lines" },
+	h_stations = { "Gares et arrêts", "Stations and stops" },
+	h_depots = { "Dépôts", "Depots" },
+	h_warehouses = { "Entrepôts", "Warehouses" },
+	rent_field = { "Loyer par mois, en dollars (0 = gratuit)", "Rent a month, in dollars (0 = free)" },
+	rent_bad = { "Tapez un loyer entre 0 et 100 millions de dollars.", "Type a rent between 0 and 100 million dollars." },
+}
+
+function M.uiRich(u, m, T)
+	local X, Y = M.TX, M.TX2
+	local f = M.form
+	local function tr(pair, ...) return M.tr(T, pair, ...) end
+	local function name(id) return m.names[id] or ("#" .. tostring(id)) end
+	local function digits(s) return tonumber((tostring(s or ""):gsub("[^%d]", ""))) end
+	local function req(kind, t) u.request(kind, M.encode(t)); for k in pairs(f) do if k ~= "tab" then f[k] = nil end end; if kind == "offer" then f.tab = "now" end end
+	if not m.me then u.add(u.text(tr(m.known and X.no_company or X.only_separate))); return end
+	local others = {}
+	for _, c in ipairs(m.cos) do if c.ok and c.id ~= m.me then others[#others + 1] = c end end
+	local off = not m.chief
+	local tab = f.tab == "give" and "give" or "now"
+	u.add(u.row({ u.button(tr(Y.tab_now), function() f.tab = "now" end, tab == "now"),
+		u.button(tr(X.new), function() f.tab = "give" end, tab == "give") }))
+	u.add(u.gap(8))
+	if off then u.add(u.text(tr(X.only_chief), "warning")) end
+	if #others == 0 then u.add(u.muted(tr(X.no_other))) end
+	if tab == "now" then
+		u.add(u.title(tr(X.got)))
+		local any = false
+		for _, g in ipairs(m.grants) do
+			if g.to == m.me then
+				any = true
+				local gid = g.id
+				local kids = { u.text(tr(g.state == "offer" and X.offer_from or X.run_got, name(g.owner), M.rightsText(T, g.rights), M.assetText(T, g), M.rentText(T, g.rent), M.lengthText(T, g.months))) }
+				if g.state == "offer" then
+					kids[#kids + 1] = u.row({ u.button(tr(X.accept), function() req("answer", { id = gid, accept = true }) end, true, not off),
+						u.button(tr(X.refuse), function() req("answer", { id = gid, accept = false }) end, false, not off) })
+				else
+					kids[#kids + 1] = u.row({ u.button(tr(X.give_back), function() req("revoke", { id = gid }) end, false, not off) })
+				end
+				u.add(u.card(M.assetText(T, g), kids, { color = u.coColor(g.owner) }))
+				u.add(u.gap(6))
+			end
+		end
+		if not any then u.add(u.muted(tr(X.none))) end
+		u.add(u.title(tr(X.given)))
+		any = false
+		for _, g in ipairs(m.grants) do
+			if g.owner == m.me then
+				any = true
+				local gid = g.id
+				u.add(u.card(M.assetText(T, g), {
+					u.text(tr(g.state == "offer" and X.offer_to or X.run_given, name(g.to), M.rightsText(T, g.rights), M.assetText(T, g), M.rentText(T, g.rent), M.lengthText(T, g.months))),
+					u.row({ u.button(tr(X.cancel), function() req("revoke", { id = gid }) end, false, not off) }),
+				}, { color = u.coColor(g.to) }))
+				u.add(u.gap(6))
+			end
+		end
+		if not any then u.add(u.muted(tr(X.none))) end
+	elseif m.chief and #others > 0 then
+		u.add(u.title(tr(X.new)))
+		local lot = nil
+		for _, l in ipairs(m.lots) do if f.lot and l.key == f.lot and l.kind == f.lotKind then lot = l end end
+		u.add(u.text(tr(Y.step1)))
+		if not lot then
+			if #m.lots == 0 then u.add(u.muted(tr(X.none_assets))) end
+			for _, kind in ipairs({ "line", "station", "depot", "warehouse" }) do
+				local lines = {}
+				for _, l in ipairs(m.lots) do
+					if l.kind == kind then
+						local key, k2 = l.key, l.kind
+						lines[#lines + 1] = { l.label ~= "" and l.label or key, u.button(tr(Y.pick), function() f.lot, f.lotKind, f.rights = key, k2, nil end, false, true) }
+					end
+				end
+				if #lines > 0 then
+					u.add(u.muted(tr(Y["h_" .. kind .. "s"])))
+					table.insert(lines, 1, { tr(Y.h_asset), "" })
+					u.add(u.table(lines, { 75, 25 }, true))
+					u.add(u.gap(6))
+				end
+			end
+		else
+			u.add(u.row({ u.text(tr(Y.chosen, M.assetText(T, lot))), u.button(tr(Y.change), function() f.lot, f.lotKind, f.rights = nil, nil, nil end) }))
+			u.add(u.gap(6))
+			u.add(u.text(tr(Y.step2)))
+			local to = pick(others, "id", f.to)
+			local bs = {}
+			for _, c in ipairs(others) do
+				local cid = c.id
+				bs[#bs + 1] = u.button(c.name, function() f.to = cid end, c.id == to.id)
+			end
+			u.add(u.row(bs))
+			u.add(u.gap(6))
+			u.add(u.text(tr(Y.step3)))
+			local allowed = M.KINDS[lot.kind] or "u"
+			local want = {}
+			for ch in tostring(f.rights or "u"):gmatch(".") do if allowed:find(ch, 1, true) then want[ch] = true end end
+			if next(want) == nil then want.u = true end
+			local rights = ""
+			for ch in M.RIGHT_ORDER:gmatch(".") do if want[ch] then rights = rights .. ch end end
+			local rb = {}
+			for ch in allowed:gmatch(".") do
+				local nw = {}
+				for c2 in M.RIGHT_ORDER:gmatch(".") do if (c2 == ch) ~= (want[c2] == true) then nw[#nw + 1] = c2 end end
+				local nv = #nw > 0 and table.concat(nw) or "u"
+				rb[#rb + 1] = u.button(T(M.TX["r_" .. ch][1], M.TX["r_" .. ch][2]), function() f.rights = nv end, want[ch] == true)
+			end
+			u.add(u.row(rb))
+			u.add(u.input(tr(Y.rent_field), function(v) f.rent = digits(v) end, "share_rent", 260))
+			local rent = math.floor(tonumber(f.rent) or 0)
+			local ok = rent >= 0 and rent <= M.MAX_RENT
+			local months = oneOf(tonumber(f.months), M.MONTHS) and tonumber(f.months) or 0
+			local ms = {}
+			for _, x in ipairs(M.MONTHS) do
+				local v = x
+				ms[#ms + 1] = u.button(M.lengthText(T, x), function() f.months = v end, x == months)
+			end
+			u.add(u.muted(tr(X.length, "")))
+			u.add(u.row(ms))
+			if not ok then u.add(u.text(tr(Y.rent_bad), "error")) end
+			u.add(u.gap(4))
+			u.add(u.muted(tr(X.offer_to, to.name, M.rightsText(T, rights), M.assetText(T, lot), M.rentText(T, rent), M.lengthText(T, months))))
+			local kind, key, tid = lot.kind, lot.key, to.id
+			u.add(u.row({ u.button(tr(X.propose), function() req("offer", { to = tid, kind = kind, key = key, rights = rights, rent = rent, months = months }) end, true, ok),
+				u.button(tr(X.cancel), function() f.lot, f.lotKind, f.rights = nil, nil, nil end) }))
+		end
+	end
+	if #m.news > 0 then
+		u.add(u.title(tr(X.news)))
+		for _, t in ipairs(m.news) do u.add(u.muted(t)) end
+	end
+	u.help("share", { X.how })
+end
+
 function M.ui(u)
 	local T = u.T or function(fr, en) return en end
 	local now = os.clock()
 	if not M.lookAt or now - M.lookAt >= 15 or now < M.lookAt then
 		M.lookAt = now
 		u.request("look", "")
+	end
+	if u.rich and not u.oldMenus and u.choice and u.help and u.input and u.table and u.card then
+		local okR, errR = pcall(M.uiRich, u, M.parse(u.read(M.FILE) or {}), T)
+		if okR then return {} end
+		if u.add then u.add(u.text("share: " .. tostring(errR), "error")) end
+		return {}
 	end
 	local rows = M.view(M.parse(u.read(M.FILE) or {}), T, M.form)
 	local nodes = {}

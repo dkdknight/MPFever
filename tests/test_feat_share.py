@@ -351,6 +351,57 @@ both('ev("f_share_revoke", { id = LGID, mpfCo = 2, mpfFrom = "Dan#2" })')
 check(run(A, "return grants() == 0 and st.co.useGrants == nil") is True, "a team lead takes it back")
 same("after the team lead's grant")
 
+print("the Hub's page (rich kit)")
+KIT = r'''
+function mkU()
+  local n = { buttons = 0, cards = 0, inputs = 0, texts = 0, tables = 0, errors = 0 }
+  local u = { rich = true, T = function(fr, en) return en end, request = function(kind, p) n.req = kind end,
+    read = function() return FILES.share end }
+  u.add = function(x) end
+  u.text = function(s, cls) n.texts = n.texts + 1; if cls == "error" then n.errors = n.errors + 1; n.err = s end return {} end
+  u.muted = u.text; u.title = u.text; u.gap = function() return {} end
+  u.row = function(t) return t end
+  u.button = function(l, fn, prim, en) n.buttons = n.buttons + 1; n.last = fn return {} end
+  u.card = function(t, kids, o) n.cards = n.cards + 1 return {} end
+  u.choice = function() return {} end; u.help = function() end
+  u.input = function() n.inputs = n.inputs + 1 return {} end
+  u.table = function() n.tables = n.tables + 1 return {} end
+  u.coColor = function() return 0 end
+  return u, n
+end
+'''
+run(A, KIT)
+check(run(A, '''
+GENV.me, GENV.myCo = "Host", 1
+M.gui(st, GENV); M.form.tab = nil
+local u, n = mkU()
+M.ui(u)
+return n.buttons >= 2 and n.errors == 0
+''') is True, "the first tab draws without an error")
+check(run(A, '''
+GENV.me, GENV.myCo = "Host", 1
+M.gui(st, GENV)
+M.form.tab = "give"
+local u, n = mkU()
+M.ui(u)
+local first = n.tables
+return first >= 1 and n.errors == 0
+''') is True, "the second tab lists the assets in tables")
+check(run(A, '''
+M.form.tab, M.form.lot, M.form.lotKind = "give", "D:truck@9,9", "depot"
+local u, n = mkU()
+M.ui(u)
+return n.inputs == 1 and n.errors == 0 and n.buttons >= 8
+''') is True, "with an asset picked: companies, rights, rent field, lengths, offer")
+check(run(A, '''
+M.form.tab, M.form.lot, M.form.lotKind = nil, nil, nil
+GENV.me, GENV.myCo = "Dan#2", 2
+M.gui(st, GENV)
+local u, n = mkU()
+M.ui(u)
+return n.errors == 0
+''') is True, "a player who is not the chief sees the page too")
+
 print()
 if failures:
     print("FAILED: %d check(s)" % len(failures))
