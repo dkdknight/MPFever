@@ -26742,6 +26742,19 @@
       "zh-CN": "请输入 0 到 1 亿美元之间的租金。",
       "zh-TW": "請輸入 0 到 1 億美元之間的租金。"
     },
+    "Rent: free": {
+      "de": "Miete: kostenlos",
+      "es": "Alquiler: gratis",
+      "it": "Affitto: gratis",
+      "nl": "Huur: gratis",
+      "pl": "Czynsz: za darmo",
+      "pt-BR": "Aluguel: grátis",
+      "ru": "Аренда: бесплатно",
+      "ja": "賃料：無料",
+      "ko": "임대료: 무료",
+      "zh-CN": "租金：免费",
+      "zh-TW": "租金：免費"
+    },
     "Only the company's chief and its team leads give, accept or take back a right.": {
       "de": "Nur der Chef des Unternehmens und seine Teamleiter geben ein Recht, nehmen es an oder nehmen es zurück.",
       "es": "Solo el jefe de la empresa y sus jefes de equipo dan, aceptan o retiran un derecho.",

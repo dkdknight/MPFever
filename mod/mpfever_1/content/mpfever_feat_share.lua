@@ -443,6 +443,7 @@ M.TX = {
 	asset = { "Bien : %s", "Asset: %s" },
 	rights = { "Droits : %s", "Rights: %s" },
 	rent = { "Loyer : %s par mois", "Rent: %s a month" },
+	rent_free = { "Loyer : gratuit", "Rent: free" },
 	length = { "Durée : %s", "Length: %s" },
 	propose = { "Proposer", "Offer" },
 	none_assets = { "Votre entreprise n'a rien à partager.", "Your company has nothing to share." },
@@ -612,7 +613,7 @@ local function windowFile(st, s, reg, env)
 	for _, g in ipairs(s and s.grants or {}) do
 		if g.owner == me or g.to == me then
 			L[#L + 1] = "grant\t" .. g.id .. "\t" .. g.state .. "\t" .. g.owner .. "\t" .. g.to .. "\t" .. g.kind .. "\t" .. M.enc(g.label) .. "\t" .. g.rights
-				.. "\t" .. g.rent .. "\t" .. g.months
+				.. "\t" .. g.rent .. "\t" .. g.months .. "\t" .. M.enc(g.key)
 		end
 	end
 	local T = M.T(env)
@@ -685,7 +686,7 @@ function M.parse(lines)
 			m.lots[#m.lots + 1] = { kind = f[2], key = M.dec(f[3]), label = M.dec(f[4]) }
 		elseif k == "grant" then
 			m.grants[#m.grants + 1] = { id = tonumber(f[2]), state = f[3], owner = tonumber(f[4]), to = tonumber(f[5]), kind = f[6], label = M.dec(f[7]),
-				rights = f[8] or "", rent = tonumber(f[9]) or 0, months = tonumber(f[10]) or 0 }
+				rights = f[8] or "", rent = tonumber(f[9]) or 0, months = tonumber(f[10]) or 0, key = f[11] and M.dec(f[11]) or "" }
 		elseif k == "news" then
 			m.news[#m.news + 1] = M.dec(f[2])
 		end
@@ -806,6 +807,23 @@ function M.act(u, item)
 		end
 	end
 	if u.refresh then u.refresh() end
+end
+
+-- What an object's window (a station's, a depot's) shows: the grants on that one asset, and what the chief may do about them.
+-- m = M.parse of the page's file; nil when this player has no company here.
+--   mine    the asset is this player's company's   chief  this player acts for it
+--   given   the grants the company gave on it (offers too)   got  the grants it was given on it
+--   others  the companies it may give to ({ id, name })   rights  the letters a grant on this kind may carry
+function M.forObject(m, kind, key, mine)
+	if not (m and m.me and M.KINDS[kind]) then return nil end
+	local o = { mine = mine == true, chief = m.chief == true, given = {}, got = {}, others = {}, rights = M.KINDS[kind] }
+	for _, g in ipairs(m.grants) do
+		if g.kind == kind and g.key == key then
+			if g.owner == m.me then o.given[#o.given + 1] = g elseif g.to == m.me then o.got[#o.got + 1] = g end
+		end
+	end
+	for _, c in ipairs(m.cos) do if c.ok and c.id ~= m.me then o.others[#o.others + 1] = c end end
+	return o
 end
 
 -- (the Hub's page, drawn as the trade page is: two tabs, the rights as cards, a right given in three steps, a field for the rent)

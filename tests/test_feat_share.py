@@ -402,6 +402,23 @@ M.ui(u)
 return n.errors == 0
 ''') is True, "a player who is not the chief sees the page too")
 
+print("an object's window (a depot's, a station's)")
+both('''
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+sync(); M.sync(st, ENV)
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "ub", rent = 5000, months = 3, mpfCo = 1, mpfFrom = "Host" })
+ev("f_share_answer", { id = S().seq, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+ev("f_share_offer", { to = 3, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+gui("Host", 1); OBJ_H = M.forObject(M.parse(FILES.share), "depot", "D:truck@9,9", true)
+gui("Bob#1", 2); OBJ_B = M.forObject(M.parse(FILES.share), "depot", "D:truck@9,9", false)
+OBJ_N = M.forObject(M.parse(FILES.share), "depot", "D:other", false)
+''')
+check(run(A, "return OBJ_H ~= nil and OBJ_H.mine and OBJ_H.chief and #OBJ_H.given == 2 and #OBJ_H.got == 0 and #OBJ_H.others == 2 and OBJ_H.rights == 'umb'") is True, "the owner's window: the two grants it gave, the companies it may give to")
+check(run(A, "return OBJ_B ~= nil and not OBJ_B.mine and #OBJ_B.got == 1 and OBJ_B.got[1].rights == 'ub' and OBJ_B.got[1].rent == 5000 and OBJ_B.got[1].key == 'D:truck@9,9'") is True, "the grantee's window: the right it received, with its key")
+check(run(A, "return OBJ_N ~= nil and #OBJ_N.got == 0 and #OBJ_N.given == 0") is True, "another asset: nothing")
+check(run(A, "return M.forObject(M.parse({}), 'depot', 'x', true) == nil and M.forObject(M.parse(FILES.share), 'road', 'x', true) == nil") is True, "no company or a kind with no grants: nil")
+same("after the object window's data")
+
 print()
 if failures:
     print("FAILED: %d check(s)" % len(failures))

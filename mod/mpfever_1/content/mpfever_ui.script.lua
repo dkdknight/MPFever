@@ -1420,6 +1420,115 @@ U.featWantsOwnerLine = function()
 	return ok and on == true
 end
 
+-- The sharing system in an object's window (a station's, a depot's): the rights given on that one asset and a short form to give
+-- one, in the same place and the same style as the window's other settings for the other companies. The data is the page's file
+-- (mpfever_feat_share.lua writes it); read at most once a second. nil while the option is off or this player has no company.
+U.shareObjModel = function()
+	local now = os.clock()
+	if U.shareObjAt and now - U.shareObjAt < 1 and now >= U.shareObjAt then return U.shareObjTxt or "" end
+	U.shareObjAt = now
+	local F = U.featLib()
+	local M = F and F.byId and F.byId.share
+	if not M then U.shareObjM, U.shareObjMod, U.shareObjTxt = nil, nil, ""; return "" end
+	local f = C.IO.open(C.DIR .. C.BS .. "feat_share_share.txt", "rb")
+	local txt = ""
+	if f then txt = f:read("*a") or ""; f:close() end
+	if txt ~= U.shareObjTxt or U.shareObjMod ~= M then
+		U.shareObjTxt, U.shareObjMod = txt, M
+		local lines = {}
+		for line in txt:gmatch("[^" .. C.NL .. "]+") do lines[#lines + 1] = (line:gsub(C.CR, "")) end
+		U.shareObjM = #lines > 0 and M.parse(lines) or nil
+	end
+	return txt
+end
+
+U.shareObjNodes = function(builtin, kind, key, owned, form)
+	local m, M = U.shareObjM, U.shareObjMod
+	if not (m and M and kind and key) then return nil end
+	local o = M.forObject(m, kind, key, owned)
+	if not o or (not o.mine and #o.got == 0) then return nil end
+	local X = M.TX
+	local function tr(pair, ...) return M.tr(T, pair, ...) end
+	local function tv(text, cls) return builtin.TextView { meta = { class = "font-scale-body" .. (cls and (", " .. cls) or "") }, text = text } end
+	local function btn(label, fn, primary)
+		return builtin.Button { meta = { class = primary and "primary" or "secondary" }, content = builtin.TextView { text = label }, onClick = fn }
+	end
+	local function name(id) return m.names[id] or ("#" .. tostring(id)) end
+	local function req(k, t) sendLine("feat_req", { m = "share", kind = k, payload = M.encode(t) }) end
+	local nodes = {}
+	local function sentence(g, fromOwner)
+		local w = M.assetText(T, g)
+		if fromOwner then
+			return tr(g.state == "offer" and X.offer_to or X.run_given, name(g.to), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months))
+		end
+		return tr(g.state == "offer" and X.offer_from or X.run_got, name(g.owner), M.rightsText(T, g.rights), w, M.rentText(T, g.rent), M.lengthText(T, g.months))
+	end
+	-- the rights this company received on it
+	for _, g in ipairs(o.got) do
+		local id = g.id
+		nodes[#nodes + 1] = tv(sentence(g, false))
+		if o.chief then
+			if g.state == "offer" then
+				nodes[#nodes + 1] = builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
+					btn(tr(X.accept), function() req("answer", { id = id, accept = true }) end, true),
+					btn(tr(X.refuse), function() req("answer", { id = id, accept = false }) end) } }
+			else
+				nodes[#nodes + 1] = builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
+					btn(tr(X.give_back), function() req("revoke", { id = id }) end) } }
+			end
+		end
+	end
+	if not o.mine then return nodes end
+	-- the rights it gave
+	nodes[#nodes + 1] = tv(tr(X.given) .. " :")
+	if #o.given == 0 then nodes[#nodes + 1] = tv(tr(X.none)) end
+	for _, g in ipairs(o.given) do
+		local id = g.id
+		nodes[#nodes + 1] = tv(sentence(g, true))
+		if o.chief then
+			nodes[#nodes + 1] = builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
+				btn(tr(X.cancel), function() req("revoke", { id = id }) end) } }
+		end
+	end
+	if not (o.chief and #o.others > 0) then return nodes end
+	-- give one: the company, the rights, the rent, the length, then the button
+	local fs = form:old() or {}
+	local function setf(k, v) local n = {}; for a, b in pairs(fs) do n[a] = b end; n[k] = v; form:set(n) end
+	local to = fs.to
+	local okTo = false
+	for _, c in ipairs(o.others) do if c.id == to then okTo = true end end
+	if not okTo then to = o.others[1].id end
+	local presets = {}
+	for i = 1, #o.rights do presets[#presets + 1] = o.rights:sub(1, i) end
+	local rights = fs.rights
+	local okR = false
+	for _, r in ipairs(presets) do if r == rights then okR = true end end
+	if not okR then rights = "u" end
+	local rent = tonumber(fs.rent) or 0
+	local months = tonumber(fs.months) or 0
+	local function combo(value, list, label, onSet)
+		local items = {}
+		for _, v in ipairs(list) do
+			items[#items + 1] = builtin.ComboBoxItem { value = tostring(v), content = builtin.TextView { meta = { class = "font-scale-body" }, text = label(v) } }
+		end
+		return builtin.ComboBox { value = tostring(value), items = items, onValueChange = function(v) if v ~= nil and tostring(v) ~= tostring(value) then onSet(v) end end }
+	end
+	nodes[#nodes + 1] = tv(tr(X.new) .. " :")
+	local ids = {}
+	for _, c in ipairs(o.others) do ids[#ids + 1] = c.id end
+	nodes[#nodes + 1] = combo(to, ids, function(v) return tr(X.to_co, name(tonumber(v))) end, function(v) setf("to", tonumber(v)) end)
+	nodes[#nodes + 1] = combo(rights, presets, function(v) return tr(X.rights, M.rightsText(T, v)) end, function(v) setf("rights", v) end)
+	nodes[#nodes + 1] = combo(rent, { 0, 1000, 5000, 10000, 50000, 100000 },
+		function(v) if v == 0 then return tr(X.rent_free) end return tr(X.rent, M.money(v)) end, function(v) setf("rent", tonumber(v)) end)
+	nodes[#nodes + 1] = combo(months, M.MONTHS, function(v) return tr(X.length, M.lengthText(T, v)) end, function(v) setf("months", tonumber(v)) end)
+	nodes[#nodes + 1] = builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
+		btn(tr(X.propose), function()
+			req("offer", { to = to, kind = kind, key = key, rights = rights, rent = rent, months = months })
+			form:set(nil)
+		end, true) } }
+	return nodes
+end
+
 local function installOwnerLine(react, builtin)
 	if U.ownerInstalled then return end
 	U.ownerInstalled = true
@@ -1434,6 +1543,13 @@ local function installOwnerLine(react, builtin)
 		local ver = react.useState(U.shareVersion or 0)
 		local rver = react.useState(U.rulesVersion or 0)
 		local pending = react.useState(nil)   -- the choice just made, until every game has applied it: { v, at }
+		local shForm = react.useState(nil)    -- the sharing form of the window (a right to give): { to, rights, rent, months }
+		local shSig = react.useState("")      -- the sharing page's text as last drawn
+		react.onStepTimer(function()
+			if not (p.shareKey or p.depotKey) then return end
+			local okS, sig = pcall(U.shareObjModel)
+			if okS and shSig:old() ~= sig then shSig:set(sig) end
+		end, 1)
 		react.onStepTimer(function()
 			local v = U.shareVersion or 0
 			if ver:old() ~= v then ver:set(v) end
@@ -1562,6 +1678,16 @@ local function installOwnerLine(react, builtin)
 			if type(mn) == "number" and mn > 0 then
 				children[#children + 1] = builtin.TextView { meta = { class = "font-scale-body" },
 					text = C.Tf("Entretient %d véhicule(s) d'autres entreprises.", "Maintains %d vehicle(s) of other companies.", mn) }
+			end
+		end
+		-- the rights between companies (mpfever_feat_share.lua), for a station or a depot
+		if (p.shareKey or p.depotKey) and not (U.rules and U.rules.off) then
+			local okN, nodes = pcall(U.shareObjNodes, builtin, p.depotKey and "depot" or "station", p.depotKey or p.shareKey,
+				(p.depotKey and p.depotEdit) or (p.shareKey and p.shareEdit) or false, shForm)
+			if okN and nodes then
+				for _, n in ipairs(nodes) do children[#children + 1] = n end
+			elseif not okN then
+				log("share: the object window's rights: " .. tostring(nodes))
 			end
 		end
 		children[#children + 1] = inner
