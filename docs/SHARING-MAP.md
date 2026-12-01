@@ -152,7 +152,7 @@ active on both games, the same state). Then company 2 tries, on company 1's obje
 |---|---|
 | sell a vehicle (no grant) | refused on every game |
 | rename the station (`m`) | allowed: the name is now « OWNERTEST » on both games |
-| destroy the line (`m`) | allowed by the guard (the command passed; the line was still there 4 s later: not looked into) |
+| destroy the line (`m`) | allowed by the guard (the command passed; the line was still there 4 s later on both games, with 2 vehicles still assigned to it: the engine refuses to destroy a line that still has vehicles, so this is not the guard) |
 | demolish the station (only `m`, not `b`) | refused on the host's game ("a construction to demolish belongs to company 1"); the client's own game built it first, so the client diverges, as a cheating game does |
 | demolish the depot (`b`) | allowed and applied on the host's game |
 
