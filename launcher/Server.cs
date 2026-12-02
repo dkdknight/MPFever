@@ -34,6 +34,15 @@ namespace MPFever
         public int StartSpeed = 1;
         public bool PauseWhenEmpty = true;
         public bool PlayerSpeedControl = true;
+        // (0.9.3) with player-speed-control: a player's pause or speed request needs the agreement of most of the connected players (false: one player is enough, as before)
+        public bool SpeedVote = false;
+        // (0.9.3) seconds of warning in the chat before a stop or a restart while players are connected (0: none, as before)
+        public int ShutdownWarning = 0;
+        // (0.9.3) a dedicated server behind a router that lets nothing in (a mobile box, CGNAT) hosts through an MPFever relay (relay/, docs/RELAY.md): it connects out to it,
+        // the players join the relay's address. relay-host-key: the key the relay (--host-key) wants from its host; relay-password: the relay's password, when it has one.
+        public string Relay = "", RelayPassword = "", RelayHostKey = "";
+        /// <summary>The address the public list shows: public-address, else the relay's.</summary>
+        public string ListedAddress => PublicAddress != "" ? PublicAddress : Relay;
         public int AutosaveMinutes = 10;
         public int Backups = 10;
         public bool RestartOnCrash = true;
@@ -112,6 +121,19 @@ namespace MPFever
             "",
             "# true: the players may pause the game and change its speed. false: only the server console may.",
             "player-speed-control=" + B(PlayerSpeedControl),
+            "",
+            "# true: a player's pause or speed request needs most of the connected players to ask the same within a minute (one player alone: at once).",
+            "# false: any player's request is enough. The server console always can.",
+            "speed-vote=" + B(SpeedVote),
+            "",
+            "# Seconds of warning in the chat before the server stops or restarts while players are connected (0: none; nobody connected: none).",
+            "shutdown-warning=" + I(ShutdownWarning),
+            "",
+            "# Host through an MPFever relay (host or host:port) instead of listening on this PC: for a server behind a router that lets nothing in. The players join the relay's",
+            "# address (shown in the public list). relay-host-key is the key the relay (--host-key) wants from its host, relay-password the relay's password when it has one.",
+            "relay=" + One(Relay),
+            "relay-host-key=" + One(RelayHostKey),
+            "relay-password=" + One(RelayPassword),
             "",
             "# Minutes between two saves of the world (0: no autosave). The world stops for a few seconds while it is saved.",
             "autosave-minutes=" + I(AutosaveMinutes),
@@ -192,6 +214,11 @@ namespace MPFever
                     return true;
                 case "pause-when-empty": return Bool(v, ref PauseWhenEmpty);
                 case "player-speed-control": return Bool(v, ref PlayerSpeedControl);
+                case "speed-vote": return Bool(v, ref SpeedVote);
+                case "shutdown-warning": return Int(v, 0, 3600, ref ShutdownWarning);
+                case "relay": Relay = v.Trim(); return true;
+                case "relay-host-key": RelayHostKey = v.Trim(); return true;
+                case "relay-password": RelayPassword = v.Trim(); return true;
                 case "autosave-minutes": return Int(v, 0, 1440, ref AutosaveMinutes);
                 case "backups": return Int(v, 0, 1000, ref Backups);
                 case "restart-on-crash": return Bool(v, ref RestartOnCrash);
@@ -473,6 +500,112 @@ namespace MPFever
             return false;
         }
 
+        // (0.9.6, a new world from parameters) newworld.txt next to the settings (written by `new-world` of the image, server/scripts/newworld.py): "name=<world>"
+        // and the map's settings, key=value lines. While the savegame of that name does not exist, the world is made instead of loaded: the game's menu (mpfever_menu.lua)
+        // generates the map and starts the game, the application script (mpfever_auto.lua) saves it under that name; the launcher then stops itself and the image's
+        // entrypoint starts it again, which opens the saved world as any other (and the game without the software graphics a generation needs, see MPF_VKNULL).
+        volatile bool newWorldMode;
+        double newWorldSince;
+        string newWorldLastState = "";
+        double newWorldOrder = -100;
+        int newWorldSaveId;
+        static string NewWorldRequestPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "newworld.txt");
+
+        /// <summary>The text of the request when it asks for the world of the settings and that savegame does not exist yet; else null (a request that no longer applies is removed).</summary>
+        string NewWorldRequest()
+        {
+            try
+            {
+                var path = NewWorldRequestPath;
+                if (!File.Exists(path) || Environment.GetEnvironmentVariable("MPFEVER_NEWWORLD") == "0") return null;
+                var text = File.ReadAllText(path);
+                string name = null;
+                foreach (var line in text.Split('\n'))
+                    if (line.TrimStart().StartsWith("name=", StringComparison.Ordinal)) name = line.Substring(line.IndexOf('=') + 1).Trim();
+                if (name == null || !string.Equals(name, server.World, StringComparison.Ordinal))
+                {
+                    Log.Warn(F("newworld.txt demande le monde « {0} » et non « {1} » : ignoré.", "newworld.txt asks for the world « {0} », not « {1} »: ignored.", name ?? "?", server.World));
+                    return null;
+                }
+                if (GameInstall.FindSave(server.World) != null)
+                {
+                    Log.Warn(F("La sauvegarde « {0} » existe : newworld.txt est supprimé.", "The savegame « {0} » exists: newworld.txt is removed.", server.World));
+                    try { File.Delete(path); } catch { }
+                    return null;
+                }
+                return text;
+            }
+            catch (Exception e) { Log.W("new world: " + e.Message); return null; }
+        }
+
+        /// <summary>Hands the request to the game's menu (its session folder) and waits for it: see NewWorldWatch.</summary>
+        void NewWorldStart(string request)
+        {
+            foreach (var f in new[] { "newworld_state.txt" })
+                try { File.Delete(Path.Combine(menuGame.Dir, f)); } catch { }
+            File.WriteAllText(Path.Combine(menuGame.Dir, "newworld.txt"), request);
+            newWorldLastState = "";
+            newWorldOrder = -100;
+            newWorldSaveId = 0;
+            newWorldSince = Now;
+            Log.W(F("=== Nouveau monde « {0} » : la carte est générée par le jeu (quelques minutes) ===", "=== New world « {0} »: the game generates the map (a few minutes) ===", server.World));
+        }
+
+        /// <summary>Every second while a new world is made: what the menu says is logged, a failure or a wait that is too long ends the attempt.</summary>
+        void NewWorldWatch()
+        {
+            string state = "";
+            try { var f = Path.Combine(menuGame.Dir, "newworld_state.txt"); if (File.Exists(f)) state = File.ReadAllText(f).Trim(); } catch { }
+            if (state != newWorldLastState)
+            {
+                newWorldLastState = state;
+                if (state != "" && !state.StartsWith("failed", StringComparison.Ordinal)) Log.W(F("Nouveau monde : {0}", "New world: {0}", state));
+            }
+            // the menu started the new world: once its interface runs, it saves it under the world's name (the order is sent again every 15 s until it answers)
+            if (state == "running" && hostGame != null)
+            {
+                if (newWorldSaveId == 0)
+                {
+                    newWorldSaveId = ServerSaveIdBase + Interlocked.Increment(ref serverSaveSeq);
+                    serverSaveDone = null;
+                    Log.W(F("Nouveau monde : le jeu le sauvegarde sous « {0} »", "New world: the game saves it as « {0} »", server.World));
+                }
+                if (serverSaveDone == null && Now - newWorldOrder > 15)
+                {
+                    newWorldOrder = Now;
+                    hostGame.ToGame(Msg.Make("newworld_save", hostName, "{[\"id\"]=" + newWorldSaveId + ",[\"name\"]=" + LuaLit.Quote(server.World) + "}"));
+                }
+                var sd = serverSaveDone;
+                if (sd is Dictionary<object, object> d && d.TryGetValue("id", out var v) && v is double dv && (int)dv == newWorldSaveId)
+                {
+                    if (d.TryGetValue("ok", out var okv) && okv is bool okb && okb)
+                    {
+                        Thread.Sleep(1000);   // the file is closed by the game after its callback
+                        if (GameInstall.FindSave(server.World) != null) { NewWorldDone(); return; }
+                        state = "failed: the game said it saved the world but the savegame is not there";
+                    }
+                    else state = "failed: the save was refused (" + (d.TryGetValue("err", out var ev) ? Convert.ToString(ev, CultureInfo.InvariantCulture) : "?") + ")";
+                }
+            }
+            bool failed = state.StartsWith("failed", StringComparison.Ordinal);
+            bool late = Now - newWorldSince > 1800;
+            if (!failed && !late) return;
+            newWorldMode = false;
+            try { File.Delete(NewWorldRequestPath); } catch { }
+            var why = failed ? state : T("délai dépassé (30 minutes)", "timed out (30 minutes)");
+            Log.Err(F("Le nouveau monde « {0} » n'a pas pu être créé : {1}. La demande est supprimée ; refaites `new-world` avec d'autres réglages.", "The new world « {0} » could not be made: {1}. The request is removed; run `new-world` again with other settings.", server.World, why));
+            menuPhase = "error"; menuText = T("Le nouveau monde n'a pas pu être créé.", "The new world could not be made."); MenuStatus();
+        }
+
+        /// <summary>The new world is saved and the game is back at its menu: the launcher stops and the entrypoint starts it again with the saved world.</summary>
+        void NewWorldDone()
+        {
+            newWorldMode = false;
+            try { File.Delete(NewWorldRequestPath); } catch { }
+            Log.W(F("=== Nouveau monde « {0} » sauvegardé : le serveur redémarre pour l'ouvrir ===", "=== New world « {0} » saved: the server restarts to open it ===", server.World));
+            StopServer(true);
+        }
+
         /// <summary>Opens the session and has the server's game load the world (at start, after a crash, on "restart").</summary>
         bool BeginServerWorld(bool launch)
         {
@@ -484,7 +617,9 @@ namespace MPFever
         {
             if (serverStopping) return false;
             if (hostGame != null) return true;   // already open
-            if (!CheckWorld()) { menuPhase = "error"; menuText = T("Monde introuvable.", "World not found."); MenuStatus(); return false; }
+            string newWorld = NewWorldRequest();
+            newWorldMode = newWorld != null;
+            if (!newWorldMode && !CheckWorld()) { menuPhase = "error"; menuText = T("Monde introuvable.", "World not found."); MenuStatus(); return false; }
             var name = ServerPlayerName();
             menuGame.SetIdentity(name, "host");
             lock (greeted) greeted.Clear();
@@ -497,12 +632,15 @@ namespace MPFever
             {
                 Log.Err(T("Impossible d'héberger : ", "Cannot host: ") + e.Message);
                 menuPhase = "error"; menuText = T("Impossible d'héberger : ", "Cannot host: ") + e.Message; MenuStatus();
+                hostGame = null;      // (StartHost sets it before the relay is reached: a failed attempt leaves no host game, or the retry below would never run)
+                if (server.Relay != "" && !serverStopping) ServerRelayRetry(launch);
                 return false;
             }
-            Log.W(F("=== Serveur dédié « {0} » : chargement du monde « {1} » ===", "=== Dedicated server « {0} »: loading the world « {1} » ===", server.Name, server.World));
+            if (!newWorldMode)
+                Log.W(F("=== Serveur dédié « {0} » : chargement du monde « {1} » ===", "=== Dedicated server « {0} »: loading the world « {1} » ===", server.Name, server.World));
             // (0.7.0) the world's mods and DLCs, read from its savegame: a player who joins sees them before joining (see the join
             // review), and installs the missing mods from there. Before, a server told its players none. MPFEVER_SERVERMODS=0: none
-            if (Environment.GetEnvironmentVariable("MPFEVER_SERVERMODS") != "0")
+            if (Environment.GetEnvironmentVariable("MPFEVER_SERVERMODS") != "0" && !newWorldMode)
                 try
                 {
                     var t0 = DateTime.UtcNow;
@@ -521,6 +659,22 @@ namespace MPFever
             lastAutosave = Now;
             hostingSince = Now;
             lastLoadOrder = Now;
+            if (newWorldMode)
+            {
+                try { NewWorldStart(newWorld); }
+                catch (Exception e)
+                {
+                    newWorldMode = false;
+                    Log.Err(T("Impossible de demander le nouveau monde au jeu : ", "Cannot hand the new world to the game: ") + e.Message);
+                    menuPhase = "error"; menuText = T("Nouveau monde impossible.", "New world not possible."); MenuStatus();
+                    return false;
+                }
+                menuLoad = ""; menuLoadSeq = "";
+                menuPhase = "hosting";
+                menuText = F("Création du monde « {0} »...", "Making the world « {0} »...", server.World);
+                MenuStatus();
+                return true;
+            }
             // the application script of the game (mpfever_auto.lua) loads it as soon as the main menu is ready
             menuLoad = server.World;
             menuLoadSeq = "s" + DateTime.Now.Ticks;
@@ -573,6 +727,12 @@ namespace MPFever
         {
             if (cmd == "menu" || cmd == "leave" || cmd == "cancel")
             {
+                if (newWorldMode)
+                {
+                    // (the new game was saved and the application script took the game back to its menu)
+                    if (menuGame.InGame && GameInstall.FindSave(server.World) != null) NewWorldDone();
+                    return;
+                }
                 if (menuGame.InGame && !resyncing && !serverStopping && Now - lastLoadOrder > 120)
                 {
                     Log.Warn(T("Le jeu du serveur est revenu au menu principal : le monde est rouvert.", "The server's game went back to its main menu: the world is opened again."));
@@ -597,9 +757,75 @@ namespace MPFever
 
         /// <summary>"restart": the settings are read again, the world is saved, then the game starts again with it (the
         /// players are reconnected by their MPFever).</summary>
-        void RestartWorld()
+        volatile bool shutdownWarning;
+        volatile string warningWhat = "";
+        volatile Action warningAgain;
+        volatile bool relayRetryPending;
+
+        /// <summary>(0.9.3, relay=) The relay could not be reached when the world started (the box lost its link, the relay is restarting): tried again every 30 s, as long as the server runs.</summary>
+        void ServerRelayRetry(bool launch)
+        {
+            if (relayRetryPending) return;
+            relayRetryPending = true;
+            Log.Warn("The relay " + server.Relay + " could not be used: trying again in 30 s.");
+            new Thread(() =>
+            {
+                try { Thread.Sleep(30000); }
+                finally { relayRetryPending = false; }
+                if (!serverStopping && hostGame == null) BeginServerWorld(launch);
+            }) { IsBackground = true, Name = "Relay retry" }.Start();
+        }
+
+        /// <summary>(0.9.3, relay=) The connection to the relay was lost while the world runs: the relay ends the session when its host leaves, so the world is hosted again (saved first;
+        /// the players come back by themselves when the relay has its host again).</summary>
+        void ServerRelayLost(string why)
+        {
+            Log.Warn("Connection to the relay lost (" + why + "): the world restarts to host again.");
+            RestartWorld(true);
+        }
+
+        /// <summary>(0.9.3, shutdown-warning=N) A stop or a restart while players are connected: they are told in the chat, at the start and as the time runs down (the last minute,
+        /// 30 s, 15 s, 10 s, then each of the last 5 seconds), and it happens after N seconds, or at once when everybody has left. True when this took the request over (it is
+        /// made again when the time is up, with warned=true); false when it must happen now (nobody connected, no warning set, or already warned).</summary>
+        bool WarnPlayers(string what, bool warned, Action again)
+        {
+            if (warned || server == null || server.ShutdownWarning <= 0 || (relay?.AdmittedCount ?? 0) == 0) return false;
+            if (shutdownWarning)
+            {
+                // a warning is already running: a request of the same kind is the same one; a stop during a restart's countdown wins (the countdown goes on, then the server stops instead)
+                if (what == "stops" && warningWhat != "stops")
+                {
+                    warningWhat = "stops"; warningAgain = again;
+                    HostChat("msg", server.Name, "The server will stop instead of restarting, when the countdown ends. The world is saved first.");
+                }
+                return true;
+            }
+            shutdownWarning = true;
+            warningWhat = what; warningAgain = again;
+            int total = server.ShutdownWarning;
+            new Thread(() =>
+            {
+                try
+                {
+                    var marks = new HashSet<int> { 600, 300, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1 };
+                    for (int left = total; left > 0; left--)
+                    {
+                        if (left == total || marks.Contains(left))
+                            HostChat("msg", server.Name, "The server " + warningWhat + " in " + (left >= 120 ? (left / 60) + " minutes" : left + (left == 1 ? " second" : " seconds")) + ". The world is saved first.");
+                        Thread.Sleep(1000);
+                        if (serverStopping || (relay?.AdmittedCount ?? 0) == 0) break;
+                    }
+                }
+                finally { shutdownWarning = false; }
+                warningAgain();
+            }) { IsBackground = true, Name = "Shutdown warning" }.Start();
+            return true;
+        }
+
+        void RestartWorld(bool warned = false)
         {
             if (serverStopping) return;
+            if (WarnPlayers("restarts", warned, () => RestartWorld(true))) return;
             CutResyncShort(T("redémarrage", "restart"));
             new Thread(() =>
             {
@@ -627,9 +853,10 @@ namespace MPFever
         /// <summary>"stop" (or the window closed): the world is saved, the players are told and the game closes. Then the
         /// window closes, or (the stop button, the console's "stop") opens again with the server stopped: MPFever starts
         /// again, which leaves nothing of the stopped session behind.</summary>
-        void StopServer(bool closeWindow)
+        void StopServer(bool closeWindow, bool warned = false)
         {
             if (serverStopping) return;
+            if (WarnPlayers("stops", warned, () => StopServer(closeWindow, true))) return;
             serverStopping = true;
             serverStoppedByHand = true;
             CutResyncShort(T("arrêt", "stop"));
@@ -728,6 +955,45 @@ namespace MPFever
         void ServerTick()
         {
             if (server == null || hostGame == null) return;
+            if (newWorldMode) NewWorldWatch();
+            // (Linux server, server/) a container stop cannot close the window: MPFEVER_STOPFILE, when that file appears, stops the server
+            // properly (the world is saved first, the players are told), exactly as the console's "stop" does
+            if (GameInstall.IsLinux)
+            {
+                var stopFile = Environment.GetEnvironmentVariable("MPFEVER_STOPFILE");
+                if (!string.IsNullOrEmpty(stopFile) && File.Exists(stopFile))
+                {
+                    try { File.Delete(stopFile); } catch { }
+                    StopServer(true);
+                    return;
+                }
+            }
+            // (Linux server, server/) administration from outside: MPFEVER_CMDDIR holds one file per console command (*.cmd, its text is the command line, as
+            // typed under the log of the server window); each is run as that console command, then <name>.done is written. `mpfever-admin` of the image does it.
+            if (GameInstall.IsLinux)
+            {
+                var cmdDir = Environment.GetEnvironmentVariable("MPFEVER_CMDDIR");
+                if (!string.IsNullOrEmpty(cmdDir) && Directory.Exists(cmdDir))
+                {
+                    string[] files = new string[0];
+                    try { files = Directory.GetFiles(cmdDir, "*.cmd"); Array.Sort(files, StringComparer.Ordinal); } catch { }
+                    foreach (var cf in files)
+                    {
+                        string cmdLine;
+                        try { cmdLine = File.ReadAllText(cf).Trim(); File.Delete(cf); } catch { continue; }
+                        var doneFile = Path.ChangeExtension(cf, ".done");
+                        try
+                        {
+                            BeginInvoke((Action)(() =>
+                            {
+                                try { ServerCommand(cmdLine); }
+                                finally { try { File.WriteAllText(doneFile, DateTime.UtcNow.ToString("o")); } catch { } }
+                            }));
+                        }
+                        catch { }
+                    }
+                }
+            }
             bool st, paused; int sp;
             lock (sessionGate) { st = started; paused = pauseAt.HasValue; sp = speed; }
             if (!st)
@@ -1062,7 +1328,31 @@ namespace MPFever
             return r.Admitted().Count(o => o != p && !string.Equals(BaseName(o.Name), me, StringComparison.OrdinalIgnoreCase));
         }
 
+        /// <summary>(0.9.3, speed-vote=true) The players' pause and speed requests as votes: a request is the player's vote for that speed (0 is the pause) and counts for
+        /// a minute; the world follows when more than half of the connected players have asked the same. One player alone decides at once.</summary>
+        internal sealed class SpeedVotes
+        {
+            public const double WindowSeconds = 60;
+            readonly Dictionary<string, KeyValuePair<int, double>> votes = new Dictionary<string, KeyValuePair<int, double>>(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>A player asks for a speed (0: pause). True when the request is carried (the votes are then cleared).</summary>
+            public bool Cast(string player, int speed, int players, double now, out int count, out int need)
+            {
+                need = Math.Max(1, players) / 2 + 1;
+                foreach (var k in votes.Where(v => now - v.Value.Value > WindowSeconds).Select(v => v.Key).ToList()) votes.Remove(k);
+                votes[player] = new KeyValuePair<int, double>(speed, now);
+                count = votes.Count(v => v.Value.Key == speed);
+                if (count < need) return false;
+                votes.Clear();
+                return true;
+            }
+
+            public void Forget(string player) { votes.Remove(player); }
+        }
+
         /// <summary>A player's game is in the world: the message of the day, once per connection.</summary>
+        readonly SpeedVotes speedVotes = new SpeedVotes();
+
         void ServerGreet(Peer p)
         {
             lock (greeted) if (!greeted.Add(BaseName(p.Name))) return;
@@ -1075,6 +1365,7 @@ namespace MPFever
         void ServerPlayerLeft(Peer p)
         {
             lock (greeted) greeted.Remove(BaseName(p.Name));
+            lock (speedVotes) speedVotes.Forget(BaseName(p.Name));
         }
 
         /// <summary>A player's own game as host: a guest on another version is refused (the "denied" payload), else null.</summary>
@@ -1119,6 +1410,12 @@ namespace MPFever
             try
             {
                 int port = server.Port;
+                if (server.Relay != "")
+                {
+                    serverAddresses = server.ListedAddress;
+                    Log.Ok("Players join the server through the relay: " + server.ListedAddress);
+                    return;
+                }
                 var list = new List<string>();
                 var pub = PublicAddress();
                 if (!string.IsNullOrEmpty(pub)) list.Add(NetAddr.Show(pub, port));
