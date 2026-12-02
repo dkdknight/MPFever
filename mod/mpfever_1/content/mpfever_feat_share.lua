@@ -207,29 +207,34 @@ end
 -- the assets a company owns: { {kind, key, label} } as mpfever_eco.lua's E.lotsOf (the same keys on every game)
 function M.rt.lots(env, st, c)
 	if not (c and c.ent) then return {} end
+	local lots = nil
 	if env.lots then
-		local lots = env.lots(c.id)
-		if type(lots) == "table" then return lots end
+		local l = env.lots(c.id)
+		if type(l) == "table" then lots = l end
 	end
 	local E = modFile("mpfever_eco.lua")
-	if E and E.lotsOf then
-		local ok, lots = pcall(E.lotsOf, { R = M.rt.R(env), log = env.log }, c)
-		if ok and type(lots) == "table" then
-			-- (a warehouse's station group: the stops of lines are settled there, see E.useGranted; the network of tracks and roads)
-			pcall(function()
-				local R = M.rt.R(env)
-				local byKey = {}
-				for _, w in ipairs(E.warehousesOf({ R = R }, c.ent)) do
-					local okg, sg = pcall(R.stationGroupOf, w)
-					if okg and sg then byKey[E.warehouseKey(w)] = R.sgKey(sg) end
-				end
-				for _, l in ipairs(lots) do if l.kind == "warehouse" and byKey[l.key] then l.sg = byKey[l.key] end end
-			end)
-			lots[#lots + 1] = { kind = "net", key = "N:" .. tostring(c.id), label = "" }
-			return lots
-		end
+	if not lots and E and E.lotsOf then
+		local ok, l = pcall(E.lotsOf, { R = M.rt.R(env), log = env.log }, c)
+		if ok and type(l) == "table" then lots = l end
 	end
-	return {}
+	if not lots then return {} end
+	-- (a warehouse's station group: the stops of lines are settled there, see E.useGranted; the network of tracks and roads. Added
+	-- to the list whichever way it was made: the game's own list (env.lots) has neither, so the network could not be offered there)
+	if E then
+		pcall(function()
+			local R = M.rt.R(env)
+			local byKey = {}
+			for _, w in ipairs(E.warehousesOf({ R = R }, c.ent)) do
+				local okg, sg = pcall(R.stationGroupOf, w)
+				if okg and sg then byKey[E.warehouseKey(w)] = R.sgKey(sg) end
+			end
+			for _, l in ipairs(lots) do if l.kind == "warehouse" and byKey[l.key] then l.sg = byKey[l.key] end end
+		end)
+	end
+	local hasNet = false
+	for _, l in ipairs(lots) do if l.kind == "net" then hasNet = true end end
+	if not hasNet then lots[#lots + 1] = { kind = "net", key = "N:" .. tostring(c.id), label = "" } end
+	return lots
 end
 
 -- What an entity of the world is, as the keys of the lots: kind, key (nil when it is none of them). A line, a station group, or a
