@@ -5499,6 +5499,28 @@ H.ownertest = function(from, p)
 				note("host: the company's stations and depots are private")
 			end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 240 end end)())
 	end
+	if C.ROLE == "client" and grantMode == "5" then
+		-- (counts the host's ROAD segments (tracks are open by default, only the roads follow the grant) that are in this game's open_net.txt: G.netIn of G.netMine; see G.grantNet and G.openTracks)
+		G.netCount = function()
+			local f = C.IO.open(C.DIR .. BS .. "open_net.txt", "rb")
+			local txt = ""
+			if f then txt = f:read("*a") or ""; f:close() end
+			local pad = " " .. txt:gsub("%s+", " ") .. " "
+			local other = otherCo()
+			G.netMine, G.netIn = 0, 0
+			if other then
+				for _, e in ipairs(R.entitiesWith("BASE_EDGE")) do
+					local isStreet = false
+					pcall(function() isStreet = api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE_STREET) ~= nil end)
+					if isStreet and CO.idOfEntity(G.co, R.ownerOf(e)) == other.id then
+						G.netMine = G.netMine + 1
+						if pad:find(" " .. tostring(e) .. " ", 1, true) then G.netIn = G.netIn + 1 end
+					end
+				end
+			end
+			return #txt
+		end
+	end
 	if (grantMode == "1" or grantMode == "2" or grantMode == "4" or grantMode == "5") and SH then
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
 		if C.ROLE == "host" and grantMode == "2" then
@@ -5514,7 +5536,14 @@ H.ownertest = function(from, p)
 					give("depot", targets.depot)
 				end, function() return activeGrants() == #(targets.stations or {}) + 1 end)
 		elseif C.ROLE == "host" and grantMode == "5" then
-			-- (the right to build on the whole network of the host's company: MPFEVER_OWNERGRANT=5)
+			-- (the right to build on the whole network of the host's company: MPFEVER_OWNERGRANT=5. Its tracks and roads are open by default,
+			-- so they are closed first: the grant is then the only thing that can put them in the other game's tools' list)
+			step("close the network", function()
+					local function ev(name, param) uiRequest("makeScriptingSendEventCmd", { n = 4, [1] = "mpfever", [2] = "mpfever", [3] = name, [4] = param }) end
+					ev("co_track_rule", { rule = "private" })
+					ev("co_road_rule", { rule = "private" })
+					note("host closes its tracks and roads to the others")
+				end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 1500 end end)())
 			step("give the network", function()
 					local other = otherCo()
 					if not (other and G.myCo) then return note("cannot give the network: no other company") end
@@ -5536,6 +5565,13 @@ H.ownertest = function(from, p)
 				end, function() return activeGrants() == 3 end)
 		else
 			local answered = {}
+			if grantMode == "5" then
+				step("the tools' list before the grant", function() end, (function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 1000 then
+					G.netCount()
+					G.netBefore = G.netIn
+					note("open_net.txt BEFORE the grant: " .. G.netIn .. " of the host's " .. G.netMine .. " road segment(s) are in the list")
+					return true end end end)())
+			end
 			step("accept the rights", function() end, function()
 				for _, g in ipairs((GS() or {}).grants or {}) do
 					if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
@@ -5561,22 +5597,10 @@ H.ownertest = function(from, p)
 	if C.ROLE == "client" and grantMode == "5" then
 		-- (the network: the host's track segments are in this game's open_net.txt, see G.grantNet and G.openTracks)
 		step("the tools' list (the network)", function() end, (function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 900 then
-			local f = C.IO.open(C.DIR .. BS .. "open_net.txt", "rb")
-			local txt = ""
-			if f then txt = f:read("*a") or ""; f:close() end
-			local pad = " " .. txt:gsub("%s+", " ") .. " "
-			local other, mine, inList = otherCo(), 0, 0
-			if other then
-				for _, e in ipairs(R.entitiesWith("BASE_EDGE")) do
-					local isStreet = false
-					pcall(function() isStreet = api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE_STREET) ~= nil end)
-					if not isStreet and CO.idOfEntity(G.co, R.ownerOf(e)) == other.id then
-						mine = mine + 1
-						if pad:find(" " .. tostring(e) .. " ", 1, true) then inList = inList + 1 end
-					end
-				end
-			end
-			note("open_net.txt: " .. inList .. " of the host's " .. mine .. " track segment(s) are in the list (" .. #txt .. " characters)")
+			local n = G.netCount()
+			note("open_net.txt AFTER the grant: " .. G.netIn .. " of the host's " .. G.netMine .. " road segment(s) are in the list (" .. n .. " characters)")
+			local ok = G.netMine > 0 and G.netIn == G.netMine and (G.netBefore or 0) < G.netMine
+			note("network right: " .. (ok and ("OK, the grant added " .. (G.netMine - (G.netBefore or 0)) .. " segment(s) to the tools' list") or ("NOT shown (before " .. tostring(G.netBefore) .. ", after " .. G.netIn .. " of " .. G.netMine .. ")")))
 			return true end end end)())
 	end
 	if C.ROLE == "client" and useMode then
