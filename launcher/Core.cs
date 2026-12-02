@@ -3171,6 +3171,12 @@ namespace MPFever
             }
             try { if (Directory.Exists(dst)) Retry(() => Directory.Move(dst, old)); }
             catch { try { Directory.Delete(tmp, true); } catch { } throw; }
+            // ((0.9.8, #538) the folder the copy goes into: an account's local folder without a mods folder yet (made for this account
+            // a moment before, or a game never started there) failed with "Could not find a part of the path", and the player was told
+            // to free some space. MPFEVER_MKMODSDIR=0: as before)
+            if (Environment.GetEnvironmentVariable("MPFEVER_MKMODSDIR") != "0")
+                try { var parent = Path.GetDirectoryName(dst); if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent); }
+                catch { try { Directory.Delete(tmp, true); } catch { } throw; }
             try { Retry(() => Directory.Move(tmp, dst)); }
             catch
             {
