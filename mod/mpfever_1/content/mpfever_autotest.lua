@@ -5499,7 +5499,7 @@ H.ownertest = function(from, p)
 				note("host: the company's stations and depots are private")
 			end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 240 end end)())
 	end
-	if (grantMode == "1" or grantMode == "2" or grantMode == "4") and SH then
+	if (grantMode == "1" or grantMode == "2" or grantMode == "4" or grantMode == "5") and SH then
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
 		if C.ROLE == "host" and grantMode == "2" then
 			step("give the use right", function()
@@ -5513,6 +5513,14 @@ H.ownertest = function(from, p)
 					for _, e in ipairs(targets.stations or {}) do give("station", e) end
 					give("depot", targets.depot)
 				end, function() return activeGrants() == #(targets.stations or {}) + 1 end)
+		elseif C.ROLE == "host" and grantMode == "5" then
+			-- (the right to build on the whole network of the host's company: MPFEVER_OWNERGRANT=5)
+			step("give the network", function()
+					local other = otherCo()
+					if not (other and G.myCo) then return note("cannot give the network: no other company") end
+					note("host gives b on the network of company " .. G.myCo .. " to company " .. other.id)
+					gReq("offer", { to = other.id, kind = "net", key = "N:" .. G.myCo, rights = "b", rent = 0, months = 0 })
+				end, function() return activeGrants() == 1 end)
 		elseif C.ROLE == "host" then
 			step("give the rights", function()
 					local other = otherCo()
@@ -5532,7 +5540,7 @@ H.ownertest = function(from, p)
 				for _, g in ipairs((GS() or {}).grants or {}) do
 					if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
 				end
-				local want = grantMode == "2" and #(targets.stations or {}) + 1 or 3
+				local want = grantMode == "2" and #(targets.stations or {}) + 1 or (grantMode == "5" and 1 or 3)
 				if activeGrants() == want then note("client: the " .. want .. " rights are active"); return true end
 				return false
 			end)
@@ -5548,6 +5556,27 @@ H.ownertest = function(from, p)
 			if f then txt = f:read("*a") or ""; f:close() end
 			local inList = (" " .. txt:gsub("%s+", " ") .. " "):find(" " .. tostring(targets.depot) .. " ", 1, true) ~= nil
 			note("open_net.txt: the depot " .. tostring(targets.depot) .. " the host gave the right to build on is " .. (inList and "in" or "NOT in") .. " the list (" .. #txt .. " characters)")
+			return true end end end)())
+	end
+	if C.ROLE == "client" and grantMode == "5" then
+		-- (the network: the host's track segments are in this game's open_net.txt, see G.grantNet and G.openTracks)
+		step("the tools' list (the network)", function() end, (function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 900 then
+			local f = C.IO.open(C.DIR .. BS .. "open_net.txt", "rb")
+			local txt = ""
+			if f then txt = f:read("*a") or ""; f:close() end
+			local pad = " " .. txt:gsub("%s+", " ") .. " "
+			local other, mine, inList = otherCo(), 0, 0
+			if other then
+				for _, e in ipairs(R.entitiesWith("BASE_EDGE")) do
+					local isStreet = false
+					pcall(function() isStreet = api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE_STREET) ~= nil end)
+					if not isStreet and CO.idOfEntity(G.co, R.ownerOf(e)) == other.id then
+						mine = mine + 1
+						if pad:find(" " .. tostring(e) .. " ", 1, true) then inList = inList + 1 end
+					end
+				end
+			end
+			note("open_net.txt: " .. inList .. " of the host's " .. mine .. " track segment(s) are in the list (" .. #txt .. " characters)")
 			return true end end end)())
 	end
 	if C.ROLE == "client" and useMode then
