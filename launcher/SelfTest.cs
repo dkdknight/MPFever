@@ -1069,6 +1069,12 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 C(tooLong && tooLongParts, "  a line longer than MaxLine ends the connection, whole in the buffer or across reads");
             }
             catch (Exception e) { C(false, "readline: " + e.Message); }
+            // (0.9.8) the key a kept join password goes under: the first address of what was typed, the host in lower case (IPv6 in
+            // brackets), its port or the default one; the multiplayer page's pwKey (tests/test_joinpw098.py) gives the same
+            C(JoinPasswords.Key("1.2.3.4", 28090) == "1.2.3.4:28090" && JoinPasswords.Key("Example.com:28091", 28090) == "example.com:28091"
+                && JoinPasswords.Key("[2a02::1]:28092", 28090) == "[2a02::1]:28092" && JoinPasswords.Key("2a02::1", 28090) == "[2a02::1]:28090"
+                && JoinPasswords.Key("a.b:1 , c.d", 28090) == "a.b:1" && JoinPasswords.Key("", 28090) == null,
+                "join passwords: the key of an address (the first one, lower case, IPv6 in brackets, the default port)");
             // (HOSTAUTOSAVE) the session's autosave: two names in turn, never the savegame the player started from
             C(MainForm.HostAutosaveName("Game Knight 6", 1) == "autosave_Game Knight 6_MPFever 1" && MainForm.HostAutosaveName("Game Knight 6", 2) == "autosave_Game Knight 6_MPFever 2"
                 && MainForm.HostAutosaveName("Game Knight 6", 3) == "autosave_Game Knight 6_MPFever 1" && MainForm.HostAutosaveName("", 1) == "autosave_MPFever_MPFever 1",

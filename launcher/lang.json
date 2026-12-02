@@ -27638,6 +27638,58 @@
       "ko": "월드 « {0} » 만드는 중...",
       "zh-CN": "正在创建世界“{0}”...",
       "zh-TW": "正在建立世界「{0}」..."
+    },
+    "Forget": {
+      "de": "Vergessen",
+      "es": "Olvidar",
+      "it": "Dimentica",
+      "nl": "Vergeten",
+      "pl": "Zapomnij",
+      "pt-BR": "Esquecer",
+      "ru": "Забыть",
+      "ja": "削除",
+      "ko": "잊기",
+      "zh-CN": "忘记",
+      "zh-TW": "忘記"
+    },
+    "Password forgotten for {0}.": {
+      "de": "Passwort für {0} vergessen.",
+      "es": "Contraseña olvidada para {0}.",
+      "it": "Password dimenticata per {0}.",
+      "nl": "Wachtwoord vergeten voor {0}.",
+      "pl": "Zapomniano hasło do {0}.",
+      "pt-BR": "Senha esquecida para {0}.",
+      "ru": "Пароль для {0} забыт.",
+      "ja": "{0} のパスワードを削除しました。",
+      "ko": "{0}의 비밀번호를 잊었습니다.",
+      "zh-CN": "已忘记 {0} 的密码。",
+      "zh-TW": "已忘記 {0} 的密碼。"
+    },
+    "Password kept for this server: leave the field empty to use it.": {
+      "de": "Passwort für diesen Server gespeichert: Lassen Sie das Feld leer, um es zu verwenden.",
+      "es": "Contraseña guardada para este servidor: deje el campo vacío para usarla.",
+      "it": "Password salvata per questo server: lasciate il campo vuoto per usarla.",
+      "nl": "Wachtwoord bewaard voor deze server: laat het veld leeg om het te gebruiken.",
+      "pl": "Hasło do tego serwera zapamiętane: zostaw pole puste, aby go użyć.",
+      "pt-BR": "Senha guardada para este servidor: deixe o campo vazio para usá-la.",
+      "ru": "Пароль для этого сервера сохранён: оставьте поле пустым, чтобы использовать его.",
+      "ja": "このサーバーのパスワードを保存済みです。使う場合は欄を空のままにしてください。",
+      "ko": "이 서버의 비밀번호가 저장되어 있습니다. 사용하려면 칸을 비워 두세요.",
+      "zh-CN": "已保存此服务器的密码：将此栏留空即可使用。",
+      "zh-TW": "已儲存此伺服器的密碼：將此欄留空即可使用。"
+    },
+    "Password kept for {0} (protected by Windows): next time, leave the field empty.": {
+      "de": "Passwort für {0} gespeichert (von Windows geschützt): Lassen Sie das Feld beim nächsten Mal leer.",
+      "es": "Contraseña guardada para {0} (protegida por Windows): la próxima vez, deje el campo vacío.",
+      "it": "Password salvata per {0} (protetta da Windows): la prossima volta lasciate il campo vuoto.",
+      "nl": "Wachtwoord bewaard voor {0} (beschermd door Windows): laat het veld de volgende keer leeg.",
+      "pl": "Hasło do {0} zapamiętane (chronione przez Windows): następnym razem zostaw pole puste.",
+      "pt-BR": "Senha guardada para {0} (protegida pelo Windows): da próxima vez, deixe o campo vazio.",
+      "ru": "Пароль для {0} сохранён (защищён Windows): в следующий раз оставьте поле пустым.",
+      "ja": "{0} のパスワードを保存しました（Windows で保護）。次回は欄を空のままにしてください。",
+      "ko": "{0}의 비밀번호를 저장했습니다(Windows로 보호됨). 다음에는 칸을 비워 두세요.",
+      "zh-CN": "已保存 {0} 的密码（由 Windows 保护）：下次将此栏留空即可。",
+      "zh-TW": "已儲存 {0} 的密碼（由 Windows 保護）：下次將此欄留空即可。"
     }
   }
 }

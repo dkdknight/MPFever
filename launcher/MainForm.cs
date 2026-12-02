@@ -2236,6 +2236,9 @@ namespace MPFever
                 };
                 // (0.6) the public games: the list's state, the arrivals waiting for the host, the ban list (PublicGames.cs)
                 try { PublicMenuState(ms); } catch (Exception e) { Log.W("public game: " + e.Message); }
+                // ((0.9.8) the addresses with a password kept, and the port an address without one gets, see JoinPasswords)
+                try { ms["pwsaved"] = JoinPasswords.SavedKeys(); ms["joinport"] = JoinPort(ConnCardOn, (int)portBox.Value).ToString(CultureInfo.InvariantCulture); }
+                catch (Exception e) { Log.W("join passwords: " + e.Message); }
                 menuGame.WriteMenuState(ms);
             }
             catch (Exception e) { Log.W("menu_state: " + e.Message); }
@@ -2417,6 +2420,14 @@ namespace MPFever
             if (server != null) { ServerMenuRequest(cmd); return; }
             // (0.6) the public games: the game's name, the host's answer to an arrival, kick, ban (PublicGames.cs)
             if (PublicMenuRequest(cmd, arg)) return;
+            // ((0.9.8) the password kept for an address forgotten, see JoinPasswords)
+            if (cmd == "forgetpw")
+            {
+                int fp = JoinPort(ConnCardOn, (int)portBox.Value);
+                if (JoinPasswords.Forget(arg ?? "", fp)) Log.Dim(F("Mot de passe oublié pour {0}.", "Password forgotten for {0}.", JoinPasswords.Key(arg ?? "", fp)));
+                MenuStatus();
+                return;
+            }
             // the name typed in the MPFever window is kept for next time and shown in the launcher window (the other
             // requests do not send one)
             if (cmd == "host" || cmd == "join")
@@ -2552,7 +2563,8 @@ namespace MPFever
                 menuGame.SetIdentity(name, "client");
                 menuPhase = "connecting"; menuText = F("Connexion à {0}...", "Connecting to {0}...", NetAddr.First(host, port)); MenuStatus();
                 // (option: the password of a dedicated server, typed in the MPFever window)
-                try { StartClient(name, host, port, false, menuGame, string.IsNullOrEmpty(option) ? null : option); }
+                // ((0.9.8) the field left empty: the password kept for this address, see JoinPasswords)
+                try { StartClient(name, host, port, false, menuGame, string.IsNullOrEmpty(option) ? JoinPasswords.Get(host, port) : option); }
                 catch (Exception e)
                 {
                     clients.Clear();
@@ -4050,6 +4062,9 @@ namespace MPFever
                 {
                     clientCancelled = true;
                     var text = DeniedText(d);
+                    // ((0.9.8) a password refused: the one kept for this address goes, see JoinPasswords)
+                    if (d.TryGetValue("reason", out var why) && Convert.ToString(why, CultureInfo.InvariantCulture) == "password")
+                        try { JoinPasswords.Forget(host, port); } catch { }
                     deniedText = text;
                     Log.Err(text);
                     ClientStatus("denied", 0);
@@ -4197,6 +4212,8 @@ namespace MPFever
                             new Thread(() => { try { client.Dispose(); } catch { } }) { IsBackground = true }.Start();
                             return;
                         }
+                        // ((0.9.8) let in: the password that did it is kept for this address, see JoinPasswords)
+                        if (!string.IsNullOrEmpty(password)) { try { JoinPasswords.Remember(host, port, password); } catch (Exception e) { Log.W("join passwords: " + e.Message); } }
                         // the host's game half received before the connection dropped: kept if the host's MPFever is the same run
                         // (a host that restarted numbers its games from 1 again, issue #29), and the host is told what is
                         // missing, so that it sends only that instead of the whole game again (issue #60: a 51 MB game sent

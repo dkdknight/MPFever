@@ -66,6 +66,41 @@ end
 -- (a state read while MPFever.exe writes it lacks its last line "end=1": the last whole one is kept, else the page showed the
 -- tabs for a moment, then the session again, over and over while the host's game came in)
 local lastState, endSeen = nil, false
+-- (0.9.8) The key of an address as typed, as MPFever.exe's JoinPasswords.Key makes it (the first address of the list, NetAddr.Parse):
+-- the host in lower case (an IPv6 address in brackets), a colon, the port (defPort when none was typed). nil: no address
+local function pwKey(spec, defPort)
+	local s = tostring(spec or ""):match("[^,; ]+")
+	if not s then return nil end
+	local host, port = s, tonumber(defPort) or 28090
+	if s:sub(1, 1) == "[" then
+		local close = s:find("]", 1, true)
+		if not close then host = s:gsub("^%[+", ""):gsub("%[+$", "")
+		else
+			host = s:sub(2, close - 1)
+			local p = s:sub(close + 1):match("^:(%d+)$")
+			if p then port = tonumber(p) end
+		end
+	else
+		local _, colons = s:gsub(":", "")
+		if colons == 1 then
+			local h, p = s:match("^(.*):(%d+)$")
+			if h then host, port = h, tonumber(p) end
+		end
+	end
+	host = host:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+	if host:sub(1, 1) == "[" and host:sub(-1) == "]" then host = host:sub(2, -2) end
+	if host == "" then return nil end
+	if host:find(":", 1, true) then host = "[" .. host .. "]" end
+	return host .. ":" .. tostring(port)
+end
+-- whether a password is kept for an address (the page's state: pwsaved, the keys; joinport, the port an address without one gets)
+local function pwSaved(st, spec)
+	local k = pwKey(spec, st and st.joinport)
+	if not k then return false end
+	for x in tostring(st and st.pwsaved or ""):gmatch("%S+") do if x == k then return true end end
+	return false
+end
+
 local function readState()
 	local st = {}
 	for line in (readFile("menu_state.txt") or ""):gmatch("[^" .. NL .. "]+") do
@@ -2310,7 +2345,8 @@ local function setup()
 						hfill(),
 						-- (a password: the « Join » tab with the address filled in, where the password is typed)
 						button(T("Rejoindre", "Join"), function()
-							if sPw == "1" then addr:set(sAddr); tab:set("join")
+							-- ((0.9.8) a password kept for it: joined at once, MPFever.exe gives the password, see JoinPasswords)
+							if sPw == "1" and not pwSaved(state:old(), sAddr) then addr:set(sAddr); tab:set("join")
 							else request("join", sAddr, playerName(), "") end
 						end, { primary = true, enabled = sameVersion and not busy, icon = "::/gui/menu/icons/menu_play.tga", font = "font-scale-title-3" }),
 					}, nil, { padding = { 8, 12, 8, 12 } })
@@ -2349,6 +2385,12 @@ local function setup()
 					text(T("Mot de passe", "Password"), "font-scale-title-4"),
 					gap(1, 4),
 					input(password:old(), T("seulement si le serveur en a un", "only if the server has one"), function(v) password:set(v) end, formW - 20),
+					-- ((0.9.8) a password kept for this address: said, and it can be forgotten, see JoinPasswords)
+					pwSaved(st, addr:old()) and box(H, {
+						text(T("Mot de passe gardé pour ce serveur : laissez le champ vide pour l'utiliser.", "Password kept for this server: leave the field empty to use it."), "font-scale-body", formW - 140),
+						hfill(),
+						button(T("Oublier", "Forget"), function() request("forgetpw", addr:old(), playerName()) end, { enabled = not busy }),
+					}) or gap(1, 1),
 					gap(1, 20),
 					button(T("Rejoindre", "Join"), join, { primary = true, enabled = canJoin, icon = "::/gui/menu/icons/menu_play.tga", font = "font-scale-title-3" }),
 					vfill(),
