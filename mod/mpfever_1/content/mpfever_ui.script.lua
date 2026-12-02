@@ -1594,7 +1594,7 @@ local function installOwnerLine(react, builtin)
 			local mn = maintNow:old()
 			if type(mn) == "number" and mn > 0 then
 				children[#children + 1] = builtin.TextView { meta = { class = "font-scale-body" },
-					text = C.Tf("Entretient %d véhicule(s) d'autres entreprises.", "Maintains %d vehicle(s) of other companies.", mn) }
+					text = C.Tf("Entretient %s véhicule(s) d'autres entreprises.", "Maintains %s vehicle(s) of other companies.", mn) }
 			end
 		end
 		children[#children + 1] = inner
@@ -1603,7 +1603,16 @@ local function installOwnerLine(react, builtin)
 		if p.shareEnt then
 			local okT, sel = pcall(U.shareTarget, p.shareEnt)
 			if okT and sel and not sel.owned then
-				children[#children + 1] = builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
+				-- (in the game's own action bar when it can be made, as the owner's; else a plain button)
+				local bar = nil
+				pcall(function()
+					local eu = ug_require("/gui/entity_window/entity_window_util.tl")
+					if type(eu) == "table" and eu.ActionButtonBar ~= nil then
+						bar = eu.ActionButtonBar({ primaryButtons = { { description = T("Partage", "Sharing"), icon = U.SHARE_ICON, tag = "mpfever.share",
+							onClick = function() U.openShareWin(sel) end } } })
+					end
+				end)
+				children[#children + 1] = bar or builtin.BoxLayout { orientation = builtin.type.Orientation.Horizontal, children = {
 					builtin.Button { meta = { class = "secondary" }, content = builtin.TextView { text = T("Partage", "Sharing") },
 						onClick = function() U.openShareWin(sel) end } } }
 			end

@@ -676,8 +676,17 @@ function M.decode(s)
 	return t
 end
 
+-- a company's name: its own, else its player's name in the game (the savegame's company has none of its own), else its number
 local function coName(st, c)
-	return (c and (c.name ~= "" and c.name) or nil) or (c and ("#" .. tostring(c.id))) or "?"
+	if not c then return "?" end
+	if c.name and c.name ~= "" then return c.name end
+	local nm = nil
+	pcall(function()
+		local n = api.engine.getComponent(c.ent, api.type.ComponentType.NAME)
+		nm = n and n.name
+	end)
+	if type(nm) == "string" and nm ~= "" then return nm end
+	return "#" .. tostring(c.id)
 end
 
 local function sayNews(s, reg, st, env)
