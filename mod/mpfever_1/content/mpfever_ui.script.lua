@@ -1616,6 +1616,22 @@ local function installOwnerLine(react, builtin)
 		if skipConstruction or type(r) ~= "table" or not (r.recipe or r.builtin) then return r end
 		local target = r.replacedEntity or (type(r.param) == "table" and r.param.keyEntity) or entity
 		local okt, txt, owner = pcall(ownerText, target)
+		U.entWinSeen = U.entWinSeen or {}
+		if not U.entWinSeen[target] and (U.entWinLogs or 0) < 40 then
+			U.entWinSeen[target] = true
+			U.entWinLogs = (U.entWinLogs or 0) + 1
+			local names = {}
+			for _, cn in ipairs({ "CONSTRUCTION", "VEHICLE_DEPOT", "STATION_GROUP", "STATION", "LINE", "PLAYER_OWNED" }) do
+				local okc, c = pcall(api.engine.getComponent, target, api.type.ComponentType[cn])
+				if okc and c then names[#names + 1] = cn end
+			end
+			local ow = nil
+			pcall(function() ow = ownerOf(target) end)
+			local map = {}
+			for k, v in pairs(U.coMap or {}) do map[#map + 1] = tostring(k) .. "=" .. tostring(v) end
+			log("share: entity window of " .. tostring(target) .. " (" .. table.concat(names, ",") .. "), PLAYER_OWNED player " .. tostring(ow)
+				.. ", companies " .. table.concat(map, " ") .. ", owner text: " .. tostring(okt and txt or ("none " .. tostring(txt))))
+		end
 		-- (0.6: the « Built by » line of the game option builtby, also with one company for everybody: then it is the window's only
 		-- line; nil while the option is off, see U.featBuiltBy)
 		local bb = nil
@@ -6510,6 +6526,32 @@ U.shareBarParam = function(param)
 				if b.tag == "mpfever.share" then done = true end
 				local con = type(b.onClick) == "function" and U.cfgEntity and U.cfgEntity[b.onClick] or nil
 				if con then ent = ent or con
+				elseif b.tag == "entityWindow.maintenanceStation.manageVehicle" and type(b.onClick) == "function" then
+					-- (a depot's window without Configure: its button opens the vehicle manager on the depot, read from that event as a
+					-- line's is; the depot's construction is what the rights are on)
+					U.depotOfButton = U.depotOfButton or setmetatable({}, { __mode = "k" })
+					local dep = U.depotOfButton[b.onClick]
+					if dep == nil then
+						dep = false
+						local okR, rx = pcall(ug_require, "/gui/main/react.lua")
+						if not (okR and type(rx) == "table") then rx = U.react end
+						local fire = rx and rx.fireEvent
+						if fire then
+							rx.fireEvent = function(a, name, param)
+								if name == "openVehicleManager" and type(param) == "table" and type(param.openWithDepotEntity) == "number" then dep = param.openWithDepotEntity end
+							end
+							pcall(b.onClick)
+							rx.fireEvent = fire
+						end
+						if dep then
+							pcall(function()
+								local c = api.engine.system.streetConnectorSystem.getConstructionEntityForDepot(dep)
+								if type(c) == "number" and c >= 0 then dep = c end
+							end)
+						end
+						U.depotOfButton[b.onClick] = dep
+					end
+					if dep then ent = ent or dep end
 				elseif b.tag == "entityWindow.line.manageLine" and type(b.onClick) == "function" then
 					-- (the line's window: its button opens the vehicle manager on the line; the line is read from that event, caught
 					-- while the button's function runs once, and kept for it)
@@ -6536,8 +6578,20 @@ U.shareBarParam = function(param)
 	end
 	scan(param.primaryButtons)
 	scan(param.secondaryButtons)
-	if done or not ent then return nil end
+	if done or not ent then
+		U.barLogsNo = (U.barLogsNo or 0) + 1
+		if U.barLogsNo <= 12 then
+			local tags = {}
+			for _, list in ipairs({ param.primaryButtons or {}, param.secondaryButtons or {} }) do
+				for _, b in ipairs(list) do tags[#tags + 1] = tostring(type(b) == "table" and b.tag or "?") end
+			end
+			log("share: an action bar with no object found (" .. table.concat(tags, ",") .. ")" .. (done and ", already has the button" or ""))
+		end
+		return nil
+	end
 	local sel = U.shareTarget(ent)
+	U.barLogs = (U.barLogs or 0) + 1
+	if U.barLogs <= 24 then log("share: action bar of " .. tostring(ent) .. ": " .. (sel and (sel.kind .. (sel.owned and " (mine)" or " (not mine)")) or "no sharing target")) end
 	if not sel then return nil end
 	local np = {}
 	for k, v in pairs(param) do np[k] = v end
