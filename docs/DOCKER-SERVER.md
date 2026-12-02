@@ -146,7 +146,7 @@ the image (`scripts/webadmin.py`, standard library only, no external resource, s
 
 ## A new world made by the server
 
-> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Measured on large, very large and huge maps (see below). Not tested: the gigantic and megalomaniac sizes, the GPU variant, a start from a server that never ran a world, a client joining a freshly made world.
+> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Measured on large, very large and huge maps (see below). Also measured on the two biggest maps (megalomaniac, gigantomaniac: see below). Not tested: the GPU variant, a start from a server that never ran a world (empty volumes plus `new-world`), a client joining a freshly made world.
 
 `new-world` asks for a world that does not exist yet; **no game window and no PC with the game are needed**. It only writes a request (`/data/srv/newworld.txt`); the next start of the server
 with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name and the request, and makes it:
@@ -158,7 +158,7 @@ with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name 
    world like any other (backups, autosaves, players: nothing differs), with the normal graphics settings.
 
 Measured on a throwaway container: a small map is generated in 3 to 11 s, the whole cycle (start, generation, loading, save, restart, loading) takes about 8 minutes the first time. **Memory:** the generation runs the game
-with the software graphics drawing, and the container peaked at 11.3 GB (large), 11.3 GB (very large) and 12.1 GB (huge) during it, so give it at least 14 GB for that start (`SRV_MEM_LIMIT`; a container limited to 9 GB hit its limit on a medium map); the reopened world then uses 11.6 to 11.7 GB (large), 10.7 GB (very large) and 11.7 GB (huge), as a world of that size normally does,
+with the software graphics drawing, and the container peaked at 11.3 GB (large), 11.3 GB (very large) and 12.1 GB (huge) during it, so give it at least 14 GB for that start (`SRV_MEM_LIMIT`; a container limited to 9 GB hit its limit on a medium map; **16 GB for the two biggest sizes, 20 GB to be comfortable**: see the table); the reopened world then uses 11.6 to 11.7 GB (large), 10.7 GB (very large) and 11.7 GB (huge), as a world of that size normally does,
 the generation is a phase of its own, before the world is hosted, so the normal run does not pay for it.
 
 | Map (throwaway container, no player) | Generation | Peak memory while generating | Reopened world | In sync |
@@ -166,7 +166,10 @@ the generation is a phase of its own, before the world is hosted, so the normal 
 | large | 21.6 s | 11.35 GiB | 11.6 to 11.7 GiB | yes |
 | very large | 27.3 s | 11.34 GiB | 10.74 GiB | yes |
 | huge | 41.9 s | 12.09 GiB | 11.70 GiB | yes |
+| megalomaniac (128 MB saved) | whole start to the saved world: 6 min | 13.91 GiB | 13.8 GiB | yes (73 checks) |
+| gigantomaniac (172 MB saved) | whole start to the saved world: 11.5 min | 15.7 GiB | 15.15 GiB | yes (4 checks) |
 
+The two last rows were run with `SRV_MEM_LIMIT=20g`: the default 14 GB is **not** enough for them (the container would be killed for lack of memory), and 16 GB leaves almost no room for gigantomaniac. Their saves are big (128 to 172 MB: a save takes 6 to 15 s), so give the world as much memory as a real world of that size needs, as for any other server.
 ```
 docker compose run --rm mpfever-server new-world --name myworld --climate temperate --size medium --seed Hello --year 1950 --towns 4
 # .env: SRV_WORLD=myworld
