@@ -21,7 +21,7 @@ def check(name, cond):
         fails.append(name)
 
 
-src = open(BR, encoding="utf-8").read().replace("\r\n", "\n")
+src = (open(BR, encoding="utf-8").read() + "\n" + open(BR.replace("mpfever_bridge.script.lua", "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n")).replace("\r\n", "\n")
 i0 = src.index("local removal0 = (#(stp.edgeObjectsToAdd or {}) == 0) and removalPlan(probe) or nil")
 blk0 = src[i0:i0 + 600]
 check("the stops' removal path: a tracks' join goes to the native street proposal before the engine's removal",

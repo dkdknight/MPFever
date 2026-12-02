@@ -3,6 +3,7 @@
     "files": [
         "mpfever.gs.lua",
         "mpfever_bridge.script.lua",
+        "mpfever_autotest.lua",
         "mpfever_common.lua",
         "mpfever_entry.res.lua",
         "mpfever_bar.res.lua",
