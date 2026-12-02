@@ -1,5 +1,5 @@
 MPFever - Multiplayer for Transport Fever 3
-Version 0.7.9
+Version 0.9.7
 ===========================================
 
 MPFever lets several players play the same Transport Fever 3 world together, each one
@@ -33,13 +33,17 @@ WHAT WORKS
     company that accepts it (only its own vehicles count for it, the reward goes to it) and
     each player only sees their own contracts and the offers they did not decline.
   - Loans: every company has its own loans (offers, loans taken, monthly payments).
-  - Rules for the others: every company sets, in the Rules tab of the MPFever window, a rule
-    for its tracks, for its stations and stops and for its depots: private, open (free, the
+  - Rules for the others: every company sets, in the Sharing rules page of the MPFever Hub, a rule
+    for its tracks, its roads, its stations and stops and its depots: private, open (free, the
     default), or with a toll (per passage, per stop, per vehicle bought or sent there). A
     station's or a depot's own window can give it a setting of its own. The other companies'
     lines may only stop at stations that are not private; each time one of their vehicles stops
     at a toll station, they pay the fee to the owner. The line windows show the fee next to the
     name of every other company's station.
+  - Rights between companies (a game option): a company's chief gives another company the right
+    to use, manage or demolish one of its lines, stations, depots or warehouses, or its tracks and
+    roads, free or for a monthly rent. The Sharing button of the object's window, next to
+    Configure, holds everything about that object; the Sharing page of the Hub lists them all.
   - Game rules: the host chooses them in the lobby ("Game settings...") and they are kept in
     the savegame: the start money of a new company (2 million by default; the host's company
     gets it too at the start of a new game), the sharing rules on or off (off: everything is
@@ -85,14 +89,14 @@ WHAT WORKS
 - MPFever icon in the game's bottom bar, left of Earnings: green when the games are in sync,
   yellow during a reload or while a player joins, red when something is wrong (link lost,
   games out of sync), with the number of unread chat messages. A click opens the window.
-- MPFever window in the game: it opens by itself when the session starts and after each
-  reload (closed by you, it stays closed for the session), or from the bar icon or the
-  MPFever card of the pause menu. Its tabs: Session (the players and their link, the sync
-  state, the game speed, Steam invites, Report a problem, for the host a Resynchronise
-  button, and signals on the map: "Here", "Watch out" or "Build here", then a click on the
-  map shows a circle in the signal's colour, with your colour in its middle, there for 12 s on
-  every player's game), Chat,
-  Company, Rules and Game (one company per player only), Settings.
+- MPFever window in the game: a small window (Session and Chat) opens by itself when the
+  session starts and after each reload (closed by you, it stays closed for the session), or
+  from the bar icon or the MPFever card of the pause menu. Its button opens the MPFever Hub,
+  whose pages are grouped in Game (Session: the players and their link, the sync state, the
+  game speed, Steam invites, Report a problem, for the host a Resynchronise button, and
+  signals on the map; Chat; Rules and options; Settings), My company (one company per player:
+  Company, Sharing rules, and the pages of the game options the host turned on) and
+  Competition.
 - Chat in the game: the Chat tab (or the "Chat" card of the pause menu); new messages show
   for a few seconds at the left of the screen.
 - The mod is built into the game: the only additions to the game interface are the

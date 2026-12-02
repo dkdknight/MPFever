@@ -1,11 +1,11 @@
-MPFever 0.6.12 - Installation and first game
+MPFever 0.9.7 - Installation and first game
 ========================================================
 
 REQUIREMENTS (every player)
 ---------------------------
 - Windows 10 or 11 with .NET Framework 4.8 (already included in Windows 10/11).
-- Transport Fever 3 on Steam, up to date. Every player must have the same game version
-  and the same mods. MPFever is not made for other mods yet: mods that change the game by
+- Transport Fever 3 on Steam, GOG or the Epic Games Store (players of the three stores play
+  together), up to date. Every player must have the same game build and the same mods. MPFever is not made for other mods yet: mods that change the game by
   themselves (rename lines, assign terminals...) break the synchronisation.
 - Steam running.
 - Linux: there is no Linux version of MPFever, and we cannot test on Linux. A player
@@ -49,9 +49,9 @@ players receive the host's game automatically when they join (no file to send).
 
 3. NETWORK (host)
 -----------------
-The other players connect to the host on TCP port 28090.
-
-Choose one:
+The other players connect to the host on TCP port 28090. MPFever asks the host's router to
+open it while a session runs (UPnP, else NAT-PMP) and to close it afterwards; the launcher's
+log says whether it worked. When it did not, choose one:
 a) Port forwarding: on the host's internet box/router, forward TCP port 28090 to the
    host's PC, and allow MPFever.exe in the Windows firewall (Windows asks the first
    time you host: tick "Private" and "Public" networks). Needed for Steam invitations.

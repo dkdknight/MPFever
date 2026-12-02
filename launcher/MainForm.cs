@@ -279,6 +279,15 @@ namespace MPFever
         readonly Dictionary<int, double> hashCostOf = new Dictionary<int, double>();
         volatile bool hashApart;
 
+        /// <summary>(0.9.8) The time an autotest scenario has to end: MPFEVER_SCENARIO_SECONDS when it is a number of seconds from
+        /// 10 to 86400, else the scenario's own default.</summary>
+        internal static int ScenarioSeconds(int fallback)
+        {
+            int s;
+            if (int.TryParse(Environment.GetEnvironmentVariable("MPFEVER_SCENARIO_SECONDS"), out s) && s >= 10 && s <= 86400) return s;
+            return fallback;
+        }
+
         /// <summary>(0.8.17) The interval between two checks: see HashMaxSeconds.</summary>
         internal static double HashInterval(IEnumerable<double> recentCosts, bool apart, string env)
         {
@@ -3523,7 +3532,9 @@ namespace MPFever
                         AutoLine("scenario " + scenario + " by both games at once");
                         foreach (var r in new[] { "host", "client" })
                             HostSend(Msg.Make(scenario, hostName, "{[\"role\"]=\"" + r + "\",[\"offset\"]=" + (r == "host" ? 0 : 7) + "}"));
-                        WaitUntil(() => { lock (autoDone) return (autoDone.ContainsKey("host") && autoDone.ContainsKey("client")) || ClosedGames() != ""; }, 300);
+                        // (0.9.8) MPFEVER_SCENARIO_SECONDS: how long both games have to end the scenario (a scenario that leaves the games
+                        // open for a person to look at them, see tools	wo_games.ps1); 300 s by default, as before
+                        WaitUntil(() => { lock (autoDone) return (autoDone.ContainsKey("host") && autoDone.ContainsKey("client")) || ClosedGames() != ""; }, ScenarioSeconds(300));
                         lock (autoDone) foreach (var r in new[] { "host", "client" }) AutoLine(r + " scenario: " + (autoDone.ContainsKey(r) ? autoDone[r] : "TIMEOUT"));
                         if (ClosedGames() != "") break;
                         Thread.Sleep(5000);
@@ -3532,7 +3543,7 @@ namespace MPFever
                     lock (autoDone) autoDone.Remove(role);
                     AutoLine("scenario " + scenario + " by " + role);
                     HostSend(Msg.Make(scenario, hostName, "{[\"role\"]=\"" + role + "\",[\"offset\"]=" + (role == "host" ? 0 : 7) + (role == "host" ? ",[\"ab\"]=true" : "") + "}"));
-                    bool done = WaitUntil(() => { lock (autoDone) return autoDone.ContainsKey(role) || ClosedGames() != ""; }, 180);
+                    bool done = WaitUntil(() => { lock (autoDone) return autoDone.ContainsKey(role) || ClosedGames() != ""; }, ScenarioSeconds(180));
                     lock (autoDone) AutoLine(role + " scenario: " + (autoDone.ContainsKey(role) ? autoDone[role] : "TIMEOUT"));
                     if (ClosedGames() != "") break;
                     Thread.Sleep(5000);
