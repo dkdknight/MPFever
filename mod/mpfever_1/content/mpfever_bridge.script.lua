@@ -19624,7 +19624,7 @@ H.ownertest = function(from, p)
 			G.waits[#G.waits + 1] = { at = G.frames + 120, fn = function()
 				counts("after")
 				for _, k in ipairs({ "veh", "line", "station", "depot" }) do
-					note("on this game (" .. C.ROLE .. "): " .. k .. " " .. tostring(targets[k]) .. " " .. ((targets[k] and api.engine.entityExists(targets[k])) and "exists" or "is gone"))
+					note("on this game (" .. C.ROLE .. "): " .. k .. " " .. tostring(targets[k]) .. " " .. ((targets[k] and api.engine.entityExists(targets[k]) and ((k ~= "station" and k ~= "depot") or api.engine.getComponent(targets[k], api.type.ComponentType.CONSTRUCTION) ~= nil)) and "exists" or "is gone"))
 				end
 				G.waits[#G.waits + 1] = { at = G.frames + 300, fn = autoFinish }
 			end }
