@@ -27690,6 +27690,58 @@
       "ko": "{0}의 비밀번호를 저장했습니다(Windows로 보호됨). 다음에는 칸을 비워 두세요.",
       "zh-CN": "已保存 {0} 的密码（由 Windows 保护）：下次将此栏留空即可。",
       "zh-TW": "已儲存 {0} 的密碼（由 Windows 保護）：下次將此欄留空即可。"
+    },
+    "Check now": {
+      "de": "Jetzt prüfen",
+      "es": "Comprobar ahora",
+      "it": "Verifica ora",
+      "nl": "Nu controleren",
+      "pl": "Sprawdź teraz",
+      "pt-BR": "Verificar agora",
+      "ru": "Проверить сейчас",
+      "ja": "今すぐ確認",
+      "ko": "지금 확인",
+      "zh-CN": "立即检查",
+      "zh-TW": "立即檢查"
+    },
+    "Compare every player's game now": {
+      "de": "Die Spiele aller Spieler jetzt vergleichen",
+      "es": "Comparar ahora las partidas de todos los jugadores",
+      "it": "Confronta ora le partite di tutti i giocatori",
+      "nl": "Vergelijk nu de spellen van alle spelers",
+      "pl": "Porównaj teraz gry wszystkich graczy",
+      "pt-BR": "Comparar agora os jogos de todos os jogadores",
+      "ru": "Сравнить игры всех игроков сейчас",
+      "ja": "全プレイヤーのゲームを今すぐ比較",
+      "ko": "모든 플레이어의 게임을 지금 비교",
+      "zh-CN": "立即比较所有玩家的游戏",
+      "zh-TW": "立即比較所有玩家的遊戲"
+    },
+    "Check asked: the result shows above in a few seconds.": {
+      "de": "Prüfung angefordert: Das Ergebnis erscheint in wenigen Sekunden oben.",
+      "es": "Comprobación solicitada: el resultado aparece arriba en unos segundos.",
+      "it": "Verifica richiesta: il risultato appare qui sopra tra pochi secondi.",
+      "nl": "Controle gevraagd: het resultaat verschijnt over enkele seconden hierboven.",
+      "pl": "Poproszono o sprawdzenie: wynik pojawi się powyżej za kilka sekund.",
+      "pt-BR": "Verificação pedida: o resultado aparece acima em alguns segundos.",
+      "ru": "Проверка запрошена: результат появится выше через несколько секунд.",
+      "ja": "確認を依頼しました。数秒後に上に結果が表示されます。",
+      "ko": "확인을 요청했습니다. 몇 초 후 위에 결과가 표시됩니다.",
+      "zh-CN": "已请求检查：几秒后结果显示在上方。",
+      "zh-TW": "已請求檢查：幾秒後結果顯示在上方。"
+    },
+    "The host asked for a check of the games.": {
+      "de": "Der Host hat eine Prüfung der Spiele angefordert.",
+      "es": "El anfitrión solicitó una comprobación de las partidas.",
+      "it": "L'host ha richiesto una verifica delle partite.",
+      "nl": "De host heeft een controle van de spellen gevraagd.",
+      "pl": "Host poprosił o sprawdzenie gier.",
+      "pt-BR": "O anfitrião pediu uma verificação dos jogos.",
+      "ru": "Хост запросил проверку игр.",
+      "ja": "ホストがゲームの確認を依頼しました。",
+      "ko": "호스트가 게임 확인을 요청했습니다.",
+      "zh-CN": "主机请求检查各游戏。",
+      "zh-TW": "主機請求檢查各遊戲。"
     }
   }
 }

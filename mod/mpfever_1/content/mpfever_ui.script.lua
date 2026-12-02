@@ -3784,13 +3784,20 @@ U.resyncRows = function(K, st, rows)
 	elseif left > 0 then note = C.Tf("Possible dans %s s (une seule toutes les 2 minutes).", "Available in %s s (one every 2 minutes).", math.ceil(left))
 	else note, enabled = T("Tous les jeux rechargent votre partie (une minute environ).", "Every game reloads your game (about a minute)."), true end
 	rows[#rows + 1] = K.gap(1, 4)
+	-- ((0.9.8, after Dan1el-19's SwiftFever) « Check now »: the games compared at once, without waiting for the next check)
+	local checking = U.checkAskedAt and os.clock() - U.checkAskedAt < 10
 	rows[#rows + 1] = K.row { K.btn(T("Resynchroniser", "Resynchronise"), T("Recharger votre partie chez tous les joueurs", "Reload your game on every player's PC"), function()
 		if U.menuRequest("resync") then
 			U.resyncAskedAt = os.clock()
 			U.winChanged()
 		end
-	end, false, enabled, K.ICON_SYNC) }
-	rows[#rows + 1] = K.muted(note, W)
+	end, false, enabled, K.ICON_SYNC), K.gap(8, 1), K.btn(T("Vérifier maintenant", "Check now"), T("Comparer tout de suite les jeux de tous les joueurs", "Compare every player's game now"), function()
+		if U.menuRequest("checknow") then
+			U.checkAskedAt = os.clock()
+			U.winChanged()
+		end
+	end, false, st.sync ~= "resync" and playerCount(st) >= 2 and not checking) }
+	rows[#rows + 1] = K.muted(checking and T("Vérification demandée : le résultat s'affiche ci-dessus dans quelques secondes.", "Check asked: the result shows above in a few seconds.") or note, W)
 end
 
 -- Session: the host, the link, the sync (and the host's resynchronisation), the speed, the players, the invitations

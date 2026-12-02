@@ -278,6 +278,8 @@ namespace MPFever
         readonly Queue<double> hashCostRecent = new Queue<double>();
         readonly Dictionary<int, double> hashCostOf = new Dictionary<int, double>();
         volatile bool hashApart;
+        // (0.9.8) the host's « Check now » in its game's Hub: the next turn of the host's loop asks for a check, see OnMenuRequest
+        volatile bool checkNowAsked;
 
         /// <summary>(0.9.8) The time an autotest scenario has to end: MPFEVER_SCENARIO_SECONDS when it is a number of seconds from
         /// 10 to 86400, else the scenario's own default.</summary>
@@ -2658,6 +2660,16 @@ namespace MPFever
             {
                 if (steamConnect != null) SteamCtl("invite", steamConnect);
             }
+            else if (cmd == "checknow")
+            {
+                // ((0.9.8, after Dan1el-19's SwiftFever) the host, from its game's Hub: the games are compared at once, not at the next
+                // check (10 s to a minute away on a big world). Only while a session runs and no resynchronisation is under way)
+                if (hostGame != null && started && !resyncing && !detRunning)
+                {
+                    checkNowAsked = true;
+                    Log.Dim(T("Vérification des jeux demandée par l'hôte.", "The host asked for a check of the games."));
+                }
+            }
             else if (cmd == "resync")
             {
                 // (the host, from its game's MPFever window) every game reloads the host's game now. Only while a session runs
@@ -4968,8 +4980,10 @@ namespace MPFever
                 bool allStopped; lock (clocks) allStopped = clocks.Count > 0 && clocks.Values.Select(c => c.T).Distinct().Count() == 1;
                 bool pausedWork = paused && actsRelayed != actsAtHash && pausedAt.HasValue && MaxClock() >= pausedAt.Value
                     && allStopped && Now - lastActRelayed > 5;
-                if (started && (!paused || pausedWork) && !detRunning && !resyncing && Now - lastHash > (paused ? HashEverySeconds : CurrentHashInterval()))
+                bool askedNow = checkNowAsked;
+                if (started && (!paused || pausedWork || askedNow) && !detRunning && !resyncing && (askedNow || Now - lastHash > (paused ? HashEverySeconds : CurrentHashInterval())))
                 {
+                    checkNowAsked = false;
                     lastHash = Now; actsAtHash = actsRelayed; RequestHash();
                 }
             }
