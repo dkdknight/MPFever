@@ -12,6 +12,29 @@ namespace MPFever
     /// <summary>Headless check of relay + client + file links, simulating two games (MPFever.exe --selftest).</summary>
     static class SelfTest
     {
+        // (a stream that gives at most n bytes per read, as a network stream may)
+        sealed class ChunkStream : Stream
+        {
+            readonly byte[] data; readonly int n; int at;
+            public ChunkStream(byte[] data, int n) { this.data = data; this.n = n; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int k = Math.Min(Math.Min(count, n), data.Length - at);
+                Buffer.BlockCopy(data, at, buffer, offset, k);
+                at += k;
+                return k;
+            }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => data.Length;
+            public override long Position { get => at; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
         static void GameWrites(GameLink g, string line)
         {
             File.AppendAllText(Path.Combine(g.Dir, "out.log"), line + "\n", new UTF8Encoding(false));
@@ -1020,6 +1043,32 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 C(ReferenceEquals(big.Zipped(), big.Zipped()), "  compressed once per message (a relay to several players reuses it)");
             }
             catch (Exception e) { C(false, "msgz: " + e.Message); }
+            // (0.9.8) NetReader.ReadLine decodes a line whole in its buffer there: the same lines as before whatever the reads' sizes (a
+            // line across reads, CR LF, an empty line, a UTF-8 character cut between two reads, a line longer than the buffer), a
+            // line cut by the end of the stream is not one, and MaxLine still ends the connection
+            try
+            {
+                var text = "a\r\n\nété 漢字 x\n" + new string('y', 70000) + "\r\nlast\ncut";
+                var bytes = new UTF8Encoding(false).GetBytes(text);
+                bool same = true;
+                foreach (int chunk in new[] { 1, 3, 7, 4096, 1 << 16 })
+                {
+                    var rd = new NetReader(new ChunkStream(bytes, chunk));
+                    var got = new List<string>();
+                    string l;
+                    while ((l = rd.ReadLine()) != null) got.Add(l);
+                    same = same && got.Count == 5 && got[0] == "a" && got[1] == "" && got[2] == "été 漢字 x" && got[3] == new string('y', 70000) && got[4] == "last";
+                }
+                C(same, "NetReader.ReadLine: the same lines whatever the reads' sizes (1, 3, 7, 4096, 65536 bytes), CR LF, UTF-8 cut, a line longer than the buffer");
+                bool tooLong = false;
+                try { var rd = new NetReader(new ChunkStream(new UTF8Encoding(false).GetBytes("0123456789AB\n"), 1 << 16)) { MaxLine = 10 }; rd.ReadLine(); }
+                catch (IOException) { tooLong = true; }
+                bool tooLongParts = false;
+                try { var rd = new NetReader(new ChunkStream(new UTF8Encoding(false).GetBytes("0123456789AB\n"), 4)) { MaxLine = 10 }; rd.ReadLine(); }
+                catch (IOException) { tooLongParts = true; }
+                C(tooLong && tooLongParts, "  a line longer than MaxLine ends the connection, whole in the buffer or across reads");
+            }
+            catch (Exception e) { C(false, "readline: " + e.Message); }
             // (HOSTAUTOSAVE) the session's autosave: two names in turn, never the savegame the player started from
             C(MainForm.HostAutosaveName("Game Knight 6", 1) == "autosave_Game Knight 6_MPFever 1" && MainForm.HostAutosaveName("Game Knight 6", 2) == "autosave_Game Knight 6_MPFever 2"
                 && MainForm.HostAutosaveName("Game Knight 6", 3) == "autosave_Game Knight 6_MPFever 1" && MainForm.HostAutosaveName("", 1) == "autosave_MPFever_MPFever 1",

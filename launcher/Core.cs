@@ -424,19 +424,32 @@ namespace MPFever
 
         public string ReadLine()
         {
-            var line = new MemoryStream();
+            // (0.9.8, after HexonDev's fork of MPFever: most lines arrive whole in the receive buffer and are decoded there, without
+            // a copy; a line that spans reads is gathered as before. MaxLine, the trailing CR and a line cut by the end of the
+            // connection are handled as before)
+            MemoryStream line = null;
             while (true)
             {
                 // (a line the end of the connection cut is not a message: its sender still has it, and sends it again)
                 if (!Fill()) return null;
                 int start = pos;
-                while (pos < count && buf[pos] != (byte)'\n') pos++;
-                line.Write(buf, start, pos - start);
+                int nl = Array.IndexOf(buf, (byte)'\n', pos, count - pos);
+                int end = nl >= 0 ? nl : count;
+                pos = nl >= 0 ? nl + 1 : count;
+                if (line == null && nl >= 0)
+                {
+                    int len = end - start;
+                    if (len > MaxLine) throw new IOException("line of more than " + MaxLine + " bytes");
+                    if (len > 0 && buf[end - 1] == (byte)'\r') len--;
+                    return Encoding.UTF8.GetString(buf, start, len);
+                }
+                if (line == null) line = new MemoryStream();
+                line.Write(buf, start, end - start);
                 if (line.Length > MaxLine) throw new IOException("line of more than " + MaxLine + " bytes");
-                if (pos < count) { pos++; break; }
+                if (nl >= 0) break;
             }
-            var bytes = line.ToArray();
-            int n = bytes.Length;
+            var bytes = line.GetBuffer();
+            int n = (int)line.Length;
             if (n > 0 && bytes[n - 1] == (byte)'\r') n--;
             return Encoding.UTF8.GetString(bytes, 0, n);
         }
