@@ -6496,6 +6496,13 @@ U.SHARE_ICON = "::/game_mechanics/finance/icons/relation_street_track.tga"
 -- what an entity is for the sharing system: { entity, kind, key, label, owned } or nil (nothing to show to this player)
 U.shareTarget = function(e)
 	if type(e) ~= "number" then return nil end
+	-- (a depot's window is on its depot entity; the rights are on its construction)
+	pcall(function()
+		if api.engine.getComponent(e, api.type.ComponentType.VEHICLE_DEPOT) ~= nil then
+			local c = api.engine.system.streetConnectorSystem.getConstructionEntityForDepot(e)
+			if type(c) == "number" and c >= 0 then e = c end
+		end
+	end)
 	pcall(U.shareObjModel)
 	local m, M = U.shareObjM, U.shareObjMod
 	if not (m and M and m.me) then return nil end
@@ -6639,6 +6646,8 @@ U.shareViewKey = function()
 end
 U.openShareWin = function(sel)
 	U.shareSel, U.shareForm = sel, {}
+	log("share: the sharing window opens on entity " .. tostring(sel and sel.entity) .. " (" .. tostring(sel and sel.kind) .. ", key " .. tostring(sel and sel.key) .. ", "
+		.. ((sel and sel.owned) and "mine" or "not mine") .. ")")
 	U.shareBump()
 	if U.shareOpen then
 		local w = U.shareApi or defaultWindowApi()
