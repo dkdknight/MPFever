@@ -1,6 +1,18 @@
 MPFever - Changelog
 ===================
 
+0.9.8 - (in progress)
+  - NEW (game option "Rights between companies", one company per player; docs/SHARING-MAP.md): a company gives another one the right to use (u), manage (m) or demolish (b)
+    what it owns: a line, a station, a depot, a warehouse, its network of tracks and roads; rent per month, a length or until taken back; offered, accepted and taken back by the
+    chiefs and team leads (and the managers the chief names), in the Sharing window of each object's action bar. Off by default (the option). Without it a station's and a depot's
+    window keep their "Other companies" list (open, private, toll).
+  - FIX (found with the option): the simulation never checked who owns what a native build demolishes (only the tools' filter did), so a modified client could demolish another
+    company's depot, station or warehouse. Such a build is refused on every game (the replays and the script path), unless its owner gave that company the right "b", and then it
+    must only demolish (a rebuild would give the new construction to its builder). The answer is the one for the build's own stamp: a grant starts and ends 10 simulation steps
+    after its event and an ended one is remembered for a while (M.has with `at`), so a game whose state is a few steps behind judges as the others; the builder's own game judges
+    its build at the click (a held build and one released at once alike) and cancels it. A rent is always charged (no suspension on a balance). The host's session setting "Protect the other companies' constructions"
+    (MPFEVER_BUILDGUARD=0) turns the check off; MPFEVER_SHARELOG=1 adds the diagnostic lines. tests/test_feat_share.py, tests/test_shareguard098.py.
+
 0.9.7 - 2026-11-24: a mod's bus stop no longer crashes the host (#482), Town Transit Planner's street pieces are no longer refused (#487), and a big report keeps every action of the session (#473)
   - FIX (#482 #483, magnu and williamcolberg): the host's game stopped twice in one evening when williamcolberg placed a stop of
     the Traditional Bus Stops mod ("Assertion '!mil.fatInstances.empty() || !mil.thinInstances.empty()'", CalcBoundingBox). Both
