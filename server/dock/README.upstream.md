@@ -48,10 +48,7 @@ nothing else.
    gives it to the client's own `SetLoginToken` and calls the client's own `LogOn`. Valve's
    servers accept or reject it.
 6. **Waits until Valve's client says it is signed in and online** (`Steam_BLoggedOn`,
-   `BLoggedOn` and `BConnected` must all hold). With no network (`MADEIRA_DOCK_OFFLINE=1`), or
-   when the connection fails and the client allows it, Dock instead asks the client for its own
-   offline logon (`CanLogonOffline`, `LogOnOffline`; `docs/OFFLINE.md`); the steps below are the
-   same, answered by the client from its own cache.
+   `BLoggedOn` and `BConnected` must all hold).
 7. **Asks Valve's client whether the account owns the game.** The requested App ID must be in
    the client's own list of the account's subscribed apps (`GetSubscribedApps`). If it is not
    there within 90 seconds, Dock stops with result 34 or 35 and nothing is started.
@@ -92,10 +89,7 @@ nothing else.
 - **No DRM removal or bypass.** Dock does not unwrap, patch or modify any executable, does not
   create or alter CEG binaries, and does not forge tickets, licences or ownership.
 - **No start without Valve's yes.** Dock keeps no cached "owned" flag and has no fallback of its
-  own: a failed sign-in, a missing licence or a refused launch ends the run. An offline start is
-  Valve's client's own offline logon (`docs/OFFLINE.md`), which the client allows only with the
-  offline logon ticket Steam issued to it during an earlier online logon; it then answers the
-  licence question from its own cache, as desktop Steam's Offline Mode does.
+  own: a failed sign-in, a missing licence or a refused launch ends the run.
 - **No game installs.** Dock starts games that are already installed in the user's prefix with
   their Steam app manifest. Dock itself downloads nothing; Valve's client may update a game's
   content before starting it, as it does on a PC.
@@ -113,7 +107,6 @@ nothing else.
 | Question | Who answers | How Dock asks |
 |---|---|---|
 | Is this sign-in valid? | Valve's servers, through Valve's client | `SetLoginToken`, `LogOn`, then `BLoggedOn` and `BConnected` |
-| Offline: may this account sign in without a connection? | Valve's client, from the offline logon ticket Steam issued to it | `CanLogonOffline`, then `LogOnOffline` (`docs/OFFLINE.md`) |
 | Does this account own the game? | Valve's client, from the account's licences | `GetSubscribedApps` (and `BIsSubscribedApp`, reported but never sufficient alone) |
 | May it start now? | Valve's client | `LaunchApp` and its asynchronous result |
 | Is the copy genuine and licensed to this user? | The game's own DRM, against the running client | not asked by Dock: it happens between the game and Valve's client |
@@ -240,14 +233,12 @@ is opt-in: with no variables set, `dockhost.exe` does nothing and exits with 2.
 | `MADEIRA_STEAM_HOST_CLIENT_DIR` | Steam folder (default: the registry's `SteamPath`). Must be an absolute local path. |
 | `MADEIRA_STEAM_HOST_LOG` | Report file. |
 | `MADEIRA_STEAM_HOST_CEG=1` | The game ships CEG executables: prepare them first. |
-| `MADEIRA_DOCK_OFFLINE=1` | The launcher found no network: ask Valve's client for an offline logon straight away (`docs/OFFLINE.md`). |
 
 Switches that turn a behaviour off (all default on): `MADEIRA_DOCK_CEG=0`,
 `MADEIRA_DOCK_CEG_SCM=0`, `MADEIRA_DOCK_CEG_SERVICE_INSTALL=0`, `MADEIRA_DOCK_CONTENT_WAIT=0`,
 `MADEIRA_DOCK_CONFIG_WAIT=0`, `MADEIRA_DOCK_SESSION_WAIT=0`, `MADEIRA_DOCK_LIST_ENTITLEMENT=0`,
 `MADEIRA_DOCK_CLIENT_202601=0`, `MADEIRA_DOCK_HANDOFF_DIAGNOSTICS=0`,
-`MADEIRA_DOCK_INSTALL_SCM=0`, `MADEIRA_DOCK_OFFLINE_LOGON=0` (no offline start, and no
-`session-offline-*` question), `MADEIRA_DOCK_KEEP_ALIVE=0` (no hold after the running report
+`MADEIRA_DOCK_INSTALL_SCM=0`, `MADEIRA_DOCK_KEEP_ALIVE=0` (no hold after the running report
 ends; a `;`-separated list of image names instead adds those programs to the game's tree). The
 three waits only ask Valve's client again for a bounded time when it answers "content is still
 installing", "the game's configuration has not arrived yet" or "another session is playing"; they
@@ -285,10 +276,7 @@ logged; other configuration waits and the sign-in and licence checks are unchang
 | 46 | The game ran, but the launch result was missing or rejected. |
 | 48 | The client was still installing content the game needs when the wait ended. |
 | 49 | CEG preparation failed. |
-| 50 | Offline: Valve's client cannot log this account on offline (no valid offline logon ticket), or this client build has no verified offline logon. |
-| 51 | Offline: Valve's client refused the offline logon. |
 | 54 | Extra launch arguments are malformed or too long. |
-| 52 | Offline: signed in offline, but the client's cached licences did not list the game within 60 seconds. |
 
 The report (`[steam-host] <round> <stage>=<number>` lines) is documented field by field in
 Madeira's `docs/MADEIRA_DOCK.md`.
@@ -318,7 +306,7 @@ logs, Valve binaries, games or build output.
 | Path | Contents |
 |---|---|
 | `src/main.c` | Entry point: gates, client identification and loading, shutdown, `--start-services`. |
-| `src/session.c` | Sign-in, the wait for online state, the offline logon, the licence check. |
+| `src/session.c` | Sign-in, the wait for online state, the licence check. |
 | `src/launch.c` | Install-folder check, CEG request, discovery values, `LaunchApp`, the game-running loop. |
 | `src/auth.c` | The one-use sign-in transfer: parse, consume, clear. |
 | `src/client_layout.c` | The supported client builds and their method addresses. |
