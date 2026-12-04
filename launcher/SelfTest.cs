@@ -12,6 +12,29 @@ namespace MPFever
     /// <summary>Headless check of relay + client + file links, simulating two games (MPFever.exe --selftest).</summary>
     static class SelfTest
     {
+        // (a stream that gives at most n bytes per read, as a network stream may)
+        sealed class ChunkStream : Stream
+        {
+            readonly byte[] data; readonly int n; int at;
+            public ChunkStream(byte[] data, int n) { this.data = data; this.n = n; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int k = Math.Min(Math.Min(count, n), data.Length - at);
+                Buffer.BlockCopy(data, at, buffer, offset, k);
+                at += k;
+                return k;
+            }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => data.Length;
+            public override long Position { get => at; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
         static void GameWrites(GameLink g, string line)
         {
             File.AppendAllText(Path.Combine(g.Dir, "out.log"), line + "\n", new UTF8Encoding(false));
@@ -62,6 +85,8 @@ namespace MPFever
             ok &= RunDiag();
             ok &= RunIssue111();
             ok &= RunSession067();
+            ok &= RunModStore();
+            ok &= RunSpeedVote();
             ok &= RunDlcs();
             ok &= RunSaveMods();
             ok &= RunServerConfig();
@@ -1018,6 +1043,38 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 C(ReferenceEquals(big.Zipped(), big.Zipped()), "  compressed once per message (a relay to several players reuses it)");
             }
             catch (Exception e) { C(false, "msgz: " + e.Message); }
+            // (0.9.8) NetReader.ReadLine decodes a line whole in its buffer there: the same lines as before whatever the reads' sizes (a
+            // line across reads, CR LF, an empty line, a UTF-8 character cut between two reads, a line longer than the buffer), a
+            // line cut by the end of the stream is not one, and MaxLine still ends the connection
+            try
+            {
+                var text = "a\r\n\nété 漢字 x\n" + new string('y', 70000) + "\r\nlast\ncut";
+                var bytes = new UTF8Encoding(false).GetBytes(text);
+                bool same = true;
+                foreach (int chunk in new[] { 1, 3, 7, 4096, 1 << 16 })
+                {
+                    var rd = new NetReader(new ChunkStream(bytes, chunk));
+                    var got = new List<string>();
+                    string l;
+                    while ((l = rd.ReadLine()) != null) got.Add(l);
+                    same = same && got.Count == 5 && got[0] == "a" && got[1] == "" && got[2] == "été 漢字 x" && got[3] == new string('y', 70000) && got[4] == "last";
+                }
+                C(same, "NetReader.ReadLine: the same lines whatever the reads' sizes (1, 3, 7, 4096, 65536 bytes), CR LF, UTF-8 cut, a line longer than the buffer");
+                bool tooLong = false;
+                try { var rd = new NetReader(new ChunkStream(new UTF8Encoding(false).GetBytes("0123456789AB\n"), 1 << 16)) { MaxLine = 10 }; rd.ReadLine(); }
+                catch (IOException) { tooLong = true; }
+                bool tooLongParts = false;
+                try { var rd = new NetReader(new ChunkStream(new UTF8Encoding(false).GetBytes("0123456789AB\n"), 4)) { MaxLine = 10 }; rd.ReadLine(); }
+                catch (IOException) { tooLongParts = true; }
+                C(tooLong && tooLongParts, "  a line longer than MaxLine ends the connection, whole in the buffer or across reads");
+            }
+            catch (Exception e) { C(false, "readline: " + e.Message); }
+            // (0.9.8) the key a kept join password goes under: the first address of what was typed, the host in lower case (IPv6 in
+            // brackets), its port or the default one; the multiplayer page's pwKey (tests/test_joinpw098.py) gives the same
+            C(JoinPasswords.Key("1.2.3.4", 28090) == "1.2.3.4:28090" && JoinPasswords.Key("Example.com:28091", 28090) == "example.com:28091"
+                && JoinPasswords.Key("[2a02::1]:28092", 28090) == "[2a02::1]:28092" && JoinPasswords.Key("2a02::1", 28090) == "[2a02::1]:28090"
+                && JoinPasswords.Key("a.b:1 , c.d", 28090) == "a.b:1" && JoinPasswords.Key("", 28090) == null,
+                "join passwords: the key of an address (the first one, lower case, IPv6 in brackets, the default port)");
             // (HOSTAUTOSAVE) the session's autosave: two names in turn, never the savegame the player started from
             C(MainForm.HostAutosaveName("Game Knight 6", 1) == "autosave_Game Knight 6_MPFever 1" && MainForm.HostAutosaveName("Game Knight 6", 2) == "autosave_Game Knight 6_MPFever 2"
                 && MainForm.HostAutosaveName("Game Knight 6", 3) == "autosave_Game Knight 6_MPFever 1" && MainForm.HostAutosaveName("", 1) == "autosave_MPFever_MPFever 1",
@@ -1882,6 +1939,74 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
             }
             catch (Exception e) { Check(false, "diagnostic: " + e.Message); }
             finally { Environment.SetEnvironmentVariable("MPFEVER_DIAG", kept); }
+            return ok;
+        }
+
+        /// <summary>(0.9.3) The players' pause and speed requests as votes (speed-vote=true): the property is read and written, and a request is carried by more than half of the connected players.</summary>
+        static bool RunSpeedVote()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + what); ok &= cond; }
+            var c = new ServerConfig { SpeedVote = true, ShutdownWarning = 45, Relay = "relay.example.org:28091", RelayHostKey = "host-key-123", RelayPassword = "relay-pw" };
+            var problems = new List<string>();
+            var path = Path.Combine(Path.GetTempPath(), "mpf-vote-" + Guid.NewGuid().ToString("N") + ".properties");
+            try
+            {
+                c.Save(path);
+                var r = ServerConfig.Load(path, problems, out _);
+                Check(r.SpeedVote && !new ServerConfig().SpeedVote, "speed vote: written and read, off by default");
+                Check(r.ShutdownWarning == 45 && new ServerConfig().ShutdownWarning == 0, "shutdown warning: written and read, none by default");
+                Check(r.Relay == "relay.example.org:28091" && r.RelayHostKey == "host-key-123" && r.RelayPassword == "relay-pw" && new ServerConfig().Relay == "", "server relay: written and read, none by default");
+                Check(r.ListedAddress == "relay.example.org:28091" && new ServerConfig { PublicAddress = "mp.example.org:1", Relay = "r:2" }.ListedAddress == "mp.example.org:1", "server relay: the list shows the public address, else the relay's");
+            }
+            finally { try { File.Delete(path); } catch { } }
+            var v = new MainForm.SpeedVotes();
+            int n, need;
+            Check(v.Cast("Ann", 2, 1, 0, out n, out need) && need == 1, "speed vote: one player alone decides at once");
+            Check(!v.Cast("Ann", 0, 3, 0, out n, out need) && n == 1 && need == 2, "speed vote: 1 of 3 is not enough (2 needed)");
+            Check(v.Cast("Bob", 0, 3, 10, out n, out need) && n == 2, "speed vote: a second player asking the same carries it");
+            Check(!v.Cast("Ann", 0, 3, 20, out n, out need) && n == 1, "speed vote: the votes were cleared when it was carried");
+            Check(!v.Cast("Bob", 4, 3, 30, out n, out need) && n == 1, "speed vote: another speed is another vote");
+            Check(!v.Cast("Cid", 0, 3, 100, out n, out need) && n == 1, "speed vote: votes older than a minute no longer count (Ann's pause at 20, Bob's x4 at 30)");
+            Check(!v.Cast("Ann", 2, 2, 200, out n, out need) && need == 2, "speed vote: 2 players need both");
+            v.Forget("Ann");
+            Check(!v.Cast("Bob", 2, 2, 210, out n, out need) && n == 1, "speed vote: the vote of a player who left is forgotten");
+            return ok;
+        }
+
+        /// <summary>(0.9.2) A Docker server keeps each mod.io mod in full beside the reduced copy the game runs from: found by the mod's name, sent without its own note.</summary>
+        static bool RunModStore()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + what); ok &= cond; }
+            var root = Path.Combine(Path.GetTempPath(), "mpf-store-" + Guid.NewGuid().ToString("N"));
+            var old = Environment.GetEnvironmentVariable("MPFEVER_MODSTORE");
+            try
+            {
+                var dir = Path.Combine(root, "6440137");
+                Directory.CreateDirectory(Path.Combine(dir, "res"));
+                File.WriteAllText(Path.Combine(dir, ".modio.json"), "{\"mod_id\": 6440137, \"name\": \"apasz_zigzag\"}");
+                File.WriteAllText(Path.Combine(dir, "mod.lua"), "x");
+                File.WriteAllBytes(Path.Combine(dir, "res", "big.dds"), new byte[5000]);
+                Environment.SetEnvironmentVariable("MPFEVER_MODSTORE", root);
+                Check(Mods.Store == root, "mod store: the folder comes from MPFEVER_MODSTORE");
+                Check(Mods.StoreDir("apasz_zigzag") == dir, "mod store: a mod is found by its name");
+                Check(Mods.StoreDir("unknown_mod") == null, "mod store: an unknown mod is not found");
+                var zip = Path.Combine(root, "t.zip");
+                Mods.ZipFolder(dir, zip);
+                using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+                {
+                    var names = z.Entries.Select(e => e.FullName).OrderBy(x => x).ToList();
+                    Check(string.Join(",", names) == "mod.lua,res/big.dds", "mod store: the zip holds the files, not the store's own note (" + string.Join(",", names) + ")");
+                }
+                Environment.SetEnvironmentVariable("MPFEVER_MODSTORE", "");
+                Check(Mods.Store == "" && Mods.StoreDir("apasz_zigzag") == null, "mod store: none set, none used");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_MODSTORE", old);
+                try { Directory.Delete(root, true); } catch { }
+            }
             return ok;
         }
 

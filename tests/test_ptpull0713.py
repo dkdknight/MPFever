@@ -39,6 +39,8 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 BRIDGE = os.path.join(HERE, "..", "mod", "mpfever_1", "content", "mpfever_bridge.script.lua")
 SRC = open(BRIDGE, encoding="utf-8").read().replace("\r\n", "\n")
+# the autotest scenarios live in their own file (a player's game never loads it)
+AUTOTEST = open(os.path.join(HERE, "..", "mod", "mpfever_1", "content", "mpfever_autotest.lua"), encoding="utf-8").read().replace("\r\n", "\n")
 fails = []
 
 
@@ -640,8 +642,8 @@ def case_source():
           "\t\t\tSIM.ptPull(st, param, gameTime())\n" in SIM_EVENTS)
     fin = grab(r"^local function autoFinish\(\)\n.*?^end\n", "autoFinish")
     check("the autotest scenario H.pauseorder (sale in the pause, the colours' witness, a road, the session resumed)",
-          "H.pauseorder = function(from, p)" in SRC and "if AUTO.chain then local f = AUTO.chain; AUTO.chain = nil; return f() end" in fin
-          and "kept vehicle's colour in the pause: " in SRC)
+          "H.pauseorder = function(from, p)" in AUTOTEST and "if AUTO.chain then local f = AUTO.chain; AUTO.chain = nil; return f() end" in fin
+          and "kept vehicle's colour in the pause: " in AUTOTEST)
     bad = re.findall(r"^local\s+(?:function\s+)?(\w*(?:[pP]ull|[lL]edger|pauseorder|epoch)\w*)", SRC, re.M)
     check("no new main-chunk local for it (the 200-local limit, see test_locals.py)", not bad, bad)
 
@@ -740,9 +742,18 @@ def main():
     # wrong order. The model therefore runs in 6 processes of 50 seeds each, each run once more when it dies without a result. A
     # wrong order, or a process that dies twice, is a failure)
     import subprocess
+    # (-I leaves out the user's site-packages: a lupa installed with `pip install --user` would then not be found in the workers,
+    # which "died" on every seed. -E keeps it and still ignores PYTHON* variables)
+    flag = "-I"
+    try:
+        import lupa, site
+        if os.path.abspath(lupa.__file__).lower().startswith(os.path.abspath(site.getusersitepackages()).lower()):
+            flag = "-E"
+    except Exception:
+        pass
     for a in range(0, 300, 50):
         for attempt in (1, 2):
-            r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--model", str(a), str(a + 50)], capture_output=True,
+            r = subprocess.run([sys.executable, flag, os.path.abspath(__file__), "--model", str(a), str(a + 50)], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=600)
             out = r.stdout.strip().splitlines()
             result = out[-1] if out else ""

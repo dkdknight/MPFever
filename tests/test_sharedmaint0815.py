@@ -282,7 +282,7 @@ end
           and run('return table.concat(st.co.depots["D:depot/train_era_a.con@30,40"].ents or {}, ",")') == "503")
 
     print("-- the bridge and the native module")
-    bridge = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read()
+    bridge = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
     m = re.search(r"^local function update\(userParams, state, dt\)\n.*?^end\n", bridge, re.S | re.M)
     body = m.group(0) if m else ""
     check("the simulation's update gives the table at every step", "eco.maintSync(st.co)" in body)

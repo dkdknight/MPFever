@@ -75,7 +75,7 @@ api = { res = { constructionRep = {
 
 
 def main():
-    src = open(BRIDGE, encoding="utf-8").read().replace("\r\n", "\n")
+    src = (open(BRIDGE, encoding="utf-8").read() + "\n" + open(BRIDGE.replace("mpfever_bridge.script.lua", "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n")).replace("\r\n", "\n")
     parts = []
     for name in ("G.preHasContent", "G.preHasObjects", "G.preStopOnly", "G.noteEo", "G.f32", "G.eoModelName", "G.preshipObjects", "G.preship", "G.preshipSettle"):
         m = re.search(r"^" + re.escape(name) + r" = function\(.*?\)\n.*?^end\n", src, re.S | re.M)
