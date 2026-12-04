@@ -93,10 +93,9 @@ the command runs on: a shell variable wins over `.env` (Windows defines `PUBLIC`
 | `SRV_ADMIN_UI`, `SRV_ADMIN_PORT` | `off`, `8080` | the administration page (see Administering); it listens only when `on`, and `compose.admin.yaml` publishes it on 127.0.0.1 |
 | `SRV_SHUTDOWN_WARNING` | `60` | seconds of warning in the players' chat before a stop or restart (`docker compose stop`, `mpfever-admin restart|stop`) when players are connected; at once when nobody is; `0`: no warning. Check who is connected first with `mpfever-admin status` |
 | `SRV_STOP_GRACE` | `200` | seconds Docker waits at `docker compose stop` before killing the container. It must cover `SRV_SHUTDOWN_WARNING` plus 90 s for the final save: the server refuses to start with a longer warning, instead of cutting the save off. |
-| `SRV_STEAM_MODE` | `online` | `offline` (experimental): the game starts through Valve's offline logon, so the account's game can run elsewhere at the same time (see "Steam: one licence...") |
 | `SRV_RELAY`, `SRV_RELAY_HOST_KEY`, `SRV_RELAY_PASSWORD` | empty | host through an MPFever relay (optional): its address, the relay's `--host-key`, its password if it has one |
 | `SRV_SPEED_VOTE` | `false` | `true`: the players' pause/play/speed requests are votes (more than half of the connected players within a minute; one player alone decides at once); the administrator can always use `mpfever-admin pause`, `resume` and `speed` |
-| `SRV_MODS_SYNC` | `auto` | `auto` (the world's mod.io mods are installed or updated at every start, when `mods login` was done) or `off` |
+| `SRV_MODS_SYNC` | `off` | `off` (a mod update is never installed by itself) or `auto` (the world's mod.io mods are installed or updated at every start, when `mods login` was done) |
 | `SRV_MEM_LIMIT`, `SRV_CPUS` | `16g`, `2` | container limits: about 12 GB and 1 CPU for the small world (minimum), 16 GB and 2 CPUs for a world of 120 MB; the CPU also sets how fast it starts and resynchronises |
 | `MPFEVER_IMAGE` | the published image | another image or a version tag (rollback) |
 
@@ -146,7 +145,7 @@ the image (`scripts/webadmin.py`, standard library only, no external resource, s
 
 ## A new world made by the server
 
-> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Measured on large, very large and huge maps (see below). Also measured on the two biggest maps (megalomaniac, gigantomaniac: see below). Also run from empty volumes (2026-12-03: install, login, `new-world`, start: generation, save, restart, in sync; **start it with `SRV_STEAM_MODE=online` the first time**: the offline logon needs a ticket Steam issues during an online start, and on empty volumes `offline` ends with `session-offline-can=2` / result 50 in `srv/dock.log`, the game closing and not being started again after 3 closes; once started online, switching to `offline` worked). GPU variant tried on a GTX 1080 Ti under Docker Desktop (WSL2) on 2026-12-03, **not usable**: NVIDIA's WSL2 driver gives containers CUDA but no Vulkan, so the only vendor-neutral route there is Mesa's `dzn` (Vulkan over D3D12 on `/dev/dxg`, the same for AMD and NVIDIA), which Ubuntu does not package (built from Mesa 24.2.8 with `microsoft-experimental`). It sees the card (Vulkan 1.2) but the game's `vkCreateInstance` fails (`ErrorExtensionNotPresent`: Wine asks for `VK_KHR_external_memory_capabilities` and `VK_KHR_external_semaphore_capabilities`, which dzn does not advertise); with those two added to dzn the game starts and generates a world with the card (container 3.2 GiB, 2 CPUs busy), then **crashes about 9 s after the generated world starts rendering**, so nothing was saved. On a native Linux host AMD/Intel (`/dev/dri`, `compose.gpu.yaml`) and NVIDIA (container toolkit with `graphics`) are untested, for lack of test hardware (no Linux machine with a GPU). A headless server has nothing to gain from drawing: the default (no drawing) stays the supported mode. Not tested: a client joining a freshly made world.
+> **Experimental, like the rest of the server.** Proven on throwaway containers (2026-11-29): the whole cycle on a temperate and on a dry world (request, generation, start, save, automatic restart, the saved world open, in sync). Measured on large, very large and huge maps (see below). Also measured on the two biggest maps (megalomaniac, gigantomaniac: see below). Also run from empty volumes (2026-12-03: install, login, `new-world`, start: generation, save, restart, in sync;. GPU variant tried on a GTX 1080 Ti under Docker Desktop (WSL2) on 2026-12-03, **not usable**: NVIDIA's WSL2 driver gives containers CUDA but no Vulkan, so the only vendor-neutral route there is Mesa's `dzn` (Vulkan over D3D12 on `/dev/dxg`, the same for AMD and NVIDIA), which Ubuntu does not package (built from Mesa 24.2.8 with `microsoft-experimental`). It sees the card (Vulkan 1.2) but the game's `vkCreateInstance` fails (`ErrorExtensionNotPresent`: Wine asks for `VK_KHR_external_memory_capabilities` and `VK_KHR_external_semaphore_capabilities`, which dzn does not advertise); with those two added to dzn the game starts and generates a world with the card (container 3.2 GiB, 2 CPUs busy), then **crashes about 9 s after the generated world starts rendering**, so nothing was saved. On a native Linux host AMD/Intel (`/dev/dri`, `compose.gpu.yaml`) and NVIDIA (container toolkit with `graphics`) are untested, for lack of test hardware (no Linux machine with a GPU). A headless server has nothing to gain from drawing: the default (no drawing) stays the supported mode. Not tested: a client joining a freshly made world.
 
 `new-world` asks for a world that does not exist yet; **no game window and no PC with the game are needed**. It only writes a request (`/data/srv/newworld.txt`); the next start of the server
 with `SRV_WORLD=<name>` (`docker compose up -d`) finds no savegame of that name and the request, and makes it:
@@ -225,7 +224,7 @@ docker compose run --rm -v "C:\Users\me\...\local\mods:/import:ro" mpfever-serve
 Each mod (a folder with `mod.lua`) gets the same two copies: reduced for the game (`local/mods` of the server's profile), full for the players; importing again updates it. `mods list <world>` shows for each mod of
 a world whether this server has it. The game has no Steam Workshop for Transport Fever 3 (mods come from mod.io or are local), so nothing else needs importing.
 
-- **At every start** (`SRV_MODS_SYNC=auto`, the default; `off` skips it): the world's mods are checked against mod.io and the newer versions installed, so mods follow the server's updates. A mod.io outage
+- **At every start** (`SRV_MODS_SYNC=auto`; `off`, the default, skips it): the world's mods are checked against mod.io and the newer versions installed, so mods follow the server's updates. A mod.io outage
   never stops the server: the installed copies are used.
 - **A player who joins without a mod** is offered it by the server, at once, in the full version (the launcher's mod sending, as a host's PC does for local mods): the player's MPFever shows the offer and,
   once accepted, installs the mod in the player's own mods folder. A mod is code, so a player who does not accept it is never sent it. A player whose copy is another version is told to update it.
@@ -264,24 +263,13 @@ the image is updated (`docker compose pull && docker compose up -d`), so the ver
 start the token is handed to Dock as its one-use transfer file; it never appears on a command line, in the environment or in the image. When it expires the server stops with
 a message (`login` again). Revoke it from your Steam account (Settings, Security) if it leaks.
 
-## Steam: one licence, the server and the owner's own game together
+## The server's Steam account
 
-Steam lets an account run Transport Fever 3 on one device at a time: signed in online, the server's game would end the owner's game on another PC ("another session is already playing"). `SRV_STEAM_MODE=offline`
-(experimental, off by default: `online`) starts the game through **Valve's own offline logon**, the mechanism of desktop Steam's Offline Mode: Dock asks Valve's client whether the account may log on offline
-(`CanLogonOffline`: it needs the *offline logon ticket* Steam issued to it during an earlier online start), then `LogOnOffline`, and the licence is answered from the client's own cache; the game starts through the same
-`LaunchApp` call. Nothing is forged or bypassed: no ticket is stored, read or checked by Dock, and a refusal ends the start (Dock results 50, 51, 52 in `srv/dock.log`, see `server/dock/docs/OFFLINE.md`).
-
-Measured on the PC that runs the server (2026-11-20, game build 40444): after an online start `session-offline-ready=1`; with `SRV_STEAM_MODE=offline` the log shows `session-offline-can=1`, `session-offline-logon-result=1`,
-the game listed among 864 cached licences and `launch-game-running=1`, no `session-online` line, and the container holds no connection to Steam's servers; **Transport Fever 3 then started on the same PC with the same account
-without the "another session" question**, and an MPFever client joined the server over TCP (and later through a relay) in sync.
-
-What changes while offline: Steam networking is not available, so **players join by address (TCP) or through a relay, not "through Steam"** (the public list still announces the Steam ID, the join tries the address); the game's
-Steam calls are answered by the client's cache. What is not known: how long Valve keeps the offline logon ticket valid (Valve's client decides; when it expires the start ends with result 50 and one online start renews it:
-set `SRV_STEAM_MODE=online` for a start, then back), and nothing was run for days yet. Nothing changes by default.
+Use **a Steam account of its own that owns Transport Fever 3**, not the one you play with. Steam lets an account play on one device at a time: the server's game signed in with your own account would end your game on another PC ("another session is already playing"), and the other way round. The account's refresh token stays in `/data/secrets` (see "Steam sign-in" above).
 
 ## Behind a router that lets nothing in (a mobile box, CGNAT): the relay, optionally
 
-The server listens itself by default. If nothing can reach it (a 4G/5G box, CGNAT, no router access) and Steam networking is not available (offline mode above), it can **host through an MPFever relay** instead
+The server listens itself by default. If nothing can reach it (a 4G/5G box, CGNAT, no router access) it can **host through an MPFever relay** instead
 (see [RELAY.md](RELAY.md)): it connects *out* to the relay and the players join the relay's address. It is optional: with `SRV_RELAY` empty (the default) nothing changes.
 
 ```
@@ -294,7 +282,7 @@ Start the relay with `--host-key KEY` (or `MPFEVER_RELAY_HOST_KEY`): players the
 comer). With the relay's `--list-url`, the relay announces the host to the public list from its own address and the list shows that address (the announce sends an empty `address`, so `SRV_PUBLIC_ADDRESS` is not used by it; the list only connects to an announced `host:port` when it resolves to the address the announce came from). If the relay cannot be reached the server tries again every 30 s; if the connection is lost while the world runs, the world is
 saved and hosted again (the players come back by themselves). The server's session ends with its host: no player takes over (`--host-key` and `--migration` exclude each other).
 
-**The public list.** The list shows a server it can reach or that has a Steam ID. Behind a relay with Steam offline, the **relay announces the server**: start the relay with `--list-url https://mpfever.knight-hd.fr`
+**The public list.** The list shows a server it can reach or that has a Steam ID. Behind a relay, the **relay announces the server**: start the relay with `--list-url https://mpfever.knight-hd.fr`
 (and `--host-key`) and the server appears with the relay's address, reachable, without Steam (see [RELAY.md](RELAY.md)); the server's launcher then does not announce by itself. Without a relay nothing changes: the server announces
 itself, as before, and appears when its port is reachable or Steam is online. (The list service's own change, looking at an announced address, is a second way, for the day the deployed list has it.)
 
@@ -309,7 +297,7 @@ itself, as before, and appears when its port is reachable or Steam is online. (T
 | What runs the world | A player's own game, on that player's PC | A player's own game (the relay runs **no** game) | The full game on a PC of its own, hidden (no display) | The full game in a Linux container (Wine), no display, no GPU |
 | World lives when the players leave | No (the host leaves, the session ends, unless migration, experimental) | No (same; optional migration and save on the relay, experimental) | Yes, paused while nobody is there, saved every 10 minutes | Yes, same server mode: paused while nobody is there, saved every 10 minutes, backups kept |
 | Needs | The host's PC on and a reachable port or Steam | A cheap VPS; nothing to open on the host's side | A Windows PC with the game, Steam and a graphics card able to run the game | Docker (Linux, or Windows with Docker Desktop), 12 GB RAM minimum (16 GB for a 120 MB world), no GPU, **a Steam account that owns the game** |
-| Steam licence | The player's own | The player's own | The PC's own Steam | The server's account must own the game; one *playing* session per account at a time (see the Steam offline mode below) |
+| Steam licence | The player's own | The player's own | The PC's own Steam | The server's account must own the game; one *playing* session per account at a time (see "The server's Steam account") |
 | Status | Released | Works with real games; migration and saved copy experimental | Released | **Experimental** |
 
 - The Docker server and the Windows dedicated server are the **same server mode of MPFever** (`MPFever.exe --server`, the same settings file, console and rules); the Docker one packages it for Linux hosts and removes the need for a Windows PC with a graphics card. It is not a different game server and not a rewrite: the world is still simulated by Transport Fever 3.
@@ -321,7 +309,7 @@ itself, as before, and appears when its port is reachable or Steam is online. (T
 On a real Steam account, with real Windows clients, on Docker Desktop (Windows) and a built image:
 - install, login, import, first start on empty volumes, restart restores the saved world, clean stop (the world is saved), healthcheck;
 - one client at a time joins, resynchronises, `IDENTICAL on 2 games`, 0 desynchronisations; a 40-minute run on a real 122 MB world (16 GB, 2 CPUs) with 0 desynchronisations and no memory growth after warm-up;
-- a public test server on a home PC behind a mobile box through a relay on a VPS, with Steam offline mode, while the owner played the same game on the same PC with the same account (2026-11-20): join, pause and resume, in sync, leave; mods installed from mod.io and the world loaded in sync with them;
+- a public test server on a home PC behind a mobile box through a relay on a VPS (2026-11-20): join, pause and resume, in sync, leave; mods installed from mod.io and the world loaded in sync with them;
 - the 0.9.5 image published, pulled, and started with a world loaded (2026-11-23), without a client.
 
 ### What has not been tested (risks)
@@ -329,11 +317,10 @@ On a real Steam account, with real Windows clients, on Docker Desktop (Windows) 
 What is not validated here is left for the next pull request: this one is the experimental base, with its limits stated.
 
 - **Several real clients at once**, runs of **several hours**, and a **player receiving the mods from the server** (unit and local level only).
-- The **offline logon ticket's lifetime** (Steam offline mode): it is renewed by one online start; how long it lasts is unknown.
-- A **second PC for the owner's game**, the **GPU variant** (`compose.gpu.yaml`), ARM hosts (not supported).
+- The **GPU variant** (`compose.gpu.yaml`), ARM hosts (not supported).
 - **Valve changes its client** (Dock calls a private API): the server can stop working until the table in `server/dock/src/client_layout.c` is rebuilt (`server/dock/MAINTAINING.md`). The same goes for a game update (a new image, a new game import).
 - Memory: 10.6 to 11.8 GB for a small world (see Measured); not for small hosts.
-- The branch is large (the launcher changes are about 55 lines for the base, more for the mods, votes, relay host key and offline mode); a review is still needed, and it could be split.
+- The branch is large (the launcher changes are about 55 lines for the base, more for the mods, votes, relay host key); a review is still needed, and it could be split.
 
 ## Roadmap of the dedicated server
 
@@ -346,7 +333,7 @@ Planned, in no promised order (none of it is done unless it says so):
   and the logs, with the changes that need a restart said as such and applied on request. Still off by default. Scope decided: the server's settings, the game options and the computer companies, the players
   (kick, ban), the savegames, backups and mods.
 - **On hold for now (the owner's decision, 2026-11-20):** the items below and the split of this work into separate pull requests.
-- **Remaining checks (not verified yet):** a player receiving the mods from the server, several clients at once, runs of several hours, the offline logon ticket's lifetime, a second PC for the owner's game, the GPU variant (Linux hosts only), and the server on a real run with the releases after 0.9.3 (0.9.5 and the 0.9.6 in progress: only started, not played with clients). `tests/test_ptpull0713.py` (random model) failed on the author's PC with "its process died twice" while its files are identical to `main`: cause not found.
+- **Remaining checks (not verified yet):** a player receiving the mods from the server, several clients at once, runs of several hours, the GPU variant (Linux hosts only), and the server on a real run with the releases after 0.9.3 (0.9.5 and the 0.9.6 in progress: only started, not played with clients). `tests/test_ptpull0713.py` (random model) failed on the author's PC with "its process died twice" while its files are identical to `main`: cause not found.
 - **Before a merge:** a review of the launcher changes, a first start by someone else, a decision on what to do when Valve changes its client, and a split into separate pull requests for the maintainer (the relay's image name is already #436; the rest of the dedicated server is one block).
 - **Not planned:** a way around Steam's licence or sessions; Steam Workshop mods (Transport Fever 3 has none).
 
@@ -376,9 +363,8 @@ One Steam account plays one game at a time: playing on it elsewhere while the se
   secrets (Steam session, mod.io key) are in the data volume only. What remains: the game and MPFever speak to strangers (a flaw in them is the risk the container contains, not removes), and the container can still
   reach your network and the Internet outwards (Docker Desktop has no outbound filter): use a Steam account made for the server, without payment method or friends, and keep Docker Desktop and the image up to date.
 - **Secrets and mods.** The game runs as the user that owns `/data/secrets` (Steam refresh token, mod.io key, admin token), and a Transport Fever 3 mod has Lua `io`: a mod is code that runs with the game's rights, so only
-  install mods you trust (`SRV_MODS_SYNC=auto` installs mod updates by itself; set `off` to review them first). Two measures narrow what such a mod can reach: Wine's `Z:` drive points to a folder of links that leaves
-  `/data/secrets` out (`SRV_WINE_RESTRICT_Z=0` restores the whole root, for debugging), and Dock's one-use transfer file (it holds the token) is written only while the game is not running, so it is not on disk during play.
-  This is a narrowing, not a boundary: the game and the secrets are the same Unix user, so a mod using a path that does not go through `Z:` is not stopped by it. Running the secrets under another user is not done.
+  install mods you trust (`SRV_MODS_SYNC=auto` installs mod updates by itself; the default `off` leaves them to you). Two measures narrow what such a mod can reach: Wine's `Z:` drive points to a folder of links that leaves `/data/secrets` out (`SRV_WINE_RESTRICT_Z=0` restores the whole root, for debugging), and Dock's one-use transfer file (it holds the token) is written only while the game is not running, in a folder of memory (`/dev/shm`) that `Z:` does not show and only Dock's own drive `Y:` reaches, and removed 15 s after the game started.
+  **This is a narrowing, not a boundary, and the container is not one for a mod's code.** Tested in the image (2026-12-04, Wine): `Z:\data\secrets` is not found, but a path of the form `\\?\unix\data\...` reads any file of the container that the game's Unix user can read, the Steam token included (and the transfer file during its 15 s), whatever the drive mappings say. The game and the secrets are the same Unix user; running the secrets under another user is not done. Use a Steam account of its own for the server (see "The server's Steam account"), install only mods you trust, and keep `SRV_MODS_SYNC=off` unless you review what mod.io pushes.
 - The administration page refuses a request whose `Origin` is not its own `Host`; behind a reverse proxy that rewrites `Host` it accepts the forwarded `X-Forwarded-Host`, or an origin listed in `SRV_ADMIN_ORIGINS`
   (comma-separated, e.g. `https://admin.example.org`).
 - Exit codes: 20/21 Valve client download or hash, 30 game missing, 40/41 Steam session missing or expired, 42 savegame missing, 50 launcher failing repeatedly, 60 another server already runs on the same data volume (only one instance is allowed). Reports: `docker compose logs`, `srv/launcher.out`,

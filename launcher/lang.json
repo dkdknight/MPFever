@@ -4005,6 +4005,19 @@
       "zh-CN": "服务器已满（最多 {0} 名玩家）。",
       "zh-TW": "伺服器已滿（最多 {0} 名玩家）。"
     },
+    "The world is still being made: try again in a few minutes.": {
+      "de": "Die Welt wird noch erstellt: Versuchen Sie es in ein paar Minuten erneut.",
+      "es": "El mundo aún se está creando: inténtelo de nuevo en unos minutos.",
+      "it": "Il mondo è ancora in fase di creazione: riprova tra qualche minuto.",
+      "nl": "De wereld wordt nog gemaakt: probeer het over een paar minuten opnieuw.",
+      "pl": "Swiat jest jeszcze tworzony: sprobuj ponownie za kilka minut.",
+      "pt-BR": "O mundo ainda está sendo criado: tente novamente em alguns minutos.",
+      "ru": "Мир ещё создаётся: повторите попытку через несколько минут.",
+      "ja": "ワールドはまだ作成中です。数分後にもう一度お試しください。",
+      "ko": "월드를 아직 만드는 중입니다. 몇 분 후에 다시 시도하세요.",
+      "zh-CN": "世界仍在创建中,请几分钟后重试。",
+      "zh-TW": "世界仍在建立中,請幾分鐘後再試。"
+    },
     "You were kicked from the server.": {
       "de": "Du wurdest vom Server geworfen.",
       "es": "Te han expulsado del servidor.",

@@ -351,8 +351,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push
+        env:
+          DOCKER_SERVER_REVISION: ${{ inputs.docker_server_revision }}
         run: |
-          rev="${{ inputs.docker_server_revision }}"
+          rev="$DOCKER_SERVER_REVISION"
           case "$rev" in ""|*[!0-9a-z.]*) [ -z "$rev" ] || { echo "docker_server_revision: letters, digits and dots only"; exit 1; } ;; esac
           [ -z "$rev" ] || ver="${{ steps.v.outputs.version }}-$rev"
           for t in "${ver:-${{ steps.v.outputs.version }}}" experimental; do
