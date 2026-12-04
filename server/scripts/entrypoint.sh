@@ -79,10 +79,9 @@ check_settings() {
   need_choice START_SPEED "${START_SPEED:-1}" 1 2 4
   need_choice LOG_FORMAT "${LOG_FORMAT:-json}" json text
   need_choice UPDATE_CHECK "${UPDATE_CHECK:-notify}" notify off
-  need_choice MODS_SYNC "${MODS_SYNC:-auto}" auto off
+  need_choice MODS_SYNC "${MODS_SYNC:-off}" auto off
   need_choice GAME_LOG "${GAME_LOG:-info}" off error warn info debug
   need_choice ADMIN_UI "${ADMIN_UI:-off}" on off
-  need_choice STEAM_MODE "${STEAM_MODE:-online}" online offline
   need_choice SPEED_VOTE "${SPEED_VOTE:-false}" true false
   need_int SHUTDOWN_WARNING "${SHUTDOWN_WARNING:-60}"
   # a value with a line break would add lines to mpfever_server.properties
@@ -212,7 +211,7 @@ cmd_run() {
   [ -f "$(local_dir)/settings.lua" ] || cp "$OPT/config/settings.lua" "$(local_dir)/settings.lua"
   # the world's mods: the launcher and the game both look for mod.io mods in /data/modio; with a mod.io key (mods login) the world's mods are installed or updated first
   python3 "$OPT/scripts/mods.py" setup-root
-  if [ "${MODS_SYNC:-auto}" = auto ] && [ -f "$SECRETS/modio.json" ] && [ -f "$(save_dir)/$WORLD.sav" ]; then
+  if [ "${MODS_SYNC:-off}" = auto ] && [ -f "$SECRETS/modio.json" ] && [ -f "$(save_dir)/$WORLD.sav" ]; then
     log "mods: installing or updating the world's mods from mod.io"
     python3 "$OPT/scripts/mods.py" sync "$(save_dir)/$WORLD.sav" || warn "mods: not every mod could be updated (the installed versions are used)"
   fi
@@ -248,11 +247,13 @@ cmd_run() {
 
   restrict_wine_root
   # Madeira Dock: Valve's own client library signs in with the remembered session, checks the licence and starts the game
-  AUTH="$RUN/dock-auth.mdock"; STOPFILE="$RUN/stop"
-  rm -f "$AUTH" "$STOPFILE"
+  # the transfer file (the Steam token) lives in a folder of memory that Wine's Z: does not reach, seen by Dock alone as the drive Y: (a mod's Lua finds it neither under Z: nor on disk)
+  AUTHDIR=/dev/shm/mpfever-auth; AUTH="$AUTHDIR/dock-auth.mdock"; STOPFILE="$RUN/stop"
+  rm -rf "$AUTHDIR" "$STOPFILE" "$RUN/dock-auth.mdock"; mkdir -m 700 "$AUTHDIR"
+  ln -sfn "$AUTHDIR" "$WINEPREFIX/dosdevices/y:"
   python3 "$OPT/scripts/steam_session.py" feed --file "$SESSION_FILE" --out "$AUTH" --app "$APPID" & FEEDER=$!
   export MADEIRA_STEAM_HOST_PROBE=1 MADEIRA_STEAM_HOST_SESSION=1 MADEIRA_STEAM_HOST_LOGIN=1 MADEIRA_STEAM_HOST_APPID=$APPID
-  export MADEIRA_DOCK_AUTH_FILE="Z:${AUTH//\//\\}"
+  export MADEIRA_DOCK_AUTH_FILE='Y:\dock-auth.mdock'
   export MADEIRA_STEAM_HOST_CLIENT_DIR='C:\Program Files (x86)\Steam'
   export MADEIRA_STEAM_HOST_EXPECTED_INSTALL='C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 3'
   export MADEIRA_STEAM_HOST_LOG=$SRV/dock.log
@@ -261,9 +262,6 @@ cmd_run() {
   export MPFEVER_CMDDIR=$RUN/cmd; mkdir -p "$MPFEVER_CMDDIR"; rm -f "$MPFEVER_CMDDIR"/*   # the commands of `mpfever-admin`
   # logs: the launcher writes the same JSON lines as this script (SRV_LOG_FORMAT=text: plain lines)
   if [ "${LOG_FORMAT:-json}" = json ]; then export MPFEVER_LOG_JSON=1; else unset MPFEVER_LOG_JSON; fi
-  # STEAM_MODE=offline (experimental): Valve's client logs the account on offline (its own offline logon ticket, as desktop Steam's Offline Mode), so Steam's servers see no session
-  # for the game and the owner can play the same account elsewhere; a refusal (Dock result 50, 51, 52) is reported in srv/dock.log. See docs/DOCKER-SERVER.md.
-  if [ "${STEAM_MODE:-online}" = offline ]; then export MADEIRA_DOCK_OFFLINE=1; else unset MADEIRA_DOCK_OFFLINE; fi
   export MPFEVER_MODSTORE=$DATA/mods/full   # the mod.io mods in full: the launcher offers them to the players who join (the game itself runs from the reduced copies of /data/modio)
   # no 3D output: software Vulkan with a layer that makes every draw and copy a no-op and gives back the GPU memory nobody reads;
   # MPF_VKNULL=0 (docker compose: GPU=1) leaves a real GPU alone
@@ -318,7 +316,7 @@ cmd_run() {
     log "the launcher stopped (status $rc): starting it again in 10 s"; sleep 10
   done
   persist_sessions; archive_game_log
-  kill "$FEEDER" "$XVFB" "${SHIPPERS[@]}" 2>/dev/null; wineserver -k 2>/dev/null
+  kill "$FEEDER" "$XVFB" "${SHIPPERS[@]}" 2>/dev/null; wineserver -k 2>/dev/null; rm -rf "$AUTHDIR"
   log "stopped"
 }
 

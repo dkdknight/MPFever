@@ -154,7 +154,7 @@ namespace MPFever
             while (serverStarted && !serverStopping)
             {
                 bool st; lock (sessionGate) st = started;
-                if (st)
+                if (st && !newWorldMode)   // (a world that is still being made is not listed: nobody can join it yet)
                 {
                     try
                     {

@@ -7698,8 +7698,13 @@ local function pollControl()
 				U.resyncQueue = U.resyncQueue or {}
 				U.resyncQueue[#U.resyncQueue + 1] = { kind = kind, p = C.deser(payload) or {}, t = os.clock() }
 			elseif kind == "newworld_save" then
-				local okn, errn = pcall(newWorldSave, C.deser(payload) or {})
-				if not okn then log("new world: " .. tostring(errn)) end
+				-- only a dedicated server's game saves a world on the launcher's word: in a player's game it would let any message overwrite a savegame
+				if C.SERVER then
+					local okn, errn = pcall(newWorldSave, C.deser(payload) or {})
+					if not okn then log("new world: " .. tostring(errn)) end
+				else
+					log("new world: newworld_save ignored (this is not a dedicated server's game)")
+				end
 			elseif kind == "notiftest" then
 				local okt, errt = pcall(N.test, C.deser(payload) or {})
 				if not okt then log("NOTIFTEST failed: " .. tostring(errt)) end

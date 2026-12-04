@@ -21,7 +21,7 @@ changes made after the import are listed at the end of this file (none yet).
 | `tests/`, `check.sh` | unit tests of the pure logic (synthetic data, no Steam): `bash server/dock/check.sh` |
 | `build.sh` | the build the image uses (MinGW-w64, static, `-Wall -Wextra -Werror`): `bash server/dock/build.sh` |
 | `tools/check-client-layout.py` | checks a `steamclient64.dll` against the layout table without running it |
-| `docs/CLIENT_LAYOUTS.md`, `docs/OFFLINE.md` | where each supported client build came from and how its methods were identified; offline logon |
+| `docs/CLIENT_LAYOUTS.md` | where each supported client build came from and how its methods were identified |
 | `README.upstream.md` | the author's README (variables, result codes, credentials) |
 
 The server drives Dock through environment variables set by `server/scripts/entrypoint.sh` and by the launcher (`MPFEVER_DOCK`, see `launcher/Core.cs`).

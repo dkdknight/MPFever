@@ -595,6 +595,8 @@ namespace MPFever
             var why = failed ? state : T("délai dépassé (30 minutes)", "timed out (30 minutes)");
             Log.Err(F("Le nouveau monde « {0} » n'a pas pu être créé : {1}. La demande est supprimée ; refaites `new-world` avec d'autres réglages.", "The new world « {0} » could not be made: {1}. The request is removed; run `new-world` again with other settings.", server.World, why));
             menuPhase = "error"; menuText = T("Le nouveau monde n'a pas pu être créé.", "The new world could not be made."); MenuStatus();
+            // (the half-made game is not left hosted: the session ends, nobody can join it and it leaves the public list)
+            new Thread(() => EndSession()) { IsBackground = true, Name = "New world failed" }.Start();
         }
 
         /// <summary>The new world is saved and the game is back at its menu: the launcher stops and the entrypoint starts it again with the saved world.</summary>
@@ -1316,6 +1318,12 @@ namespace MPFever
         /// its own). Returns null, or the payload of the "denied" message.</summary>
         string ServerAdmit(IRelay r, Peer p, Msg m)
         {
+            // a world that is still being made does not exist yet: nobody is let in until it is saved and opened (the server restarts once)
+            if (newWorldMode)
+            {
+                Log.Warn(F("{0} ({1}) refusé : {2}", "{0} ({1}) refused: {2}", BaseName(p.Name), p.Address, "the world is still being made"));
+                return "{[\"reason\"]=\"making\"}";
+            }
             var refused = server.Admission(m.Payload, OthersConnected(r, p), out var reason);
             if (refused != null) Log.Warn(F("{0} ({1}) refusé : {2}", "{0} ({1}) refused: {2}", BaseName(p.Name), p.Address, reason));
             return refused;
@@ -1395,6 +1403,7 @@ namespace MPFever
                     if (game) return T("L'hôte vous a exclu de la partie.", "The host kicked you from the game.");
                     return T("Vous avez été exclu du serveur.", "You were kicked from the server.");
                 case "stopped": return T("Le serveur a été arrêté.", "The server was stopped.");
+                case "making": return T("Le monde est encore en cours de création : réessayez dans quelques minutes.", "The world is still being made: try again in a few minutes.");
                 case "relay": return T("Ce relais parle un autre protocole : mettez MPFever à jour ou utilisez un relais qui correspond.", "This relay speaks another protocol: update MPFever or use a relay that matches.");
                 case "nohost": return T("Personne n'héberge encore sur ce relais : quelqu'un doit héberger d'abord.", "Nobody hosts on this relay yet: somebody must host first.");
                 case "hosted": return T("Quelqu'un héberge déjà sur ce relais : rejoignez-le.", "Somebody already hosts on this relay: join it instead.");
