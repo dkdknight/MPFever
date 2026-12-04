@@ -27755,6 +27755,45 @@
       "ko": "호스트가 게임 확인을 요청했습니다.",
       "zh-CN": "主机请求检查各游戏。",
       "zh-TW": "主機請求檢查各遊戲。"
+    },
+    "Protect the other companies' constructions": {
+      "de": "Bauwerke anderer Firmen schützen",
+      "es": "Proteger las construcciones de otras empresas",
+      "it": "Proteggi le costruzioni delle altre aziende",
+      "nl": "Bouwwerken van andere bedrijven beschermen",
+      "pl": "Chron budowle innych firm",
+      "pt-BR": "Proteger as construções de outras empresas",
+      "ru": "Защищать постройки других компаний",
+      "ja": "他社の建造物を保護する",
+      "ko": "다른 회사의 건축물 보호",
+      "zh-CN": "保护其他公司的建筑",
+      "zh-TW": "保護其他公司的建築"
+    },
+    "One company per player: a build that demolishes another company's property is refused on every game unless its owner gave the right to. Off: no check.": {
+      "de": "Eine Firma pro Spieler: Ein Bau, der das Eigentum einer anderen Firma abreißt, wird auf allen Spielen abgelehnt, außer der Eigentümer hat das Recht dazu gegeben. Aus: keine Prüfung.",
+      "es": "Una empresa por jugador: una construcción que demuele un bien de otra empresa se rechaza en todos los juegos, salvo que su propietario haya dado el derecho. Desactivado: sin control.",
+      "it": "Un'azienda per giocatore: una costruzione che demolisce un bene di un'altra azienda viene rifiutata su tutti i giochi, salvo diritto concesso dal proprietario. Disattivato: nessun controllo.",
+      "nl": "Eén bedrijf per speler: een bouwactie die het eigendom van een ander bedrijf sloopt, wordt op alle spellen geweigerd, tenzij de eigenaar het recht gaf. Uit: geen controle.",
+      "pl": "Jedna firma na gracza: budowa, ktora burzy mienie innej firmy, jest odrzucana na wszystkich grach, chyba ze wlasciciel dal do tego prawo. Wylaczone: bez kontroli.",
+      "pt-BR": "Uma empresa por jogador: uma construção que demole um bem de outra empresa é recusada em todos os jogos, a menos que o proprietário tenha dado o direito. Desativado: sem verificação.",
+      "ru": "Одна компания на игрока: постройка, сносящая имущество другой компании, отклоняется на всех играх, если владелец не дал на это право. Выключено: без проверки.",
+      "ja": "1プレイヤー1社:他社の資産を取り壊す建設は、所有者が権利を与えていない限りすべてのゲームで拒否されます。オフ:チェックなし。",
+      "ko": "플레이어당 회사 하나: 다른 회사의 자산을 철거하는 건설은 소유자가 권한을 주지 않은 한 모든 게임에서 거부됩니다. 끔: 검사 없음.",
+      "zh-CN": "每位玩家一家公司:拆除其他公司资产的建造,除非所有者授予权利,否则在所有游戏中被拒绝。关闭:不检查。",
+      "zh-TW": "每位玩家一家公司:拆除其他公司資產的建造,除非所有者授予權利,否則在所有遊戲中被拒絕。關閉:不檢查。"
+    },
+    "Your build was cancelled: you no longer have the right to build on another company's construction.": {
+      "de": "Ihr Bau wurde abgebrochen: Sie haben nicht mehr das Recht, auf dem Bauwerk einer anderen Firma zu bauen.",
+      "es": "Su construcción se canceló: ya no tiene derecho a construir sobre la construcción de otra empresa.",
+      "it": "La tua costruzione è stata annullata: non hai più il diritto di intervenire sulla costruzione di un'altra azienda.",
+      "nl": "Je bouwactie is geannuleerd: je hebt niet meer het recht om op het bouwwerk van een ander bedrijf te bouwen.",
+      "pl": "Twoja budowa zostala anulowana: nie masz juz prawa budowac na obiekcie innej firmy.",
+      "pt-BR": "Sua construção foi cancelada: você não tem mais o direito de construir sobre a construção de outra empresa.",
+      "ru": "Ваше строительство отменено: у вас больше нет права строить на объекте другой компании.",
+      "ja": "建設はキャンセルされました。他社の建造物に対する建設権限がなくなりました。",
+      "ko": "건설이 취소되었습니다. 다른 회사의 건축물에 대한 건설 권한이 더 이상 없습니다.",
+      "zh-CN": "您的建造已被取消:您不再有权在其他公司的建筑上施工。",
+      "zh-TW": "您的建造已被取消:您不再有權在其他公司的建築上施工。"
     }
   }
 }

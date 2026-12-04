@@ -40,6 +40,9 @@ M.TAB = { id = "share", title = { "Partages", "Sharing" } }
 M.KINDS = { line = "um", station = "umb", depot = "umb", warehouse = "umb", net = "b" }
 M.RIGHT_ORDER = "umb"
 M.MAX_RENT = 100000000
+M.MARGIN_MS = 2000      -- game time, 10 simulation steps: a grant starts and ends this long after its event (see M.has)
+M.GONE_MS = 120000      -- how long an ended grant is remembered, for the builds stamped just before its end
+M.MAX_GONE = 200
 M.MAX_OPEN = 20               -- offers and grants (running or not) a company is the owner of
 M.OFFER_MONTHS = 2            -- an offer not answered within that many game months goes
 M.MONTHS = { 0, 1, 3, 6, 12 }
@@ -134,6 +137,28 @@ local function monthNow(env, s)
 		if ok and tonumber(m) then return math.floor(tonumber(m)) end
 	end
 	return s and s.mon or 0
+end
+
+local function nowMs(env)
+	if env.gameTime then
+		local ok, t = pcall(env.gameTime)
+		if ok and tonumber(t) then return math.floor(tonumber(t)) end
+	end
+	return 0
+end
+
+-- The end of a running grant. It stays in s.gone a while, with the game time it really ends at (the event's time and a margin), so that a
+-- build stamped just before that time is judged the same by a game that has applied the event and by one that has not yet: an
+-- interface reads a snapshot of the state that can be a few steps old, and a fast game has applied what a slow one has not.
+local function endGrant(s, g, env)
+	if g.state ~= "active" then return end
+	local now = nowMs(env)
+	s.gone = type(s.gone) == "table" and s.gone or {}
+	s.gone[#s.gone + 1] = { owner = g.owner, to = g.to, kind = g.kind, key = g.key, rights = g.rights, from = g.from or 0, till = now + M.MARGIN_MS }
+	local i = 1
+	while i <= #s.gone do
+		if s.gone[i].till + M.GONE_MS < now or #s.gone > M.MAX_GONE then table.remove(s.gone, i) else i = i + 1 end
+	end
 end
 
 local function news(s, t)
@@ -263,15 +288,23 @@ function M.rt.describe(env, e)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------- the rights
--- Whether company `to` holds an active grant from `owner` on that asset with that right
-function M.has(st, owner, to, kind, key, right)
+-- Whether company `to` holds an active grant from `owner` on that asset with that right. With `at` (the game time a build is stamped
+-- with, in ms) it answers for that time, not for the state's: a grant counts from its start (the accepting event's time and the margin)
+-- and an ended one until its end (the same), so a build is judged the same on every game whatever step each game's state stands at.
+function M.has(st, owner, to, kind, key, right, at)
 	local s = peek(st)
 	if not s then return false end
 	key = M.normKey(kind, key)
+	local function same(g)
+		return g.owner == owner and g.to == to and g.kind == kind and M.normKey(g.kind, g.key) == key and g.rights:find(right, 1, true)
+	end
+	local timed = type(at) == "number"
 	for _, g in ipairs(s.grants or {}) do
-		if g.state == "active" and not g.unpaid and g.owner == owner and g.to == to and g.kind == kind and M.normKey(g.kind, g.key) == key
-			and g.rights:find(right, 1, true) then
-			return true
+		if g.state == "active" and not g.unpaid and same(g) and (not timed or (g.from or 0) <= at) then return true end
+	end
+	if timed then
+		for _, g in ipairs(s.gone or {}) do
+			if same(g) and (g.from or 0) <= at and at < g.till then return true end
 		end
 	end
 	return false
@@ -279,21 +312,21 @@ end
 
 -- The guard's question for a command (docs/SHARING-MAP.md section 1): may company `actor` do `fn` on entity `e` (argument `i`) of
 -- company `owner`? env is the options host's (env.on, env.R). The same answer on every game.
-function M.allows(st, env, fn, i, e, actor, owner)
+function M.allows(st, env, fn, i, e, actor, owner, at)
 	if not (env and env.on and env.on("grants")) then return false end
 	local need = M.NEEDS[fn] and M.NEEDS[fn][i]
 	if not need then return false end
 	local kind, key = M.rt.describe(env, e)
 	if not kind then return false end
-	return M.has(st, owner, actor, kind, key, need)
+	return M.has(st, owner, actor, kind, key, need, at)
 end
 
 -- A build by company `actor` that removes construction `e` of company `owner`: allowed with the right "b" on it
-function M.allowsRemove(st, env, e, actor, owner)
+function M.allowsRemove(st, env, e, actor, owner, at)
 	if not (env and env.on and env.on("grants")) then return false end
 	local kind, key = M.rt.describe(env, e)
 	if not kind then return false end
-	return M.has(st, owner, actor, kind, key, "b")
+	return M.has(st, owner, actor, kind, key, "b", at)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------- the events
@@ -329,9 +362,13 @@ local function eventImpl(st, name, param, env)
 		-- (the same asset to the same company again: the new offer replaces the old one, a running grant included)
 		local again = nil
 		for i, g in ipairs(s and s.grants or {}) do if g.owner == mine.id and g.to == to.id and g.kind == kind and g.key == akey then again = i end end
+		-- (a grant of a fixed length binds both companies: a new offer would end it for the owner alone)
+		if again and s.grants[again].state == "active" and s.grants[again].months > 0 then
+			return refuse("grant " .. s.grants[again].id .. " of a fixed length is running on it: it ends with its length, or when the grantee agrees")
+		end
 		if not again and countOf(s, mine.id) >= M.MAX_OPEN then return refuse("company " .. mine.id .. " has " .. M.MAX_OPEN .. " grants open") end
 		s = state(st, env)
-		if again then table.remove(s.grants, again) end
+		if again then endGrant(s, s.grants[again], env); table.remove(s.grants, again) end
 		s.seq = s.seq + 1
 		local g = { id = s.seq, owner = mine.id, to = to.id, kind = kind, key = akey, label = tostring(found.label or ""), rights = rights,
 			rent = rent, months = months, state = "offer", mon = monthNow(env, s), sg = found.sg }
@@ -379,6 +416,7 @@ local function eventImpl(st, name, param, env)
 			return refuse("the asset changed")
 		end
 		g.state, g.start = "active", monthNow(env, s)
+		g.from = nowMs(env) + M.MARGIN_MS
 		news(s, { kind = "start", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label }, rights = g.rights, rent = g.rent, months = g.months })
 		env.log("share: grant " .. g.id .. " accepted by company " .. mine.id .. ", from month " .. g.start)
 		return true
@@ -387,6 +425,7 @@ local function eventImpl(st, name, param, env)
 		if g.state ~= "active" or not g.ask then return refuse("grant " .. g.id .. " has no end asked") end
 		if not (mine and mine.id == g.to and mayAct(st, mine, key)) then return refuse("not the chief nor a team lead of the grantee") end
 		if param.accept then
+			endGrant(s, g, env)
 			table.remove(s.grants, i)
 			news(s, { kind = "revoked", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
 			env.log("share: grant " .. g.id .. " ended, company " .. mine.id .. " agrees")
@@ -410,6 +449,7 @@ local function eventImpl(st, name, param, env)
 		env.log("share: company " .. g.owner .. " asks company " .. g.to .. " to end grant " .. g.id)
 		return true
 	end
+	endGrant(s, g, env)
 	table.remove(s.grants, i)
 	news(s, { kind = g.state == "offer" and "cancelled" or (byOwner and "revoked" or "given_back"), owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
 	env.log("share: grant " .. g.id .. " ended by company " .. mine.id)
@@ -485,28 +525,17 @@ local function monthImpl(st, env)
 			if not has(owner, g.kind, g.key) then drop, why = true, "asset" end
 			-- (the month's rent first: a grant of three months pays three rents, then ends)
 			if not drop and g.rent > 0 and m > (g.start or m) then
-				local have = env.money and env.money(to.ent) or nil
-				if tonumber(have) and have < g.rent then
-					-- (the company that receives cannot pay: the right is suspended; unpaid two months running, it ends)
-					g.unpaid = (g.unpaid or 0) + 1
-					if g.unpaid >= 2 then
-						drop, why = true, "unpaid"
-					else
-						news(s, { kind = "rent_unpaid", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label }, rent = g.rent })
-					end
-				else
-					book(env, to, -g.rent, "maintenance")
-					book(env, owner, g.rent, "income")
-					g.paid = (g.paid or 0) + g.rent
-					if g.unpaid then
-						g.unpaid = nil
-						news(s, { kind = "rent_paid", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label } })
-					end
-				end
+				-- (always charged, the balance allowed to go negative as the loans and the contracts do: the games' balances can differ
+				-- for a while, so a right suspended for a balance would be suspended on one game and not on another)
+				book(env, to, -g.rent, "maintenance")
+				book(env, owner, g.rent, "income")
+				g.paid = (g.paid or 0) + g.rent
+				g.unpaid = nil
 			end
 			if not drop and g.months > 0 and m - (g.start or m) >= g.months then drop, why = true, "done" end
 		end
 		if drop then
+			endGrant(s, g, env)
 			table.remove(s.grants, i)
 			news(s, { kind = "ended", owner = g.owner, to = g.to, what = { kind = g.kind, label = g.label }, why = why })
 			env.log("share: grant " .. g.id .. " ended (" .. tostring(why) .. ")")

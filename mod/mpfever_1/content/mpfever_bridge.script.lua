@@ -1195,12 +1195,13 @@ end
 
 -- (sharing system) whether company `actor` holds a right of company `owner`'s on entity `e` for this command (remove = a build that
 -- demolishes it): read from the saved state the simulation (a fresh state:get() in the simulation's Lua state, SIM.stGui in the interface's) holds, the same on every game.
--- Nothing while the option "grants" is off.
-SIM.shareCheck = function(fn, i, e, actor, owner, remove)
+-- Nothing while the option "grants" is off. `at`: the game time the build is stamped with: the answer is the one for that time (the grants
+-- start and end a few steps after their events, see M.has), the same on every game whatever step this game's state stands at.
+SIM.shareCheck = function(fn, i, e, actor, owner, remove, at)
 	local ok, res = pcall(function()
 		local function why(t)
 			SIM.shareWhyN = (SIM.shareWhyN or 0) + 1
-			if SIM.shareWhyN <= 12 then log("share: " .. tostring(fn) .. "#" .. tostring(i) .. " of company " .. tostring(actor) .. ": no right looked for: " .. t) end
+			if SIM.shareWhyN <= 12 and os.getenv("MPFEVER_SHARELOG") == "1" then log("share: " .. tostring(fn) .. "#" .. tostring(i) .. " of company " .. tostring(actor) .. ": no right looked for: " .. t) end
 			return false
 		end
 		local F = C.feat()
@@ -1231,10 +1232,10 @@ SIM.shareCheck = function(fn, i, e, actor, owner, remove)
 		if not SH then return why("no share module") end
 		local env = { on = function(id) return F.on(opts, id) end, R = R, E = C.eco() }
 		local yes
-		if remove then yes = SH.allowsRemove(st, env, e, actor, owner) else yes = SH.allows(st, env, fn, i, e, actor, owner) end
+		if remove then yes = SH.allowsRemove(st, env, e, actor, owner, at) else yes = SH.allows(st, env, fn, i, e, actor, owner, at) end
 		-- (a few lines for the in-game checks: what the entity is and whether a grant was found)
 		SIM.shareLogs = (SIM.shareLogs or 0) + 1
-		if SIM.shareLogs <= 12 then
+		if SIM.shareLogs <= 12 and os.getenv("MPFEVER_SHARELOG") == "1" then
 			local k, key = SH.rt.describe(env, e)
 			log("share: " .. tostring(fn) .. "#" .. tostring(i) .. " of company " .. tostring(actor) .. " on entity " .. tostring(e) .. " of company " .. tostring(owner)
 				.. (remove and " (a build that demolishes it)" or "") .. ": it is " .. tostring(k) .. " " .. tostring(key) .. ", " .. #((st.feat and st.feat.share and st.feat.share.grants) or {})
@@ -1247,6 +1248,39 @@ SIM.shareCheck = function(fn, i, e, actor, owner, remove)
 		if SIM.shareErrs <= 5 then log("share: the check failed: " .. tostring(res)) end
 	end
 	return ok and res == true
+end
+
+-- (sharing system) Why company `co` may not make this build at game time `at`, or nil: it demolishes a construction of another company
+-- that `co` has no right to build on, or it also builds something (the right "b" is to demolish: a rebuild of a station would make the
+-- new construction its builder's and take it from its owner). Constructions only: a track or a street segment goes with the build of a
+-- connection to another company's open network, a node or an edge is not a building. bind: the references of a replay's arguments.
+-- MPFEVER_BUILDGUARD=0 (the host's session setting, the same on every game) turns it off.
+SIM.buildGuardWhy = function(co, prop, at, bind)
+	if not (co and R.CO and R.CO.mode == "separate" and type(prop) == "table" and type(prop.toRemove) == "table") then return nil end
+	if os.getenv("MPFEVER_BUILDGUARD") == "0" or os.getenv("MPFEVER_NOOWNERGUARD") == "1" then return nil end
+	local adds = type(prop.toAdd) == "table" and #prop.toAdd > 0
+	local why = nil
+	pcall(function()
+		for _, x in ipairs(prop.toRemove) do
+			local ent = x
+			if type(x) == "table" then ent = x.__ref and R.resolve(x, bind or {}) or x.entity end
+			local isCon = false
+			if type(ent) == "number" and ent >= 0 then pcall(function() isCon = api.engine.getComponent(ent, api.type.ComponentType.CONSTRUCTION) ~= nil end) end
+			local owner = isCon and CO.idOfEntity(R.CO, R.ownerOf(ent)) or nil
+			if owner and owner ~= co then
+				local c = CO.find(R.CO, owner)
+				local who = "company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
+				if not SIM.shareCheck("makeWorldBuildProposalCmd", 0, ent, co, owner, true, at) then
+					why = "a construction to demolish belongs to " .. who
+					return
+				elseif adds then
+					why = "the right to demolish a construction of " .. who .. " does not cover building on it"
+					return
+				end
+			end
+		end
+	end)
+	return why
 end
 
 -- Executes one replicated action. Returns a result record (for the originator's UI and the bindings).
@@ -1414,24 +1448,10 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	-- companies mode, builds (sharing system, docs/SHARING-MAP.md section 11): the simulation never checked who owns the
 	-- constructions a build removes (only the tools' filter did), so a modified client could demolish another company's depot, station
 	-- or warehouse. Such a build is refused on every game unless its owner gave that company the right to build on it
-	-- (mpfever_feat_share.lua). MPFEVER_NOBUILDGUARD=1 turns it off (on every game); MPFEVER_NOOWNERGUARD=1 turns off both guards.
-	if a.co and R.CO and R.CO.mode == "separate" and a.fn == "makeWorldBuildProposalCmd" and type(a.args) == "table" and type(a.args[1]) == "table"
-		and type(a.args[1].toRemove) == "table" and os.getenv("MPFEVER_NOOWNERGUARD") ~= "1" and os.getenv("MPFEVER_NOBUILDGUARD") ~= "1" then
-		local refusedB = nil
-		pcall(function()
-			for _, x in ipairs(a.args[1].toRemove) do
-				-- (constructions only: a track or a street segment goes with the build of a connection to another company's open
-				-- network, a node or an edge is not a building)
-				local isCon = false
-				if type(x) == "number" then pcall(function() isCon = api.engine.getComponent(x, api.type.ComponentType.CONSTRUCTION) ~= nil end) end
-				local owner = isCon and CO.idOfEntity(R.CO, R.ownerOf(x)) or nil
-				if owner and owner ~= a.co and not (SIM and SIM.shareCheck and SIM.shareCheck(a.fn, 0, x, a.co, owner, true)) then
-					local c = CO.find(R.CO, owner)
-					refusedB = "a construction to demolish belongs to company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
-					break
-				end
-			end
-		end)
+	-- (mpfever_feat_share.lua), and then it demolishes only (see SIM.buildGuardWhy). MPFEVER_BUILDGUARD=0 (the host's setting) or
+	-- MPFEVER_NOOWNERGUARD=1 turn it off.
+	if a.co and a.fn == "makeWorldBuildProposalCmd" and type(a.args) == "table" then
+		local refusedB = SIM.buildGuardWhy(a.co, a.args[1], a.at, bind)
 		if refusedB then
 			result.err = refusedB
 			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " of company " .. tostring(a.co) .. " refused on every game: " .. refusedB)
@@ -1464,7 +1484,7 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 						open, fee = C.eco().depotUse(R.CO, nil, e, a.co, owner)
 					end
 					-- (a right the owner gave this company on this asset, mpfever_feat_share.lua)
-					if not open and SIM and SIM.shareCheck and SIM.shareCheck(a.fn, i, e, a.co, owner) then open, fee = true, 0 end
+					if not open and SIM and SIM.shareCheck and SIM.shareCheck(a.fn, i, e, a.co, owner, nil, a.at) then open, fee = true, 0 end
 					if open then
 						if fee > 0 then toll = { to = owner, fee = fee } end
 					else
@@ -10560,6 +10580,26 @@ G.sameSpotSay = function(origin)
 		"%s's build was cancelled: another player built at the same place at the same moment. Please make it again.", tostring(origin)))
 end
 G.restaleBody = function(r, at)
+	-- (sharing system) a held build that this company has no right to make, as the others will judge it at its stamp
+	if type(r.copy) == "table" and not r.fn and G.ownerSelf then
+		local okO, whyO = pcall(G.ownerSelf, r.copy, at)
+		if okO and whyO then
+			if G.failidOn() then
+				nativeCtl("failid " .. r.id)
+				nativeCtl("releaseid " .. r.id)
+				O.sendCommand(O.event("mpfever", "mpfever", "nop", {}))
+			else
+				nativeCtl("dropid " .. r.id)
+			end
+			local seqO = G.pt.of[G.ptKey(G.me, r.id)]
+			send("nat_cancel", { origin = G.me, id = r.id, pseq = seqO })
+			if r.paused and seqO then G.ptDone(seqO) end
+			log("native build " .. tostring(r.id) .. " left out here and on every game: " .. whyO)
+			G.coSay(C.Tf("Votre construction a été annulée : vous n'avez plus le droit d'intervenir sur la construction d'une autre entreprise.", "Your build was cancelled: you no longer have the right to build on another company's construction."))
+			if r.cb then G.waits[#G.waits + 1] = { at = G.frames + 1, fn = function() pcall(r.cb, nil, false) end } end
+			return true
+		end
+	end
 	-- (MPFEVER_RESTALELOG=1, tests: why a held build is or is not replayed here)
 	if os.getenv("MPFEVER_RESTALELOG") == "1" then
 		log("restale check " .. tostring(r.id) .. ": copy " .. tostring(r.copy ~= nil) .. ", t0 " .. tostring(r.t0) .. ", at " .. tostring(at)
@@ -11104,28 +11144,21 @@ end
 -- another company that this company has no right to build on (mpfever_feat_share.lua): the simulation never checked who owns what
 -- a build removes, only the tools' filter did, so a modified client could demolish another company's depot, station or warehouse.
 -- The same answer on every game (the owners and the saved grants are the same); the builder's own game differs from then on, as a
--- game that cheats does. MPFEVER_NOBUILDGUARD=1 turns it off (on every game); MPFEVER_NOOWNERGUARD=1 turns off both owner guards
+-- game that cheats does. MPFEVER_BUILDGUARD=0 (the host's session setting, the same on every game) turns it off; MPFEVER_NOOWNERGUARD=1 turns off both owner guards
 function G.ownerSkip(a)
-	if not (a.co and R.CO and R.CO.mode == "separate" and type(a.args) == "table" and type(a.args[1]) == "table" and type(a.args[1].toRemove) == "table") then return false end
-	if os.getenv("MPFEVER_NOOWNERGUARD") == "1" or os.getenv("MPFEVER_NOBUILDGUARD") == "1" then return false end
-	local why = nil
-	pcall(function()
-		for _, x in ipairs(a.args[1].toRemove) do
-			local e = x
-			if type(x) == "table" then e = x.__ref and R.resolve(x, G.bind or {}) or x.entity end
-			local isCon = false
-			if type(e) == "number" and e >= 0 then pcall(function() isCon = api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION) ~= nil end) end
-			local owner = isCon and CO.idOfEntity(R.CO, R.ownerOf(e)) or nil
-			if owner and owner ~= a.co and not SIM.shareCheck("makeWorldBuildProposalCmd", 0, e, a.co, owner, true) then
-				local c = CO.find(R.CO, owner)
-				why = "a construction to demolish belongs to company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
-				return
-			end
-		end
-	end)
+	if not (a.co and type(a.args) == "table" and type(a.args[1]) == "table") then return false end
+	local why = SIM.buildGuardWhy(a.co, a.args[1], a.at, G.bind)
 	if not why then return false end
 	log("NATIVE REPLAY " .. tostring(a.uid) .. " of company " .. tostring(a.co) .. " refused on every game: " .. why)
 	return true
+end
+
+-- The builder's own game judges its held build as the others will judge it, at the build's own stamp: a right taken back between the click
+-- and the build is a clean refusal here too (the build is not made, its player is told), not a build only this game has, which the others
+-- refuse and a resynchronisation then undoes. Called at the release of a held build (G.restaleBody).
+G.ownerSelf = function(copy, at)
+	if not (G.myCo and type(copy) == "table") then return nil end
+	return SIM.buildGuardWhy(G.myCo, copy, at, nil)
 end
 
 G.BROKEN_HOLD = 45
@@ -14991,7 +15024,7 @@ end
 -- tools of this game let its player work on (the open_net.txt list, see IsOwnedByOtherPlayer in the native module): the
 -- constructions of a station, a depot, a warehouse, and the companies that gave their network of tracks and roads. Returns the
 -- entities, a signature of the grants (nil, "" when there is none) and the companies whose network it is. Made again when the
--- grants change, else every minute.
+-- grants change, else every 3 minutes (it reads every construction of the map: on a big map, not every minute).
 G.grantNet = function(me)
 	local st = G.featSt
 	local s = st and st.feat and st.feat.share
@@ -15008,7 +15041,7 @@ G.grantNet = function(me)
 	table.sort(sig)
 	local gsig = table.concat(sig, ",")
 	local C0 = G.grantNetCache
-	if C0 and C0.sig == gsig and G.frames - C0.at < 3600 then return C0.ids, gsig, nets end
+	if C0 and C0.sig == gsig and G.frames - C0.at < 10800 then return C0.ids, gsig, nets end
 	local F = C.feat()
 	local E = C.eco()
 	local ids, seen = {}, {}
@@ -15037,8 +15070,9 @@ G.grantNet = function(me)
 			end
 		end)
 	end
-	G.grantNetCache = { sig = gsig, at = G.frames, ids = ids }
-	log("share: " .. #ids .. " entity(ies) of the objects given to company " .. tostring(me.id) .. " are open to its tools")
+	local changed = not C0 or C0.sig ~= gsig or C0.n ~= #ids
+	G.grantNetCache = { sig = gsig, at = G.frames, ids = ids, n = #ids }
+	if changed then log("share: " .. #ids .. " entity(ies) of the objects given to company " .. tostring(me.id) .. " are open to its tools") end
 	return ids, gsig, nets
 end
 

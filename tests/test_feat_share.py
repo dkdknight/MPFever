@@ -52,10 +52,11 @@ M.rt.lots = function(env, s, c)
 end
 M.rt.describe = function(env, e) local x = ENT[e]; if x then return x[1], x[2] end return nil end
 
+NOWMS = 0
 ENV = { log = function(s) LOG[#LOG + 1] = s end, on = function(id) return OPTS[id] == true end,
   state = function(s) s.feat = s.feat or {}; s.feat.share = s.feat.share or {}; return s.feat.share end,
   book = function(ent, amount, kind) BAL[ent] = (BAL[ent] or 0) + amount; BOOKS[#BOOKS + 1] = { ent = ent, amount = amount, kind = kind } end,
-  month = function() return MONTH end, R = {}, money = function(ent) return BAL[ent] end }
+  month = function() return MONTH end, gameTime = function() return NOWMS end, R = {}, money = function(ent) return BAL[ent] end }
 function sync() ENV.mode = MODE; ENV.co = MODE == "separate" and st.co or nil end
 function ev(name, param) sync(); return M.event(st, name, param, ENV) end
 function newMonth() MONTH = MONTH + 1; sync(); M.month(st, ENV) end
@@ -503,9 +504,10 @@ both('ev("f_share_manager", { key = "dan", on = false, mpfCo = 2, mpfFrom = "Bob
 check(run(A, "return not M6") is True, "taken away, it may not")
 same("after the managers")
 
-print("a rent that cannot be paid")
+print("a rent is always charged, whatever the balance")
 both('''
 for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+S().gone = nil
 sync(); M.sync(st, ENV)
 BAL[co(2).ent] = 1000000
 ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 50000, months = 0, mpfCo = 1, mpfFrom = "Host" })
@@ -515,20 +517,69 @@ newMonth()
 BAL[co(2).ent] = 100
 newMonth()
 ''')
-check(run(A, "return S().grants[1].unpaid == 1 and not M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'u') and st.co.useGrants == nil") is True, "the rent is not paid: the right is suspended")
-check(run(A, "return logHas('unpaid') or true") is True, "(the news)")
+check(run(A, "return S().grants[1].unpaid == nil and M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'u') and BAL[co(2).ent] == 100 - 50000") is True,
+      "the grantee cannot pay: the rent is charged all the same (the balance goes negative), the right stays")
+same("after a rent over the balance")
 both('''
+newMonth()
+newMonth()
+''')
+check(run(A, "return grants() == 1 and BAL[co(2).ent] == 100 - 150000") is True, "month after month: charged, never suspended")
+same("after three rents over the balance")
+
+print("a build is judged at its stamp: a margin, and the ended grants remembered")
+both('''
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+S().gone = nil
+NOWMS = 10000
 BAL[co(2).ent] = 1000000
-newMonth()
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "ub", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+RID = S().seq
 ''')
-check(run(A, "return S().grants[1] ~= nil and S().grants[1].unpaid == nil and M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'u')") is True, "paid the next month: the right is back")
+check(run(A, "return not M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', 11000)") is True, "an offer gives nothing, at any stamp")
+both('NOWMS = 10000; ev("f_share_answer", { id = RID, accept = true, mpfCo = 2, mpfFrom = "Bob" })')
+check(run(A, "return S().grants[1].from == 10000 + M.MARGIN_MS") is True, "accepted: it starts after the margin")
+check(run(A, "return not M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', 10000 + M.MARGIN_MS - 1) and M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', 10000 + M.MARGIN_MS)") is True,
+      "a build stamped before its start is refused, from its start allowed")
+check(run(A, "return M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b')") is True, "(no stamp: the state's own answer, as before)")
+# game B does not apply the revocation yet (its state is a few steps behind): the two answer the same for every stamp short of the end
+run(A, 'NOWMS = 20000; ev("f_share_revoke", { id = RID, mpfCo = 1, mpfFrom = "Host" })')
+check(run(A, "return grants() == 0 and #S().gone == 1 and S().gone[1].till == 20000 + M.MARGIN_MS") is True, "taken back: the grant is gone, remembered until its end")
+for at in (15000, 20000, 21999):
+    check(run(A, "return M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', %d)" % at) is True and run(B, "return M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', %d)" % at) is True,
+          "a build stamped at %d: allowed on the game that has the revocation and on the one that has not yet" % at)
+run(B, 'NOWMS = 20000; ev("f_share_revoke", { id = RID, mpfCo = 1, mpfFrom = "Host" })')
+check(run(A, "return M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', 22000)") is False and run(B, "return M.has(st, 1, 2, 'depot', 'D:truck@9,9', 'b', 22000)") is False,
+      "from its end: refused on both")
+same("after the revocation")
+check(run(A, "return S().gone[1] ~= nil") is True, "the end is still remembered shortly after")
+both('NOWMS = 20000 + M.MARGIN_MS + M.GONE_MS + 1; ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" }); RID = S().seq; ev("f_share_answer", { id = RID, accept = true, mpfCo = 2, mpfFrom = "Bob" }); ev("f_share_revoke", { id = RID, mpfCo = 1, mpfFrom = "Host" })')
+check(run(A, "return #S().gone == 1 and S().gone[1].rights == 'u'") is True, "an old end is forgotten when a new one is noted")
+
+print("a grant of a fixed length is not cancelled by a new offer")
 both('''
-BAL[co(2).ent] = 100
-newMonth()
-newMonth()
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+S().gone = nil
+NOWMS = 50000
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 3, mpfCo = 1, mpfFrom = "Host" })
+RID = S().seq
+ev("f_share_answer", { id = RID, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+AGAIN = ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
 ''')
-check(run(A, "return grants() == 0") is True, "unpaid two months running: the grant ends")
-same("after the unpaid rents")
+check(run(A, "return AGAIN == false and grants() == 1 and S().grants[1].state == 'active' and S().grants[1].id == RID") is True,
+      "a new offer on an asset with a running fixed-length grant is refused; the grant goes on")
+same("after the refused offer")
+both('''
+for i = #S().grants, 1, -1 do table.remove(S().grants, i) end
+S().gone = nil
+ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "u", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+RID = S().seq
+ev("f_share_answer", { id = RID, accept = true, mpfCo = 2, mpfFrom = "Bob" })
+AGAIN = ev("f_share_offer", { to = 2, kind = "depot", key = "D:truck@9,9", rights = "ub", rent = 0, months = 0, mpfCo = 1, mpfFrom = "Host" })
+''')
+check(run(A, "return AGAIN == true and S().grants[1].state == 'offer' and #S().gone == 1") is True,
+      "a grant until taken back is replaced by the new offer, and the old right is remembered until its end")
+same("after the replacement")
 
 print()
 if failures:
