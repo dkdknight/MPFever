@@ -27769,18 +27769,18 @@
       "zh-CN": "每位玩家一家公司:拆除其他公司资产的建造,除非所有者授予权利,否则在所有游戏中被拒绝。关闭:不检查。",
       "zh-TW": "每位玩家一家公司:拆除其他公司資產的建造,除非所有者授予權利,否則在所有遊戲中被拒絕。關閉:不檢查。"
     },
-    "Your build was cancelled: you no longer have the right to build on another company's construction.": {
-      "de": "Ihr Bau wurde abgebrochen: Sie haben nicht mehr das Recht, auf dem Bauwerk einer anderen Firma zu bauen.",
-      "es": "Su construcción se canceló: ya no tiene derecho a construir sobre la construcción de otra empresa.",
-      "it": "La tua costruzione è stata annullata: non hai più il diritto di intervenire sulla costruzione di un'altra azienda.",
-      "nl": "Je bouwactie is geannuleerd: je hebt niet meer het recht om op het bouwwerk van een ander bedrijf te bouwen.",
-      "pl": "Twoja budowa zostala anulowana: nie masz juz prawa budowac na obiekcie innej firmy.",
-      "pt-BR": "Sua construção foi cancelada: você não tem mais o direito de construir sobre a construção de outra empresa.",
-      "ru": "Ваше строительство отменено: у вас больше нет права строить на объекте другой компании.",
-      "ja": "建設はキャンセルされました。他社の建造物に対する建設権限がなくなりました。",
-      "ko": "건설이 취소되었습니다. 다른 회사의 건축물에 대한 건설 권한이 더 이상 없습니다.",
-      "zh-CN": "您的建造已被取消:您不再有权在其他公司的建筑上施工。",
-      "zh-TW": "您的建造已被取消:您不再有權在其他公司的建築上施工。"
+    "Your build was cancelled: you have no right (yet, or any more) to build on another company's construction.": {
+      "de": "Ihr Bau wurde abgebrochen: Sie haben (noch oder nicht mehr) das Recht, auf dem Bauwerk einer anderen Firma zu bauen.",
+      "es": "Su construcciÃ³n se cancelÃ³: no tiene (todavÃ­a o ya) derecho a construir sobre la construcciÃ³n de otra empresa.",
+      "it": "La tua costruzione Ã¨ stata annullata: non hai (ancora o piÃ¹) il diritto di intervenire sulla costruzione di un'altra azienda.",
+      "nl": "Je bouwactie is geannuleerd: je hebt (nog niet of niet meer) het recht om op het bouwwerk van een ander bedrijf te bouwen.",
+      "pl": "Twoja budowa zostala anulowana: nie masz (jeszcze lub juz) prawa budowac na obiekcie innej firmy.",
+      "pt-BR": "Sua construÃ§Ã£o foi cancelada: vocÃª nÃ£o tem (ainda ou mais) o direito de construir sobre a construÃ§Ã£o de outra empresa.",
+      "ru": "Ð’Ð°ÑˆÐµ ÑÑ‚Ñ€Ð¾Ð¸Ñ‚ÐµÐ»ÑŒÑÑ‚Ð²Ð¾ Ð¾Ñ‚Ð¼ÐµÐ½ÐµÐ½Ð¾: Ñƒ Ð²Ð°Ñ Ð½ÐµÑ‚ (ÐµÑ‰Ñ‘ Ð¸Ð»Ð¸ ÑƒÐ¶Ðµ) Ð¿Ñ€Ð°Ð²Ð° ÑÑ‚Ñ€Ð¾Ð¸Ñ‚ÑŒ Ð½Ð° Ð¾Ð±ÑŠÐµÐºÑ‚Ðµ Ð´Ñ€ÑƒÐ³Ð¾Ð¹ ÐºÐ¾Ð¼Ð¿Ð°Ð½Ð¸Ð¸.",
+      "ja": "å»ºè¨­ã¯ã‚­ãƒ£ãƒ³ã‚»ãƒ«ã•ã‚Œã¾ã—ãŸã€‚ä»–ç¤¾ã®å»ºé€ ç‰©ã«å¯¾ã™ã‚‹å»ºè¨­æ¨©é™ãŒã‚ã‚Šã¾ã›ã‚“(ã¾ã ã€ã¾ãŸã¯ã™ã§ã«)ã€‚",
+      "ko": "ê±´ì„¤ì´ ì·¨ì†Œë˜ì—ˆìŠµë‹ˆë‹¤. ë‹¤ë¥¸ íšŒì‚¬ì˜ ê±´ì¶•ë¬¼ì— ëŒ€í•œ ê±´ì„¤ ê¶Œí•œì´ (ì•„ì§ ë˜ëŠ” ë” ì´ìƒ) ì—†ìŠµë‹ˆë‹¤.",
+      "zh-CN": "æ‚¨çš„å»ºé€ å·²è¢«å–æ¶ˆ:æ‚¨(å°šæœªæˆ–ä¸å†)æœ‰æƒåœ¨å…¶ä»–å…¬å¸çš„å»ºç­‘ä¸Šæ–½å·¥ã€‚",
+      "zh-TW": "æ‚¨çš„å»ºé€ å·²è¢«å–æ¶ˆ:æ‚¨(å°šæœªæˆ–ä¸å†)æœ‰æ¬Šåœ¨å…¶ä»–å…¬å¸çš„å»ºç¯‰ä¸Šæ–½å·¥ã€‚"
     }
   }
 }
