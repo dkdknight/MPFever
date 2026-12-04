@@ -195,7 +195,7 @@ check("the click asks it, for the held build and the one released at once, befor
       "leftOut" in cl and cl.index("pcall(G.ownerSelfClick") < cl.index("elseif lead then")
       and bridge.index("pcall(G.ownerSelfClick, id,") < bridge.index('send("nat_pending", { origin = G.me, at = now, id = id, lead = true })'))
 check("a scripted build (the autotests' deferredSend) is judged at its stamp the same way, from the proposal's constructionsToRemove",
-      "pr.constructionsToRemove" in bridge and "autotest build left out here before it was sent" in bridge)
+      "pr.constructionsToRemove" in bridge and "pr.toRemove" in bridge and "autotest build left out here before it was sent" in bridge)
 check("the release of a held build asks nothing more (G.restale is not the place: a build released at once never goes through it)",
       "G.ownerSelf" not in bridge[bridge.index("G.restaleBody = function(r, at)"):][:600])
 check("MPFEVER_NOBUILDGUARD is read nowhere", "NOBUILDGUARD" not in bridge)

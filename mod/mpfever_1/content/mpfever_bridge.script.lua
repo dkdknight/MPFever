@@ -10727,9 +10727,14 @@ local function deferredSend(cmd, cb, proposal, still)
 		local pr = proposal
 		pcall(function() pr = pr or G.wbpOf[cmd].p end)
 		local rem, adds = {}, false
+		-- (the engine's Proposal: toRemove, toAdd; a script's simple one: constructionsToRemove, constructionsToAdd)
+		pcall(function()
+			for i = 1, #pr.toRemove do rem[#rem + 1] = pr.toRemove[i] end
+			adds = #pr.toAdd > 0
+		end)
 		pcall(function()
 			for i = 1, #pr.constructionsToRemove do rem[#rem + 1] = pr.constructionsToRemove[i] end
-			adds = #pr.constructionsToAdd > 0
+			adds = adds or #pr.constructionsToAdd > 0
 		end)
 		if #rem > 0 then
 			local okO, whyO = pcall(G.ownerSelf, { toRemove = rem, toAdd = adds and { {} } or {} }, stampFor(now) + STEP)
