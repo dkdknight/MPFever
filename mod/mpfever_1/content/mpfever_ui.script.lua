@@ -1420,6 +1420,17 @@ U.featWantsOwnerLine = function()
 	return ok and on == true
 end
 
+-- The session has the option "grants" on, from the session's options: never from the page's file, which a session with the option on
+-- leaves behind and a later one without it would still find
+U.shareGrantsOn = function()
+	if U.featOff or not (U.status and type(U.status.opts) == "string" and U.status.opts ~= "") then return false end
+	local ok, on = pcall(function()
+		local F, map = U.featView(U.status)
+		return F ~= nil and F.on(map, "grants")
+	end)
+	return ok and on == true
+end
+
 -- The sharing system in an object's window (a station's, a depot's): the rights given on that one asset and a short form to give
 -- one, in the same place and the same style as the window's other settings for the other companies. The data is the page's file
 -- (mpfever_feat_share.lua writes it); read at most once a second. nil while the option is off or this player has no company.
@@ -1427,6 +1438,7 @@ U.shareObjModel = function()
 	local now = os.clock()
 	if U.shareObjAt and now - U.shareObjAt < 1 and now >= U.shareObjAt then return U.shareObjTxt or "" end
 	U.shareObjAt = now
+	if not U.shareGrantsOn() then U.shareObjM, U.shareObjMod, U.shareObjTxt = nil, nil, ""; return "" end
 	local F = U.featLib()
 	local M = F and F.byId and F.byId.share
 	if not M then U.shareObjM, U.shareObjMod, U.shareObjTxt = nil, nil, ""; return "" end
@@ -1443,8 +1455,11 @@ U.shareObjModel = function()
 end
 
 -- (0.9.8) a station's and a depot's settings for the other companies are in the object's sharing window now (the Sharing button next
--- to Configure, see U.openShareWin); the window shows its line as text. MPFEVER_OLDSHARECOMBO=1: the list of before
+-- to Configure, see U.openShareWin); the window shows its line as text. MPFEVER_OLDSHARECOMBO=1: the list of before. Without the
+-- option "grants" (the default: one company per player, nothing of the sharing window) the list stays: it is the only way to open, close or
+-- charge for a station or a depot
 U.OLD_SHARE_COMBO = os.getenv("MPFEVER_OLDSHARECOMBO") == "1"
+U.oldShareCombo = function() return U.OLD_SHARE_COMBO or not U.shareGrantsOn() end
 
 local function installOwnerLine(react, builtin)
 	if U.ownerInstalled then return end
@@ -1503,7 +1518,7 @@ local function installOwnerLine(react, builtin)
 			children[#children + 1] = builtin.TextView { meta = { class = "font-scale-body" }, text = T("Règles de partage désactivées par l'hôte : ouvert et gratuit pour toutes les entreprises.", "Sharing rules turned off by the host: open and free for every company.") }
 		elseif p.shareKey then
 			local rule, fee, own = U.stationRuleOf(p.shareKey, p.shareCo)
-			if rule and p.shareEdit and U.OLD_SHARE_COMBO then
+			if rule and p.shareEdit and U.oldShareCombo() then
 				-- the owner chooses the station's setting for the other companies' vehicles (0.5.2): its company's rule (shown
 				-- in the item), open, private, or a toll per stop
 				local pd = pending:old()
@@ -1570,7 +1585,7 @@ local function installOwnerLine(react, builtin)
 				local n = tonumber(v:match("^toll:(%d+)$"))
 				return C.Tf("Ouvert, péage de %s par véhicule acheté ici et par mois pour chaque véhicule entretenu ici", "Open, a toll of %s per vehicle bought here and per month for each vehicle maintained here", money(n or 0))
 			end
-			if p.depotEdit and U.OLD_SHARE_COMBO then
+			if p.depotEdit and U.oldShareCombo() then
 				local items = {}
 				for _, v in ipairs({ "co", "private", "open", "toll:500", "toll:1000", "toll:2000", "toll:5000", "toll:10000" }) do
 					items[#items + 1] = builtin.ComboBoxItem { value = v, content = builtin.TextView { meta = { class = "font-scale-body" }, text = label(v) } }
@@ -1626,7 +1641,7 @@ local function installOwnerLine(react, builtin)
 		local target = r.replacedEntity or (type(r.param) == "table" and r.param.keyEntity) or entity
 		local okt, txt, owner = pcall(ownerText, target)
 		U.entWinSeen = U.entWinSeen or {}
-		if not U.entWinSeen[target] and (U.entWinLogs or 0) < 40 then
+		if not U.entWinSeen[target] and (U.entWinLogs or 0) < 40 and os.getenv("MPFEVER_SHARELOG") == "1" then   -- (a diagnostic of the sharing system: MPFEVER_SHARELOG=1)
 			U.entWinSeen[target] = true
 			U.entWinLogs = (U.entWinLogs or 0) + 1
 			local names = {}
@@ -6596,7 +6611,7 @@ U.shareBarParam = function(param)
 	scan(param.secondaryButtons)
 	if done or not ent then
 		U.barLogsNo = (U.barLogsNo or 0) + 1
-		if U.barLogsNo <= 12 then
+		if U.barLogsNo <= 12 and os.getenv("MPFEVER_SHARELOG") == "1" then
 			local tags = {}
 			for _, list in ipairs({ param.primaryButtons or {}, param.secondaryButtons or {} }) do
 				for _, b in ipairs(list) do tags[#tags + 1] = tostring(type(b) == "table" and b.tag or "?") end
@@ -6607,7 +6622,7 @@ U.shareBarParam = function(param)
 	end
 	local sel = U.shareTarget(ent)
 	U.barLogs = (U.barLogs or 0) + 1
-	if U.barLogs <= 24 then log("share: action bar of " .. tostring(ent) .. ": " .. (sel and (sel.kind .. (sel.owned and " (mine)" or " (not mine)")) or "no sharing target")) end
+	if U.barLogs <= 24 and os.getenv("MPFEVER_SHARELOG") == "1" then log("share: action bar of " .. tostring(ent) .. ": " .. (sel and (sel.kind .. (sel.owned and " (mine)" or " (not mine)")) or "no sharing target")) end
 	if not sel then return nil end
 	local np = {}
 	for k, v in pairs(param) do np[k] = v end

@@ -62,6 +62,11 @@ namespace MPFever
             new Opt { Key = "MPFEVER_SHAREDDEPOTS", Session = true, DefaultOn = true, OffValue = "0",
                 Name = () => T("Dépôts ouverts utilisables par les autres entreprises", "Open depots usable by the other companies"),
                 Help = () => T("Une entreprise par joueur : un dépôt réglé sur « ouvert » ou « péage » apparaît aussi chez les autres joueurs pour y acheter des véhicules (le péage est payé à son propriétaire).", "One company per player: a depot set to « open » or « toll » also shows for the other players, to buy vehicles there (the toll is paid to its owner).") },
+            // (0.9.8, sharing system) One company per player: a build that demolishes another company's construction is refused on every game unless
+            // its owner gave the right to (mpfever_feat_share.lua); the host can turn the guard off for the session (the same on every game)
+            new Opt { Key = "MPFEVER_BUILDGUARD", Session = true, DefaultOn = true, OffValue = "0",
+                Name = () => T("Protéger les constructions des autres entreprises", "Protect the other companies' constructions"),
+                Help = () => T("Une entreprise par joueur : une construction qui démolit un bien d'une autre entreprise est refusée sur tous les jeux, sauf droit donné par son propriétaire. Décoché : plus de contrôle.", "One company per player: a build that demolishes another company's property is refused on every game unless its owner gave the right to. Off: no check.") },
             // ---- this player's own
             new Opt { Key = "MPFEVER_SMOOTH", DefaultOn = true, OffValue = "0",
                 Name = () => T("Défilement fluide", "Smooth pacing"),
