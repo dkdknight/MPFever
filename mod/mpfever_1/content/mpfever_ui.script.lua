@@ -299,7 +299,7 @@ local function install()
 		-- window is open, it asks the engine for the proposal of an extension, to draw in red where the industry cannot grow. The
 		-- command builds nothing (the extension is a build of its own, see C.makesProposal), but it went to every game as an action
 		-- and its answer came back as plain data, without the proposal's native parts: the window's callback failed on
-		-- res.resultCollidingSubconstructions or proposal.toAdd_native (reports #492 #506 #509 #510 #514 #518 #523 #535 #539, a few
+		-- res.resultCollidingSubconstructions or proposal.toAdd_native (a few
 		-- hundred failures each) and no red area was drawn, and a mod's copy of that window (Buy Industries) failed on a nil answer.
 		-- It is answered by this game's engine, as in a single-player game. MPFEVER_EXTENDLOCAL=0: sent to every game, as before
 		if tag.name == "makeCreateIndustryExtendProposalCmd" and os.getenv("MPFEVER_EXTENDLOCAL") ~= "0" then

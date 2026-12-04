@@ -1,6 +1,6 @@
 """The industry window's expansion preview (makeCreateIndustryExtendProposalCmd) is answered by the player's own game (0.9.8,
 mpfever_ui.script.lua's api.cmd.sendCommand hook). Sent to every game as an action, its answer came back as plain data without the
-proposal's native parts and the window's callback failed (reports #492 #506 #509 #510 #514 #518 #523 #535 #539).
+proposal's native parts and the window's callback failed.
 
 Run: python tests/test_extendlocal098.py
 """
