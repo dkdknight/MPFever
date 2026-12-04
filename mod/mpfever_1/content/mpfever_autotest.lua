@@ -5478,6 +5478,9 @@ H.ownertest = function(from, p)
 	-- =6: only the right b on its depot, and the client only demolishes that depot: a granted demolition and nothing forged, to see whether
 	-- using the right alone leaves the games apart)
 	local grantMode = os.getenv("MPFEVER_OWNERGRANT")
+	-- (=6 and =8: only the right b on the depot, and the client only demolishes it; =8: the client does not answer the offer, so it has no
+	-- right: its build is left out at its click and the games stay together)
+	local depotOnly = grantMode == "6" or grantMode == "8"
 	local F = C.feat()
 	local SH = nil
 	if grantMode and F then
@@ -5523,7 +5526,7 @@ H.ownertest = function(from, p)
 			return #txt
 		end
 	end
-	if (grantMode == "1" or grantMode == "2" or grantMode == "4" or grantMode == "5" or grantMode == "6") and SH then
+	if (grantMode == "1" or grantMode == "2" or grantMode == "4" or grantMode == "5" or depotOnly) and SH then
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
 		if C.ROLE == "host" and grantMode == "2" then
 			step("give the use right", function()
@@ -5562,11 +5565,11 @@ H.ownertest = function(from, p)
 						gReq("offer", { to = other.id, kind = kind, key = key, rights = grantMode == "4" and ("u" .. rights) or rights, rent = grantMode == "4" and 5000 or 0, months = grantMode == "4" and 3 or 0 })
 					end
 					give("depot", targets.depot, "b")
-					if grantMode ~= "6" then
+					if not depotOnly then
 						give("station", targets.station, "m")
 						give("line", targets.line, "m")
 					end
-				end, function() return activeGrants() == (grantMode == "6" and 1 or 3) end)
+				end, function() return activeGrants() == (depotOnly and 1 or 3) end)
 		else
 			local answered = {}
 			if grantMode == "5" then
@@ -5577,10 +5580,15 @@ H.ownertest = function(from, p)
 					return true end end end)())
 			end
 			step("accept the rights", function() end, function()
+			if grantMode == "8" then
+				-- (no answer to the offer: the right is never there)
+				G.t8 = G.t8 or G.frames
+				return G.frames - G.t8 > 900
+			end
 				for _, g in ipairs((GS() or {}).grants or {}) do
 					if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
 				end
-				local want = grantMode == "2" and #(targets.stations or {}) + 1 or ((grantMode == "5" or grantMode == "6") and 1 or 3)
+				local want = grantMode == "2" and #(targets.stations or {}) + 1 or ((grantMode == "5" or depotOnly) and 1 or 3)
 				if activeGrants() == want then note("client: the " .. want .. " rights are active"); return true end
 				return false
 			end)
@@ -5627,8 +5635,8 @@ H.ownertest = function(from, p)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 400 then
 				note("vehicle bought at the host's private depot: vehicles " .. veh0 .. " -> " .. #R.entitiesWith("TRANSPORT_VEHICLE")); return true end end end)())
-	elseif C.ROLE == "client" and grantMode ~= "4" then
-		if grantMode ~= "6" then
+	elseif C.ROLE == "client" and grantMode ~= "4" and grantMode ~= "7" then
+		if not depotOnly then
 		step("sell the host's vehicle", function()
 				if not targets.veh then return note("no vehicle to try") end
 				uiRequest("makeVehicleSellCmd", { n = 1, [1] = { targets.veh } })
@@ -5654,13 +5662,26 @@ H.ownertest = function(from, p)
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
 				note("station " .. tostring(targets.station) .. " " .. (targets.station and api.engine.entityExists(targets.station) and "still exists here" or "is gone here")); return true end end end)())
 		end
+		if grantMode == "6" then
+			-- (a grant starts a few steps after its acceptance: the demolition is asked once it has)
+			step("the grant starts", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 600 end end)())
+		end
 		step("remove the host's depot", function()
 				if not targets.depot then return note("no depot to try") end
 				removeTry("depot", targets.depot)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
 				note("depot " .. tostring(targets.depot) .. " " .. (targets.depot and api.engine.entityExists(targets.depot) and "still exists here" or "is gone here")); return true end end end)())
-	elseif C.ROLE ~= "client" then
+	elseif C.ROLE ~= "client" or grantMode == "7" then
+		if grantMode == "7" and C.ROLE ~= "client" then
+			-- (=7: the baseline of =6: the host demolishes its OWN depot with the same scripted build, nobody else involved)
+			step("remove its own depot", function()
+					if not targets.depot then return note("no depot to try") end
+					removeTry("depot", targets.depot)
+				end,
+				(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 600 then
+					note("depot " .. tostring(targets.depot) .. " " .. (targets.depot and api.engine.entityExists(targets.depot) and "still exists here" or "is gone here")); return true end end end)())
+		end
 		step("watch", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 4200 end end)())
 	end
 	-- (MPFEVER_OWNERWATCH=<frames>: both games stay open that long, for a person to look at the pages and to take pictures)
