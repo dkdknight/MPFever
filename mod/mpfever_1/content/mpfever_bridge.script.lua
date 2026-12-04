@@ -10721,6 +10721,25 @@ local function deferredSend(cmd, cb, proposal, still)
 		return
 	end
 	local now = gameTime()
+	-- (sharing system) a scripted build judged at its stamp as a tool's is at its click (G.ownerSelfClick): the constructions its proposal
+	-- removes and whether it adds any
+	if G.myCo and G.cmode == "separate" and G.ownerSelf then
+		local pr = proposal
+		pcall(function() pr = pr or G.wbpOf[cmd].p end)
+		local rem, adds = {}, false
+		pcall(function()
+			for i = 1, #pr.constructionsToRemove do rem[#rem + 1] = pr.constructionsToRemove[i] end
+			adds = #pr.constructionsToAdd > 0
+		end)
+		if #rem > 0 then
+			local okO, whyO = pcall(G.ownerSelf, { toRemove = rem, toAdd = adds and { {} } or {} }, stampFor(now) + STEP)
+			if okO and whyO then
+				log("autotest build left out here before it was sent: " .. whyO)
+				if cb then G.waits[#G.waits + 1] = { at = G.frames + 1, fn = function() pcall(cb, nil, false) end } end
+				return
+			end
+		end
+	end
 	G.autoBuildSeq = G.autoBuildSeq + 1
 	local id = 100000 + G.autoBuildSeq
 	-- (the refundable entities, shipped with it as with a tool's build: see pollNativeEvents)
