@@ -216,3 +216,17 @@ Not run in game: the team leads (offline test only), a warehouse's `u` right.
 - **The old combo.** A station's and a depot's "Other companies" list stays while the option `grants` is off (`U.oldShareCombo`), and the sharing page's file is read only while it is on (`U.shareGrantsOn`, from the session's options): a file left by an earlier session is not trusted.
 - `G.grantNet` reads every construction of the map: every 3 minutes (and when the grants change) instead of every minute.
 - Not changed: `U.shareBarParam` still runs the game's Manage Line / Manage Vehicles `onClick` once per draw to read its target, with `fireEvent` replaced so that nothing fires (the game gives the action bar no entity: the tealdef of `ActionButtonBarParams` has none, and a cache per closure does not hold, the game makes new ones at each draw).
+
+
+## 17. Measured after the review of #544 (2026-12-04, scenario ownertest, two games on one PC, the `testpkg` savegame: company 1 has 3 depots)
+
+Modes 6, 7 and 8 of `MPFEVER_OWNERGRANT` (in `mpfever_autotest.lua`): the answer to "does using the right `b` leave the games apart?".
+
+| Mode | What it does | Result |
+|---|---|---|
+| 6 | the host gives `b` on its depot, the client accepts, waits 10 s, demolishes the depot (the rig's scripted build) | built on both games (3 depots, then 2), no refusal; the sync check says DESYNCHRONISED (ages, edges2, money, nodeConfigs, owners, script:towns; 15 desyncs) |
+| 7 | the baseline of 6: the host demolishes **its own** depot with the same scripted build, no grant, nobody else involved | the same kinds of differences (ages, edges2, nodeConfigs, owners, script:towns, vehicles; 20 desyncs) |
+| 8 | the host offers `b` and the client never answers: it has no right, and demolishes the depot | the client's game refuses its own build (the scripted one is judged at its stamp, `deferredSend`), the host's too: 3 depots on both, SYNCHRONE (0 desyncs). Before the builder judged its own build, the client's game built it alone (2 depots there, 3 on the host) and the games went apart |
+
+So the drift of mode 6 is the one of the rig's scripted depot demolition (its build context: `checkTerrainAlignment` set, "town stats differ" on the replaying game), which the owner's own demolition shows as well; it is not caused by the right, nor by the demolition being another company's. A real tool's demolition (the maintainer's builds go through the tools) is **not measured**: it needs the tool in a window.
+Not measured either: the builder's check at the click on a real tool's build (`G.ownerSelfClick`: tested with mocks only, `tests/test_shareguard098.py`), and a game whose state lags by more than the margin (`M.MARGIN_MS`).
