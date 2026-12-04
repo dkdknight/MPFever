@@ -740,9 +740,18 @@ def main():
     # wrong order. The model therefore runs in 6 processes of 50 seeds each, each run once more when it dies without a result. A
     # wrong order, or a process that dies twice, is a failure)
     import subprocess
+    # (-I leaves out the user's site-packages: a lupa installed with `pip install --user` would then not be found in the workers,
+    # which "died" on every seed. -E keeps it and still ignores PYTHON* variables)
+    flag = "-I"
+    try:
+        import lupa, site
+        if os.path.abspath(lupa.__file__).lower().startswith(os.path.abspath(site.getusersitepackages()).lower()):
+            flag = "-E"
+    except Exception:
+        pass
     for a in range(0, 300, 50):
         for attempt in (1, 2):
-            r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--model", str(a), str(a + 50)], capture_output=True,
+            r = subprocess.run([sys.executable, flag, os.path.abspath(__file__), "--model", str(a), str(a + 50)], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=600)
             out = r.stdout.strip().splitlines()
             result = out[-1] if out else ""

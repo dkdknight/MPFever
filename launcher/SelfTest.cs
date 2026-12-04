@@ -1237,6 +1237,14 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 threw = false;
                 try { GameInstall.InstallCopy(Path.Combine(dir, "missing"), dst, tmp); } catch { threw = true; }
                 C(threw && !File.Exists(Path.Combine(dst, "mod.json")), "MPFEVER_SAFEINSTALL=0: the old copy deleted first, nothing whole left (the bug)");
+                // ((0.9.8, #538) an account's local folder without its mods folder: the copy goes in all the same)
+                Environment.SetEnvironmentVariable("MPFEVER_SAFEINSTALL", null);
+                var local2 = Path.Combine(dir, "local2");
+                Directory.CreateDirectory(local2);
+                var dst2 = Path.Combine(local2, "mods", "mpfever_1");
+                bool failed2 = false;
+                try { GameInstall.InstallCopy(src, dst2, Path.Combine(local2, "mpfever_1.install")); } catch { failed2 = true; }
+                C(!failed2 && File.ReadAllText(Path.Combine(dst2, "mod.json")) == "new", "a local folder without a mods folder (#538): the mods folder made, the copy in place");
             }
             catch (Exception e) { C(false, e.Message); }
             finally { Environment.SetEnvironmentVariable("MPFEVER_SAFEINSTALL", kept); try { Directory.Delete(dir, true); } catch { } }

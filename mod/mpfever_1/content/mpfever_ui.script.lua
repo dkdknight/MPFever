@@ -295,6 +295,18 @@ local function install()
 			end
 			return O.sendCommand(cmd, cb, progress)
 		end
+		-- (0.9.8) The industry window's expansion preview (gui/entity_window/industry/industry.tl): every few seconds while the
+		-- window is open, it asks the engine for the proposal of an extension, to draw in red where the industry cannot grow. The
+		-- command builds nothing (the extension is a build of its own, see C.makesProposal), but it went to every game as an action
+		-- and its answer came back as plain data, without the proposal's native parts: the window's callback failed on
+		-- res.resultCollidingSubconstructions or proposal.toAdd_native (a few
+		-- hundred failures each) and no red area was drawn, and a mod's copy of that window (Buy Industries) failed on a nil answer.
+		-- It is answered by this game's engine, as in a single-player game. MPFEVER_EXTENDLOCAL=0: sent to every game, as before
+		if tag.name == "makeCreateIndustryExtendProposalCmd" and os.getenv("MPFEVER_EXTENDLOCAL") ~= "0" then
+			U.extendLocal = (U.extendLocal or 0) + 1
+			if U.extendLocal <= 3 then log("an industry's expansion preview answered by this game (it builds nothing)") end
+			return O.sendCommand(cmd, cb, progress)
+		end
 		-- (0.9.2) a railroad crossing's or a signal's window build (see U.winProps): refused in a session, the player told
 		-- (0.9.4: shipped with what it was made from, every game makes it again itself, see U.winShip)
 		local winMeta = nil
