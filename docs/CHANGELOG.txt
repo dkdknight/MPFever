@@ -63,6 +63,13 @@ MPFever - Changelog
     after its event and an ended one is remembered for a while (M.has with `at`), so a game whose state is a few steps behind judges as the others; the builder's own game judges
     its held build at its release and cancels it. A rent is always charged (no suspension on a balance). The host's session setting "Protect the other companies' constructions"
     (MPFEVER_BUILDGUARD=0) turns the check off; MPFEVER_SHARELOG=1 adds the diagnostic lines. tests/test_feat_share.py, tests/test_shareguard098.py.
+  - CHANGE (tests): the autotest scenarios and the diagnostic probes (about 8,800 lines: the H.<scenario> handlers and their helpers) are in mod/mpfever_1/content/mpfever_autotest.lua,
+    which the bridge loads only for the message kinds it handles (G.AUTOTEST_KINDS), with the bridge's locals it uses handed over by name: a player's game never parses it, and a message
+    the bridge does not know never loads it. tests/test_autotestmodule098.py keeps the hand-over and the list of kinds right; tools/two_games.ps1 runs two games on one PC (docs/TESTING.md)
+    and stops only what it started, puts back what it changed in the game folder and in the package, and leaves the environment of its window as it was.
+  - NEW (launcher): a join password is kept for each server (mpfever_settings.txt, protected by Windows): the next join to that address uses it when the field is left empty, the Join tab says
+    so and has "Forget"; a refused password is forgotten only when it is the kept one (a typo over a kept password leaves it). MPFEVER_KEEPJOINPW=0: nothing kept. "Check now" in the host's Hub
+    compares the games at once. NetReader.ReadLine decodes a line that arrives whole in the receive buffer without a copy. The players' README.txt and INSTALL.txt are up to date.
 
 0.9.7 - 2026-11-24: a mod's bus stop no longer crashes the host (#482), Town Transit Planner's street pieces are no longer refused (#487), and a big report keeps every action of the session (#473)
   - FIX (#482 #483, magnu and williamcolberg): the host's game stopped twice in one evening when williamcolberg placed a stop of

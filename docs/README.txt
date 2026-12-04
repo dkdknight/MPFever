@@ -1,5 +1,5 @@
 MPFever - Multiplayer for Transport Fever 3
-Version 0.9.7
+Version 0.9.8
 ===========================================
 
 MPFever lets several players play the same Transport Fever 3 world together, each one

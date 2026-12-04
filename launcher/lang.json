@@ -25975,19 +25975,6 @@
       "zh-CN": "开放，在此购买的每辆车以及在此维护的每辆车每月收取通行费 %s",
       "zh-TW": "開放，在此購買的每輛車以及在此維護的每輛車每月收取通行費 %s"
     },
-    "Maintains %d vehicle(s) of other companies.": {
-      "de": "Wartet %d Fahrzeug(e) anderer Unternehmen.",
-      "es": "Mantiene %d vehículo(s) de otras empresas.",
-      "it": "Esegue la manutenzione di %d veicolo/i di altre aziende.",
-      "nl": "Onderhoudt %d voertuig(en) van andere bedrijven.",
-      "pl": "Serwisuje %d pojazd(y) innych firm.",
-      "pt-BR": "Mantém %d veículo(s) de outras empresas.",
-      "ru": "Обслуживает транспорт других компаний: %d.",
-      "ja": "他社の車両 %d 台を整備しています。",
-      "ko": "다른 회사의 차량 %d대를 정비합니다.",
-      "zh-CN": "正在维护其他公司的 %d 辆车。",
-      "zh-TW": "正在維護其他公司的 %d 輛車。"
-    },
     "MPFever's native module could not be updated: Transport Fever 3 is still open. Close the game, then start MPFever again.": {
       "de": "Das native Modul von MPFever konnte nicht aktualisiert werden: Transport Fever 3 ist noch geöffnet. Schließe das Spiel und starte MPFever dann neu.",
       "es": "No se pudo actualizar el módulo nativo de MPFever: Transport Fever 3 sigue abierto. Cierra el juego y vuelve a iniciar MPFever.",

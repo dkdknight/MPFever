@@ -8,10 +8,14 @@
 #       -Env @{ MPFEVER_COMPANIES = 'separate'; MPFEVER_OWNERGRANT = '4' }
 #
 # - Package: a folder with MPFever.exe (a release, or launcher\bin\Release with winhttp.dll and the mod next to it).
-# - Mod: a mod folder copied into the package first (default: this repository's mod folder).
+# - Mod: a mod folder copied into the package first (default: this repository's mod folder). The package's own mod folder is put aside
+#   and back at the end, so that a real install is left as it was.
 # - Save: the savegame; it is copied into the game's save folder (SaveDir) under the name zz-two-games and removed at the end.
-# - The game folder's winhttp.dll and mpfever_path.txt are saved before and put back at the end (the package installs its own).
+# - The game folder's winhttp.dll and mpfever_path.txt are saved before and put back at the end (the package installs its own); a
+#   file that did not exist is removed again.
 # - Only one copy of the game runs per Steam account: a dedicated server or a game on the same account must be stopped first.
+# - At the end only what this script started is stopped (the launcher and its games, found by their start time): a server, a relay or
+#   a session that was already running is left alone. The environment variables it sets are put back in this window.
 param(
     [Parameter(Mandatory = $true)][string]$Package,
     [Parameter(Mandatory = $true)][string]$Save,
@@ -43,17 +47,24 @@ $exe = Join-Path $Package 'MPFever.exe'
 if (-not (Test-Path $exe)) { throw "MPFever.exe not found in $Package" }
 if (Get-Process | Where-Object { $_.Name -match 'TransportFever3' }) { throw 'A game is running: close it first (one copy per Steam account)' }
 
-# what the package changes in the game folder, saved before
+# what the package changes in the game folder and in the package, saved before
 $keep = Join-Path $env:TEMP ('mpfever-two-games-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $keep | Out-Null
-foreach ($f in 'winhttp.dll', 'mpfever_path.txt') { $src = Join-Path $GameDir $f; if (Test-Path $src) { Copy-Item $src $keep } }
+$gameFiles = 'winhttp.dll', 'mpfever_path.txt'
+$had = @{}
+foreach ($f in $gameFiles) { $src = Join-Path $GameDir $f; $had[$f] = Test-Path $src; if ($had[$f]) { Copy-Item $src $keep } }
+$modTarget = Join-Path $Package 'mod'
+$hadMod = $false
+$oldEnv = @{}
+$started = $null
+$t0 = Get-Date
 
 $saveName = 'zz-two-games'
 $savePath = Join-Path $SaveDir ($saveName + '.sav')
 try {
     if ($Mod -and (Test-Path $Mod)) {
-        Remove-Item (Join-Path $Package 'mod') -Recurse -Force -ErrorAction SilentlyContinue
-        Copy-Item $Mod (Join-Path $Package 'mod') -Recurse
+        if (Test-Path $modTarget) { Move-Item $modTarget (Join-Path $keep 'mod'); $hadMod = $true }
+        Copy-Item $Mod $modTarget -Recurse
     }
     Copy-Item $Save $savePath -Force
     $result = Join-Path $Package 'autotest_result.txt'
@@ -66,18 +77,41 @@ try {
     }
     $Env['MPFEVER_SCENARIO'] = $scen
     if (-not $Env.ContainsKey('MPFEVER_TOGETHER')) { $Env['MPFEVER_TOGETHER'] = '1' }
-    foreach ($k in $Env.Keys) { Set-Item -Path ("Env:" + $k) -Value $Env[$k] }
-    Start-Process -FilePath $exe -ArgumentList '--autotest', $saveName -WorkingDirectory $Package -WindowStyle Minimized
-    $limit = [Math]::Max($WaitMinutes, [Math]::Ceiling($KeepOpen / 60) + 10)
+    foreach ($k in $Env.Keys) { $oldEnv[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item -Path ("Env:" + $k) -Value $Env[$k] }
     $t0 = Get-Date
+    $started = Start-Process -FilePath $exe -ArgumentList '--autotest', $saveName -WorkingDirectory $Package -WindowStyle Minimized -PassThru
+    $limit = [Math]::Max($WaitMinutes, [Math]::Ceiling($KeepOpen / 60) + 10)
     while (-not (Test-Path $result) -and ((Get-Date) - $t0).TotalMinutes -lt $limit) { Start-Sleep 10 }
     Start-Sleep 5
     if (Test-Path $result) { Get-Content $result } else { Write-Output "no result within $limit minutes" }
 }
 finally {
-    Get-Process | Where-Object { $_.Name -match 'TransportFever3|MPFever' } | Stop-Process -Force -ErrorAction SilentlyContinue
+    # only what this script started: the launcher and its tree, and the games and MPFever programs that began after it
+    if ($started -and -not $started.HasExited) { try { Stop-Process -Id $started.Id -Force -ErrorAction Stop } catch { } }
+    Get-Process | Where-Object { $_.Name -match 'TransportFever3|MPFever' -and $_.StartTime -ge $t0 } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 3
+    foreach ($k in $oldEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $oldEnv[$k]); Set-Item -Path ("Env:" + $k) -Value $oldEnv[$k] -ErrorAction SilentlyContinue }
     Remove-Item $savePath -Force -ErrorAction SilentlyContinue
-    foreach ($f in 'winhttp.dll', 'mpfever_path.txt') { $b = Join-Path $keep $f; if (Test-Path $b) { Copy-Item $b (Join-Path $GameDir $f) -Force } }
-    Remove-Item $keep -Recurse -Force -ErrorAction SilentlyContinue
+    $restored = $true
+    foreach ($f in $gameFiles) {
+        $dst = Join-Path $GameDir $f
+        for ($try = 1; $try -le 5; $try++) {
+            try {
+                if ($had[$f]) { Copy-Item (Join-Path $keep $f) $dst -Force } elseif (Test-Path $dst) { Remove-Item $dst -Force }
+                break
+            }
+            catch {
+                if ($try -eq 5) { $restored = $false; Write-Warning "$dst could not be put back ($($_.Exception.Message)); the original is kept in $keep" }
+                else { Start-Sleep 3 }
+            }
+        }
+    }
+    if ($Mod -and (Test-Path $Mod)) {
+        try {
+            Remove-Item $modTarget -Recurse -Force -ErrorAction SilentlyContinue
+            if ($hadMod) { Move-Item (Join-Path $keep 'mod') $modTarget }
+        }
+        catch { $restored = $false; Write-Warning "the package's mod folder could not be put back ($($_.Exception.Message)); the original is kept in $keep" }
+    }
+    if ($restored) { Remove-Item $keep -Recurse -Force -ErrorAction SilentlyContinue }
 }

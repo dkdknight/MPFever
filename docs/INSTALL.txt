@@ -1,14 +1,15 @@
-MPFever 0.9.7 - Installation and first game
+MPFever 0.9.8 - Installation and first game
 ========================================================
 
 REQUIREMENTS (every player)
 ---------------------------
 - Windows 10 or 11 with .NET Framework 4.8 (already included in Windows 10/11).
 - Transport Fever 3 on Steam, GOG or the Epic Games Store (players of the three stores play
-  together), up to date. Every player must have the same game build and the same mods. MPFever is not made for other mods yet: mods that change the game by
-  themselves (rename lines, assign terminals...) break the synchronisation.
-- Steam running.
-- Linux: there is no Linux version of MPFever, and we cannot test on Linux. A player
+  together), up to date. Every player must have the same game build and the same mods.
+  Mods that only add content (vehicles, buildings...) usually work; a mod with a script that
+  changes the game by itself can make the games drift apart (README.md lists what is known).
+- Steam players: Steam running. (GOG and Epic players: see README.md.)
+- Linux: there is no Linux version of MPFever, and I cannot test on Linux. A player
   reports that it runs with Proton, with these Steam launch options for Transport Fever 3:
        WINEDLLOVERRIDES="winhttp=n,b" bash -c 'exec "${@/TransportFever3.exe/MPFever.exe}"' -- %command%
   with the files of the archive's MPFever folder extracted into the game's folder (next to

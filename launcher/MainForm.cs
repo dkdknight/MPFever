@@ -3557,7 +3557,7 @@ namespace MPFever
                         foreach (var r in new[] { "host", "client" })
                             HostSend(Msg.Make(scenario, hostName, "{[\"role\"]=\"" + r + "\",[\"offset\"]=" + (r == "host" ? 0 : 7) + "}"));
                         // (0.9.8) MPFEVER_SCENARIO_SECONDS: how long both games have to end the scenario (a scenario that leaves the games
-                        // open for a person to look at them, see tools	wo_games.ps1); 300 s by default, as before
+                        // open for a person to look at them, see tools\two_games.ps1); 300 s by default, as before
                         WaitUntil(() => { lock (autoDone) return (autoDone.ContainsKey("host") && autoDone.ContainsKey("client")) || ClosedGames() != ""; }, ScenarioSeconds(300));
                         lock (autoDone) foreach (var r in new[] { "host", "client" }) AutoLine(r + " scenario: " + (autoDone.ContainsKey(r) ? autoDone[r] : "TIMEOUT"));
                         if (ClosedGames() != "") break;
@@ -4074,9 +4074,10 @@ namespace MPFever
                 {
                     clientCancelled = true;
                     var text = DeniedText(d);
-                    // ((0.9.8) a password refused: the one kept for this address goes, see JoinPasswords)
-                    if (d.TryGetValue("reason", out var why) && Convert.ToString(why, CultureInfo.InvariantCulture) == "password")
-                        try { JoinPasswords.Forget(host, port); } catch { }
+																				// ((0.9.8) a password refused: the one kept for this address goes, but only when it is the one that was refused (a typo over a
+																				// kept password leaves the kept one: it was never tried), see JoinPasswords)
+																				if (d.TryGetValue("reason", out var why) && Convert.ToString(why, CultureInfo.InvariantCulture) == "password")
+																				try { var kept = JoinPasswords.Get(host, port); if (!string.IsNullOrEmpty(kept) && kept == password) JoinPasswords.Forget(host, port); } catch { }
                     deniedText = text;
                     Log.Err(text);
                     ClientStatus("denied", 0);

@@ -247,7 +247,7 @@ python tools\mksigs.py check "<path>\TransportFever3.exe"
   - `tests\test_locals.py`: every Lua file loads in the game (its 200 locals);
   - `tests\test_lang.py`: every text translated in every language;
   - `MPFever.exe --selftest`: the relay, the client, the server settings, the updates, UPnP and the redaction of reports.
-- `MPFever.exe --autotest <savegame>`: two real games on one PC, with scenarios chosen by environment variables; `tools	wo_games.ps1` wraps it and can keep both games open for a person to look at a feature. See [TESTING](docs/TESTING.md) and [RESEARCH](docs/RESEARCH.md).
+- `MPFever.exe --autotest <savegame>`: two real games on one PC, with scenarios chosen by environment variables; `tools\two_games.ps1` wraps it and can keep both games open for a person to look at a feature. See [TESTING](docs/TESTING.md) and [RESEARCH](docs/RESEARCH.md).
 
 ---
 

@@ -5474,7 +5474,9 @@ H.ownertest = function(from, p)
 				.. "', depot " .. tostring(targets.depot))
 		end, function() return true end)
 	-- the sharing system (MPFEVER_OWNERGRANT=0: the option "grants" on, nothing given; =1: the host's chief gives the client's company
-	-- the right to build on its depot (b), to manage its station and its line (m); the client accepts; its attempts then follow)
+	-- the right to build on its depot (b), to manage its station and its line (m); the client accepts; its attempts then follow;
+	-- =6: only the right b on its depot, and the client only demolishes that depot: a granted demolition and nothing forged, to see whether
+	-- using the right alone leaves the games apart)
 	local grantMode = os.getenv("MPFEVER_OWNERGRANT")
 	local F = C.feat()
 	local SH = nil
@@ -5521,7 +5523,7 @@ H.ownertest = function(from, p)
 			return #txt
 		end
 	end
-	if (grantMode == "1" or grantMode == "2" or grantMode == "4" or grantMode == "5") and SH then
+	if (grantMode == "1" or grantMode == "2" or grantMode == "4" or grantMode == "5" or grantMode == "6") and SH then
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
 		if C.ROLE == "host" and grantMode == "2" then
 			step("give the use right", function()
@@ -5560,9 +5562,11 @@ H.ownertest = function(from, p)
 						gReq("offer", { to = other.id, kind = kind, key = key, rights = grantMode == "4" and ("u" .. rights) or rights, rent = grantMode == "4" and 5000 or 0, months = grantMode == "4" and 3 or 0 })
 					end
 					give("depot", targets.depot, "b")
-					give("station", targets.station, "m")
-					give("line", targets.line, "m")
-				end, function() return activeGrants() == 3 end)
+					if grantMode ~= "6" then
+						give("station", targets.station, "m")
+						give("line", targets.line, "m")
+					end
+				end, function() return activeGrants() == (grantMode == "6" and 1 or 3) end)
 		else
 			local answered = {}
 			if grantMode == "5" then
@@ -5576,7 +5580,7 @@ H.ownertest = function(from, p)
 				for _, g in ipairs((GS() or {}).grants or {}) do
 					if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
 				end
-				local want = grantMode == "2" and #(targets.stations or {}) + 1 or (grantMode == "5" and 1 or 3)
+				local want = grantMode == "2" and #(targets.stations or {}) + 1 or ((grantMode == "5" or grantMode == "6") and 1 or 3)
 				if activeGrants() == want then note("client: the " .. want .. " rights are active"); return true end
 				return false
 			end)
@@ -5624,6 +5628,7 @@ H.ownertest = function(from, p)
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 400 then
 				note("vehicle bought at the host's private depot: vehicles " .. veh0 .. " -> " .. #R.entitiesWith("TRANSPORT_VEHICLE")); return true end end end)())
 	elseif C.ROLE == "client" and grantMode ~= "4" then
+		if grantMode ~= "6" then
 		step("sell the host's vehicle", function()
 				if not targets.veh then return note("no vehicle to try") end
 				uiRequest("makeVehicleSellCmd", { n = 1, [1] = { targets.veh } })
@@ -5648,6 +5653,7 @@ H.ownertest = function(from, p)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
 				note("station " .. tostring(targets.station) .. " " .. (targets.station and api.engine.entityExists(targets.station) and "still exists here" or "is gone here")); return true end end end)())
+		end
 		step("remove the host's depot", function()
 				if not targets.depot then return note("no depot to try") end
 				removeTry("depot", targets.depot)

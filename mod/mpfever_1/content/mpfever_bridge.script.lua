@@ -14215,7 +14215,21 @@ end
 
 -- (0.9.8) The autotest scenarios and the diagnostic probes (H.<scenario>: MPFever.exe --autotest, the determinism test...) are in
 -- mpfever_autotest.lua: a player's game never parses them. Loaded at the first message the bridge has no handler for (see the
--- loop over in.log), with the bridge's locals that code uses. Whether it was loaded; nil: not tried yet
+-- loop over in.log), with the bridge's locals that code uses. Whether it was loaded; nil: not tried yet.
+-- Only for the kinds that file handles (G.AUTOTEST_KINDS: tests/test_autotestmodule098.py keeps the list equal to its H.<kind>
+-- handlers): a message the bridge does not know (the host's "dlcoff", a dedicated server's "newworld_save", a kind of a newer MPFever)
+-- never loads it in a player's game
+G.AUTOTEST_KINDS = {}
+for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_done badui bridgestopprobe broke buildlead " ..
+	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
+	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
+	"dsplit dsplitbusy dstop extend farmdraw farmnew featstats fees fincat flockspawn gsburst housebulldoze iterclock " ..
+	"keepowner langnames leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modwait newroad " ..
+	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
+	"replayfile restale roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
+	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainsoak test_save tlphase towncross " ..
+	"trackmerge trackmergeui tradetest tramstop treeerase treeprobe treeremove treescan uiedit upgburst upgowner upgrade " ..
+	"wait waypoint wintabs " ):gmatch("%S+") do G.AUTOTEST_KINDS[n] = true end
 G.loadAutotest = function()
 	if G.autotestLoaded ~= nil then return G.autotestLoaded end
 	G.autotestLoaded = false
@@ -16663,7 +16677,7 @@ G.guiUpdateBody = function(userParams, state, guiState)
 		if kind then
 			local h = H[kind]
 			-- (0.9.8: a scenario or a probe, in mpfever_autotest.lua: loaded at the first such message, see G.loadAutotest)
-			if not h and G.autotestLoaded == nil and G.loadAutotest then
+			if not h and G.autotestLoaded == nil and G.loadAutotest and G.AUTOTEST_KINDS[kind] then
 				G.loadAutotest()
 				h = H[kind]
 			end

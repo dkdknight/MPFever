@@ -41,6 +41,8 @@ check('string.IsNullOrEmpty(option) ? JoinPasswords.Get(host, port) : option' in
 check('JoinPasswords.Remember(host, port, password)' in FORM and FORM.index('JoinPasswords.Remember(host, port, password)') > FORM.index('if (hv != Version && Environment.GetEnvironmentVariable("MPFEVER_ANYVERSION") != "1")'),
       "kept once the host let the player in (its welcome, after the version check)")
 check('== "password")' in FORM and 'JoinPasswords.Forget(host, port)' in FORM, "a password refused is forgotten")
+check('var kept = JoinPasswords.Get(host, port); if (!string.IsNullOrEmpty(kept) && kept == password) JoinPasswords.Forget(host, port);' in FORM,
+      "  but only when the password refused is the kept one (a typo over a kept password leaves it)")
 check('if (cmd == "forgetpw")' in FORM and 'request("forgetpw", addr:old(), playerName())' in MENU, "the page's « Forget » reaches MPFever.exe")
 check('ms["pwsaved"] = JoinPasswords.SavedKeys()' in FORM, "the page is told which addresses have one")
 check('SecretStore.Protect(password)' in KEEP and 'MPFEVER_KEEPJOINPW' in KEEP, "kept protected by Windows; MPFEVER_KEEPJOINPW=0 turns it off")
