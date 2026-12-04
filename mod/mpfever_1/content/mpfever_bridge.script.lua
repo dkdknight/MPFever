@@ -10228,7 +10228,15 @@ local function pollNativeEvents()
 			if G.buildLead and not paused then lead, why = G.buildLeadState() end
 			if G.buildLead and paused then why = leadLevel() > 0 and "the session is paused" or "no tool in hand" end
 			if not paused then pcall(G.leadFromBuild, lead, why) end
-			if lead then
+			-- (sharing system) this company's own build, judged as the other games will judge it at its stamp: see G.ownerSelfClick
+			local leftOut = false
+			if C.ROLE and G.myCo and G.cmode == "separate" then
+				local okL, resL = pcall(G.ownerSelfClick, id, lead and now or (paused and math.max(pausedStamp(now), edge and G.session.pauseAt or 0) or (stampFor(now) + STEP)))
+				leftOut = okL and resL == true
+			end
+			if leftOut then
+				-- (nothing to hold, announce or ship)
+			elseif lead then
 				G.natRelease[#G.natRelease + 1] = { id = id, at = now, lead = true }
 				send("nat_pending", { origin = G.me, at = now, id = id, lead = true })
 				G.leadStats.atOnce = G.leadStats.atOnce + 1
@@ -10580,26 +10588,6 @@ G.sameSpotSay = function(origin)
 		"%s's build was cancelled: another player built at the same place at the same moment. Please make it again.", tostring(origin)))
 end
 G.restaleBody = function(r, at)
-	-- (sharing system) a held build that this company has no right to make, as the others will judge it at its stamp
-	if type(r.copy) == "table" and not r.fn and G.ownerSelf then
-		local okO, whyO = pcall(G.ownerSelf, r.copy, at)
-		if okO and whyO then
-			if G.failidOn() then
-				nativeCtl("failid " .. r.id)
-				nativeCtl("releaseid " .. r.id)
-				O.sendCommand(O.event("mpfever", "mpfever", "nop", {}))
-			else
-				nativeCtl("dropid " .. r.id)
-			end
-			local seqO = G.pt.of[G.ptKey(G.me, r.id)]
-			send("nat_cancel", { origin = G.me, id = r.id, pseq = seqO })
-			if r.paused and seqO then G.ptDone(seqO) end
-			log("native build " .. tostring(r.id) .. " left out here and on every game: " .. whyO)
-			G.coSay(C.Tf("Votre construction a été annulée : vous n'avez plus le droit d'intervenir sur la construction d'une autre entreprise.", "Your build was cancelled: you no longer have the right to build on another company's construction."))
-			if r.cb then G.waits[#G.waits + 1] = { at = G.frames + 1, fn = function() pcall(r.cb, nil, false) end } end
-			return true
-		end
-	end
 	-- (MPFEVER_RESTALELOG=1, tests: why a held build is or is not replayed here)
 	if os.getenv("MPFEVER_RESTALELOG") == "1" then
 		log("restale check " .. tostring(r.id) .. ": copy " .. tostring(r.copy ~= nil) .. ", t0 " .. tostring(r.t0) .. ", at " .. tostring(at)
@@ -11153,12 +11141,33 @@ function G.ownerSkip(a)
 	return true
 end
 
--- The builder's own game judges its held build as the others will judge it, at the build's own stamp: a right taken back between the click
--- and the build is a clean refusal here too (the build is not made, its player is told), not a build only this game has, which the others
--- refuse and a resynchronisation then undoes. Called at the release of a held build (G.restaleBody).
+-- The builder's own game judges its build as the others will judge it, at the build's own stamp: a right that is not there (yet, or
+-- any more) is a clean refusal here too (the build is not made, its player is told), not a build only this game has, which the others
+-- refuse and a resynchronisation then undoes. Made at the click, on the tool's copy of the build (the held build and the one released at
+-- once, BUILDLEAD, alike: G.ownerSelfClick).
 G.ownerSelf = function(copy, at)
 	if not (G.myCo and type(copy) == "table") then return nil end
 	return SIM.buildGuardWhy(G.myCo, copy, at, nil)
+end
+-- true when the build the DLL reports (its id) was left out: the DLL drops it (or the engine refuses the tool's command, as for a held
+-- build left out by G.restale), nothing is announced to the other games, the player is told
+G.ownerSelfClick = function(id, at)
+	local t = G.toolCopy
+	if not (t and type(t.compact) == "table" and G.frames - t.frame <= ((t.at == "prepare" or t.at == "create") and 120 or 5)) then return false end
+	local okO, whyO = pcall(G.ownerSelf, t.compact, at)
+	if not (okO and whyO) then return false end
+	if G.failidOn() then
+		nativeCtl("failid " .. id)
+		nativeCtl("releaseid " .. id)
+		O.sendCommand(O.event("mpfever", "mpfever", "nop", {}))
+	else
+		nativeCtl("dropid " .. id)
+	end
+	G.toolCopy = nil
+	log("native build " .. tostring(id) .. " left out here before it was sent: " .. whyO)
+	G.coSay(C.Tf("Votre construction a Ã©tÃ© annulÃ©e : vous n'avez pas (ou plus) le droit d'intervenir sur la construction d'une autre entreprise.",
+		"Your build was cancelled: you have no right (yet, or any more) to build on another company's construction."))
+	return true
 end
 
 G.BROKEN_HOLD = 45

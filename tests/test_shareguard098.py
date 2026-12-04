@@ -1,5 +1,5 @@
 """The build guard of the sharing system, on the bridge's side (0.9.8): SIM.shareCheck, SIM.buildGuardWhy, G.ownerSkip, the guard of
-executeActionOnce and the builder's own check at the release of a held build (G.ownerSelf in G.restaleBody).
+executeActionOnce and the builder's own check at the click (G.ownerSelf, G.ownerSelfClick).
 
 The functions are taken from the real bridge file and run through lupa (Lua 5.2) with the real share module and small mocks. Cases:
   - a build that demolishes another company's construction is refused, naming the owner; with the right "b" it passes, but not when
@@ -10,7 +10,7 @@ The functions are taken from the real bridge file and run through lupa (Lua 5.2)
   - MPFEVER_BUILDGUARD=0 (the host's session setting) and MPFEVER_NOOWNERGUARD=1: no check; the per-game switch MPFEVER_NOBUILDGUARD is gone;
   - the diagnostic lines of the check only with MPFEVER_SHARELOG=1;
   - the replay of a native build (G.ownerSkip) and the script path (executeActionOnce) use the same function, with the build's stamp; the
-    builder's own game checks at the release of its held build and cancels it (G.ownerSelf);
+    builder's own game checks its build at the click, held or released at once, and cancels it (G.ownerSelfClick);
   - the old "Other companies" combo of the station and depot windows stays while the option "grants" is off.
 Needs lupa (pip install lupa). Run: python tests/test_shareguard098.py
 """
@@ -57,6 +57,7 @@ shareCheck = block(bridge, "SIM.shareCheck = function(fn, i, e, actor, owner, re
 buildGuard = block(bridge, "SIM.buildGuardWhy = function(co, prop, at, bind)")
 ownerSkip = block(bridge, "function G.ownerSkip(a)")
 ownerSelf = block(bridge, "G.ownerSelf = function(copy, at)")
+ownerSelfClick = block(bridge, "G.ownerSelfClick = function(id, at)")
 
 SETUP = r"""
 ENV = {}
@@ -64,7 +65,11 @@ os = { getenv = function(k) return ENV[k] end, clock = function() return 0 end }
 LOGS = {}
 function log(s) LOGS[#LOGS + 1] = s end
 SIM = {}
-G = { bind = {}, myCo = 2 }
+G = { bind = {}, myCo = 2, frames = 110, failidOn = function() return false end }
+NATIVE, SAY = {}, {}
+function nativeCtl(s) NATIVE[#NATIVE + 1] = s end
+O = { event = function() return {} end, sendCommand = function() NATIVE[#NATIVE + 1] = "nop" end }
+G.coSay = function(t) SAY[#SAY + 1] = t end
 OWNER = { [701] = 1, [702] = 2 }                 -- construction -> owner company
 R = { CO = { mode = "separate" }, ownerOf = function(e) return OWNER[e] end, resolve = function(x, b) return x.__ref end }
 CO = { idOfEntity = function(reg, p) return p end, find = function(reg, id) return { name = "Co" .. id } end }
@@ -72,14 +77,14 @@ api = { engine = { getComponent = function(e, c) if OWNER[e] then return {} end 
 -- the options host: "grants" is on in the state's options
 F = { on = function(o, id) return type(o) == "table" and o[id] == true end, parse = function(t) return { grants = t:find("grants=1", 1, true) ~= nil } end,
       load = function() end, byId = {} }
-C = { feat = function() return F end, eco = function() return {} end }
+C = { feat = function() return F end, eco = function() return {} end, Tf = function(fr, en) return en end }
 F.byId.share = M
 M.rt.describe = function(env, e) if OWNER[e] == 1 then return "depot", "D:truck@9,9" end return nil end
 M.rt.lots = function() return {} end
 ST = { opts = { grants = true }, feat = { share = { grants = {}, gone = {} } } }
 SIM.stGui = ST
 """
-GUARD = shareCheck + buildGuard + ownerSkip + ownerSelf
+GUARD = shareCheck + buildGuard + ownerSkip + ownerSelf + ownerSelfClick
 
 L = lua52.LuaRuntime(unpack_returned_tuples=True)
 M = L.execute(share)
@@ -170,9 +175,27 @@ src_guard = block(bridge, "	-- companies mode, builds (sharing system, docs/SHAR
 check("the script path (executeActionOnce) asks SIM.buildGuardWhy with the build's stamp and its references",
       "SIM.buildGuardWhy(a.co, a.args[1], a.at, bind)" in src_guard and 'a.fn == "makeWorldBuildProposalCmd"' in src_guard)
 check("the vehicle guard's own check has the stamp too", "SIM.shareCheck(a.fn, i, e, a.co, owner, nil, a.at)" in bridge)
-rb = bridge[bridge.index("G.restaleBody = function(r, at)"):][:3000]
-check("the release of a held build: the builder's check comes first, cancels it on every game and tells its player",
-      "pcall(G.ownerSelf, r.copy, at)" in rb and 'send("nat_cancel"' in rb and "G.coSay(" in rb and rb.index("pcall(G.ownerSelf") < rb.index("local v2 = G.restaleV2()"))
+def click(copy="{ toRemove = { 701 }, toAdd = {} }", frames=110, failid="false", grant_code=None):
+    if grant_code:
+        run(grant_code)
+    return run("NATIVE, SAY = {}, {}; G.frames = %d; G.failidOn = function() return %s end; G.toolCopy = { frame = 100, at = 'create', compact = %s }; "
+               "return G.ownerSelfClick(7, 10000)" % (frames, failid, copy))
+
+
+run("ST.feat.share.grants = {}; ST.feat.share.gone = {}")
+check("G.ownerSelfClick: a build without the right is left out: dropped by the DLL, not kept, its player told",
+      click() is True and run("return table.concat(NATIVE, ',')") == "dropid 7" and run("return G.toolCopy") is None and run("return #SAY") == 1)
+check("  with the engine refusing the tool's command (failid): the held build is failed and released",
+      click(failid="true") is True and run("return table.concat(NATIVE, ',')") == "failid 7,releaseid 7,nop")
+check("  with the right: nothing is done", click(grant_code=grant("b")) is False and run("return #NATIVE") == 0 and run("return #SAY") == 0)
+check("  a copy too old to be this build's: not judged", click(frames=400, grant_code="ST.feat.share.grants = {}") is False and run("return #NATIVE") == 0)
+check("  a build that does not touch another company's construction: nothing", click(copy="{ toRemove = { 702 }, toAdd = {} }") is False)
+cl = bridge[bridge.index("local okL, resL = pcall(G.ownerSelfClick, id,"):][:900]
+check("the click asks it, for the held build and the one released at once, before anything is announced",
+      "leftOut" in cl and cl.index("pcall(G.ownerSelfClick") < cl.index("elseif lead then")
+      and bridge.index("pcall(G.ownerSelfClick, id,") < bridge.index('send("nat_pending", { origin = G.me, at = now, id = id, lead = true })'))
+check("the release of a held build asks nothing more (G.restale is not the place: a build released at once never goes through it)",
+      "G.ownerSelf" not in bridge[bridge.index("G.restaleBody = function(r, at)"):][:600])
 check("MPFEVER_NOBUILDGUARD is read nowhere", "NOBUILDGUARD" not in bridge)
 
 print("the stations' and depots' combo while the option is off")
