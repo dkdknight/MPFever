@@ -377,6 +377,8 @@ namespace MPFever
         volatile bool resyncDropping;   // from the host's save to the end of the loads: actions are not relayed
         double lastActRelayed;   // when the last action was relayed (the checks of a paused session wait for quiet)
         string joinedAddr;   // the host this menu joined (a second request for it is ignored)
+        /// <summary>(0.9.8, #557) the host to join again once the game has started again (see RestartForNewMods), else null</summary>
+        volatile string restartJoin;
         volatile bool detRunning;
 
         // ---- determinism test
@@ -1721,6 +1723,14 @@ namespace MPFever
             };
             menuGame.Exited += () =>
             {
+                // (0.9.8, #557) closed by MPFever to start again with the mods installed while it ran: started again, the host joined again
+                var again = restartJoin;
+                if (again != null)
+                {
+                    restartJoin = null;
+                    try { BeginInvoke((Action)(() => RelaunchAndJoin(again))); } catch { }
+                    return;
+                }
                 // ((0.7.5) with its exit code, and whether another game shared its log)
                 var g = menuGame;
                 string code = g?.ExitCode == null ? "?" : (g.ExitCode.Value < 0 || g.ExitCode.Value > 0xFFFF ? "0x" + g.ExitCode.Value.ToString("X8") : g.ExitCode.Value.ToString());
@@ -1753,6 +1763,55 @@ namespace MPFever
         /// <summary>(0.8.4, #254) The game closed with code 53 less than 30 s after its start: SteamAPI_Init failed (Steam not running,
         /// or Steam and the game with different rights). A game closed later with 53 is not explained this way.</summary>
         internal static bool SteamUnreachableExit(int? code, TimeSpan lived) => code == 53 && lived < TimeSpan.FromSeconds(30);
+
+        /// <summary>(0.9.8, #557) What a player does about the mods of the host's game installed while its own game ran (Mods.Restart:
+        /// the game's Mod Hub downloaded them during the join review): "restart" (all the others are fine: MPFever restarts the game
+        /// and joins again), "" (nothing to restart, or something else to fix first: missing, another version, incompatible).</summary>
+        internal static string NewModsAction(Mods.Check c, bool on)
+        {
+            if (!on || c == null || c.Restart.Count == 0) return "";
+            if (c.Missing.Count > 0 || c.Differs.Count > 0 || c.Bad.Count > 0) return "";
+            return "restart";
+        }
+
+        /// <summary>(0.9.8, #557: JanBl's game stopped loading the host's game, a mod's rendering program not found: the game's Mod Hub
+        /// had installed it while the game ran, see Mods.NoteLaunch) A player about to see or load the host's game while some of its
+        /// mods were installed after this game started: the session ends, the game is closed and started again, and the same host
+        /// is joined again. True when that is under way (nothing else to do now). MPFEVER_NEWMODRESTART=0: as before</summary>
+        bool RestartForNewMods(string where)
+        {
+            if (!menuMode || ServerMode || autotest || hostGame != null || menuGame == null || menuGame.InGame) return false;
+            if (restartJoin != null) return true;
+            var addr = joinedAddr;
+            if (string.IsNullOrEmpty(addr) || string.IsNullOrEmpty(lobbyMods)) return false;
+            Mods.Check c;
+            try { c = Mods.Compare(lobbyMods, false); } catch { return false; }
+            if (NewModsAction(c, Mods.NewModRestartOn()) != "restart") return false;
+            restartJoin = addr;
+            var text = F("Mods installés pendant que le jeu tournait ({0}) : le jeu ne les a pas encore entièrement (il les lit à son démarrage). MPFever redémarre le jeu, puis rejoint la partie.",
+                "Mods installed while the game was running ({0}): the game does not have all of them yet (it reads them when it starts). MPFever restarts the game, then joins again.",
+                string.Join(", ", c.Restart));
+            Log.Warn(text + " (" + where + ")");
+            menuPhase = "connecting"; menuText = text; MenuStatus();
+            new Thread(() =>
+            {
+                EndSession(T("=== Redémarrage du jeu pour les mods installés : fin de la session ===", "=== The game restarts for the mods installed: the session ends ==="));
+                menuPhase = "connecting"; menuText = text; MenuStatus();
+                Thread.Sleep(1500);
+                try { menuGame.Kill(); } catch { restartJoin = null; }
+            }) { IsBackground = true, Name = "New mods restart" }.Start();
+            return true;
+        }
+
+        /// <summary>(0.9.8, #557) the game started again after RestartForNewMods, and the host joined again</summary>
+        void RelaunchAndJoin(string addr)
+        {
+            Log.W(T("Le jeu redémarre avec les mods installés.", "The game starts again with the mods installed."));
+            try { Reporter.KeepGameLog(menuGame.Dir); } catch { }
+            gameStartedAt = DateTime.Now;
+            menuGame.Launch(gameDir);
+            new Thread(() => { Thread.Sleep(1000); OnMenuRequest("join", addr, menuGame.Name); }) { IsBackground = true, Name = "Join again" }.Start();
+        }
 
         /// <summary>The native module of this game holds the tools' builds no more (native_ctl.txt "enable 0"): the mod of a session
         /// turned it on, and nobody releases them once the session is over (a savegame loaded afterwards: no build went through).</summary>
@@ -1880,6 +1939,8 @@ namespace MPFever
             try { if (Environment.GetEnvironmentVariable("MPFEVER_MODRISKLOBBY") != "0") riskyLobby = string.Join(",", Mods.RiskyPlan(mods)); } catch { }
             try { client?.Send(Msg.Make("modcheck", name, "{[\"differs\"]=" + LuaLit.Quote(string.Join(", ", c.Differs)) + ",[\"nohub\"]=" + LuaLit.Quote(string.Join(",", noHub)) + ",[\"risky\"]=" + LuaLit.Quote(riskyLobby) + "}")); } catch { }
             MenuStatus();
+            // (0.9.8, #557) mods of the host's game installed while this game ran, nothing else to fix: restarted at once
+            if (c.Restart.Count > 0) RestartForNewMods("lobby");
         }
 
         string lastHostDlcs = null;
@@ -1908,7 +1969,7 @@ namespace MPFever
         bool JoinReviewClear()
         {
             var c = modCheck;
-            bool mods = c == null || (c.Missing.Count == 0 && c.Differs.Count == 0 && c.Bad.Count == 0);
+            bool mods = c == null || (c.Missing.Count == 0 && c.Differs.Count == 0 && c.Bad.Count == 0 && c.Restart.Count == 0);
             // (0.7.10, a regression of 0.7.8) different DLCs open the join review again: 0.7.8 dropped the "different DLCs"
             // warning (an unused DLC does nothing, a used one is switched off for the session), and the review, which opened on
             // that warning, no longer showed for most players (the host's DLCs rarely are every player's). MPFEVER_REVIEWDLC=0:
@@ -2792,6 +2853,8 @@ namespace MPFever
                 // (0.7.0) « Join the game » of the join review: the host sends its game now
                 var go = reviewSend;
                 if (go == null) return;
+                // (0.9.8, #557: the review's Mod Hub may have installed some of the host's mods meanwhile)
+                if (RestartForNewMods("join")) return;
                 Log.W(T("Vous rejoignez la partie : l'hôte envoie sa partie.", "You join the game: the host sends its game."));
                 menuPhase = "connected"; menuText = T("Vous rejoignez la partie : l'hôte envoie sa partie...", "You join the game: the host sends its game...");
                 go();
@@ -6362,6 +6425,8 @@ namespace MPFever
         /// it is not loaded and the session ends.</summary>
         bool StopIfModsDiffer(GameLink game)
         {
+            // (0.9.8, #557) the host's game received: not loaded by a game that started before some of its mods were installed
+            if (menuMode && !game.InGame && RestartForNewMods("load")) return true;
             if (!(menuMode && !game.InGame && modCheck != null && modCheck.Differs.Count > 0)) return false;
             var text = F("Ces mods ne sont pas dans la même version que chez l'hôte ({0}) : {1}. Mettez-les à jour (mod.io ou Steam Workshop) pour avoir la même version que l'hôte, puis rejoignez à nouveau.",
                 "These mods are not the same version as the host's ({0}): {1}. Update them (mod.io or Steam Workshop) to have the host's version, then join again.", modCheck.Differs.Count, string.Join(", ", modCheck.Differs));

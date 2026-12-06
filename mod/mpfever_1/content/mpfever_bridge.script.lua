@@ -5799,6 +5799,22 @@ G.staleDrop = function(kind, p, before)
 	if p.paused and type(G.pt) == "table" and type(G.pt.skip) == "table" then
 		local seq = p.pseq
 		if seq == nil and type(G.pt.of) == "table" and G.ptKey then seq = G.pt.of[G.ptKey(p.origin, p.natId or p.id)] end
+		-- (0.9.8, #562: Pascal joined Pierre's paused game. The save had Pierre's paused actions 384-401 (a mod's events); they were
+		-- left out here, but their turns, keyed "a<oseq>@<time>" (G.actTurnId), not by the action's id, and announced by the host
+		-- only after each action (nat_ticket after act in in.log), were never passed over: Pascal's game waited 30 s for each of
+		-- turns 382-386 ("never applied here in 30 s: skipped"), minutes of a frozen game.) An action's turn is looked up by its
+		-- turn key too, and the keys of what was left out are kept: a turn announced later for one of them is passed over at once
+		-- (G.ptTicket). MPFEVER_STALETURNS=0: as before
+		local keys = nil
+		if G.staleTurnsOn and G.staleTurnsOn() and G.ptKey then
+			keys = { G.ptKey(p.origin, p.natId or p.id) }
+			if p.oseq ~= nil and G.actTurnId then keys[#keys + 1] = G.ptKey(p.origin, G.actTurnId(p)) end
+			if seq == nil and type(G.pt.of) == "table" then
+				for _, k in ipairs(keys) do if seq == nil then seq = G.pt.of[k] end end
+			end
+			G.pt.stale = G.pt.stale or {}
+			for _, k in ipairs(keys) do G.pt.stale[k] = true end
+		end
 		if type(seq) == "number" and seq > (G.pt.done or 0) then G.pt.skip[seq] = true end
 	end
 	G.staleDropped = (G.staleDropped or 0) + 1
@@ -9966,11 +9982,17 @@ G.pauseEdge = function(now, stamp)
 	return G.pauseEdgeOn and G.ptOn and p ~= nil and now < p and stamp >= p
 end
 G.ptKey = function(origin, id) return tostring(origin) .. ":" .. tostring(id) end
+G.staleTurnsOn = function() return os.getenv("MPFEVER_STALETURNS") ~= "0" end
 G.ptTicket = function(origin, id, seq)
 	-- (the first turn this game hears of: the ones before it were made before this game was loaded)
 	if not G.pt.seen then G.pt.seen = true; if G.pt.done < seq - 1 then G.pt.done = seq - 1 end end
 	G.pt.of[G.ptKey(origin, id)] = seq
 	if seq >= G.pt.next then G.pt.next = seq + 1 end
+	-- (0.9.8, #562, see G.staleDrop: the turn of an action this game left out after its load, the savegame has it)
+	if G.pt.stale and G.pt.stale[G.ptKey(origin, id)] and seq > G.pt.done and not G.pt.skip[seq] then
+		G.pt.skip[seq] = true
+		log("paused build " .. G.ptKey(origin, id) .. ": turn " .. seq .. " of an action the savegame loaded has already: not waited for")
+	end
 	-- (0.8.17, see G.ptStray: its build already applied here as an ordinary one)
 	if G.ptStrayOn() and G.pt.applied and G.pt.applied[G.ptKey(origin, id)] and seq > G.pt.done then
 		G.pt.skip[seq] = true

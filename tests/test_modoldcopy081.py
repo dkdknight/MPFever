@@ -69,7 +69,7 @@ cm = cm[:cm.index('else if (cmd == "modpersonal"')]
 check("Mods.MoveLocalCopy(id)" in cm and 'MPFEVER_MODOLDCOPY") == "0"' in cm and "SetHostMods(hm" in cm, "the menu's command modoldcopy moves it and compares again")
 check("fix = f[11]" in menu, "menu: the 11th field read")
 check('request("modoldcopy", id, playerName())' in menu and 'm.state == "differs" and m.fix ~= "" and not isHost' in menu, "menu: « Move the old copy out » for a player")
-check('elseif m.here == "restart" then m.state = "restart"' in menu and 'm.state == "restart" or m.state == "bad") and 1' in menu, "menu: restart listed among the mods to fix")
+check('elseif m.here == "restart" then m.state = "restart"' in menu and 'm.state == "restart" or m.state == "restartnew" or m.state == "bad") and 1' in menu, "menu: restart listed among the mods to fix")
 check("ok &= RunOldCopy081();" in st, "the launcher's self-test runs MoveOut and Stamp")
 
 print(f"\n{len(fails)} failure(s)" if fails else "\nall passed")
