@@ -100,8 +100,29 @@ namespace MPFever
             ok &= RunSpeedAt090();
             ok &= RunHashAdapt0817();
             ok &= RunSessionDisk094();
+            ok &= RunLoadSplit098();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.8, #502) The loads made other worlds: the players' own personal mods ("add" lines) are what a plan without adds
+        /// leaves out, the host's left-out ones stay; the warning names each game's personal mods and says whether some were added.</summary>
+        static bool RunLoadSplit098()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.8 loads apart (#502): " + what); ok &= c; }
+            // Niklas's plan of report #502: nine mods of his own added
+            string niklas = "add\tauto_signals_1\nadd\tbobdike_achievements_unbound\nadd\tzhenya_doubleclick_to_edit\n";
+            C(MainForm.PlanWithoutAdds(niklas) == "", "Niklas's plan without his own mods: nothing added any more");
+            string mixed = "drop\tauto_line_namer_1\nadd\tmine_1\n";
+            C(MainForm.PlanWithoutAdds(mixed) == "drop\tauto_line_namer_1\n", "  a host's personal mod left out stays left out");
+            C(MainForm.PlanWithoutAdds("") == "" && MainForm.PlanWithoutAdds(null) == "", "  an empty plan stays empty");
+            var mods = new Dictionary<string, string> { ["lulei"] = "none", ["Niklas"] = "+auto_signals_1,+bobdike_achievements_unbound" };
+            string text = MainForm.LoadSplitText(new List<string> { "lulei", "Niklas" }, mods, out bool adds);
+            C(adds && text.Contains("Niklas (+auto_signals_1,+bobdike_achievements_unbound)") && !text.Contains("lulei ("), "the warning names Niklas's added mods, not the host");
+            MainForm.LoadSplitText(new List<string> { "Sascha", "david" }, new Dictionary<string, string> { ["Sascha"] = "-auto_line_namer_1" }, out bool adds2);
+            C(!adds2, "  a game with a mod left out only: no own mods to leave out");
+            return ok;
         }
 
         /// <summary>(0.9.4, #455, SessionDisk) A full disk: the failure recognised; over a real relay, a handler that fails on a full
