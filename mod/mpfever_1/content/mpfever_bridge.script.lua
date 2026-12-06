@@ -6345,6 +6345,48 @@ local function removalPlan(margs)
 	return list
 end
 
+-- (0.9.8, #542, also #373 and #382's crash) A removal, in a pause, of street pieces another player built in that same pause: Holzi
+-- built a street at t=70370600 (Holzi#1:155, two new nodes, one segment) and took it away 19 s later, the game still paused
+-- (Holzi#1:156). Samu's game replayed the removal with the engine's own segment removal (makeSegmentsRemoveProposal) and closed at
+-- once: the game's street workers (Main Pool) asked for a component of the two removed nodes ("Engine.h:323
+-- GetComponentDataIndex", entities 75729 and 76642, the nodes of 155). #373 (steamuser#1:115 then :116, node 42880) the same; the
+-- builder's own game, which took them away with its tool's proposal, did not close, and thousands of paused removals of older
+-- streets in the reports were replayed the engine's way without harm. Such a removal is now replayed with the tool's own proposal,
+-- as the builder's game made it. Kept here: the places of the nodes the paused builds handed to the engine at this game time
+-- added (a later time, or a build that is not paused, starts again). MPFEVER_PAUSENEWREMOVE=0: the engine's removal, as before
+G.pauseNew = nil
+G.pauseNewNote = function(a)
+	if os.getenv("MPFEVER_PAUSENEWREMOVE") == "0" or type(a) ~= "table" or not a.paused or type(a.at) ~= "number" then return end
+	local m = type(a.args) == "table" and a.args[1] or nil
+	local st = type(m) == "table" and m.proposal or nil
+	if type(st) ~= "table" then return end
+	if not (G.pauseNew and G.pauseNew.at == a.at) then G.pauseNew = { at = a.at, pos = {} } end
+	for _, nd in ipairs(st.addedNodes or {}) do
+		local q = type(nd) == "table" and type(nd.comp) == "table" and nd.comp.position or nil
+		if type(q) == "table" and type(q.x) == "number" and type(q.y) == "number" then
+			G.pauseNew.pos[#G.pauseNew.pos + 1] = { x = q.x, y = q.y, z = type(q.z) == "number" and q.z or 0 }
+		end
+	end
+end
+-- true when the paused removal a takes away a node a paused build of this same game time added (within 5 cm)
+G.pauseNewHit = function(a, probe)
+	if os.getenv("MPFEVER_PAUSENEWREMOVE") == "0" or type(a) ~= "table" or not a.paused then return false end
+	local pn = G.pauseNew
+	if not (pn and pn.at == a.at and #pn.pos > 0) then return false end
+	local st = probe and probe[1] and probe[1].proposal
+	if type(st) ~= "table" then return false end
+	for _, nd in ipairs(st.removedNodes or {}) do
+		local q = type(nd) == "table" and type(nd.comp) == "table" and nd.comp.position or nil
+		if type(q) == "table" and type(q.x) == "number" and type(q.y) == "number" then
+			for _, p in ipairs(pn.pos) do
+				local dx, dy, dz = q.x - p.x, q.y - p.y, (type(q.z) == "number" and q.z or 0) - p.z
+				if dx * dx + dy * dy + dz * dz < 0.0025 then return true end
+			end
+		end
+	end
+	return false
+end
+
 -- (0.8.4, issue #221) A removal of tracks the tool joined again (segments removed, and the pieces left re-joined into new ones,
 -- every new one a track): replayed by the engine's own removal, the ground was put back otherwise than on the builder's game (LPEM
 -- bulldozed 20 tracks with signals, -5 +1 segments: terrain alignment removed 141.750 there, 99.417 on ls_pa's game, a
@@ -8858,6 +8900,10 @@ local function replayNative(a, formIndex)
 				log("NATIVE REPLAY " .. tostring(a.uid) .. ": a removal of tracks or streets the tool joined again (signals included): native street proposal")
 				return replayNativeStreet(a)
 			end
+			if removal0 and G.pauseNewHit(a, probe) then
+				log("NATIVE REPLAY " .. tostring(a.uid) .. ": a paused removal (stops included) of street pieces built in this same pause: native street proposal (#542)")
+				return replayNativeStreet(a)
+			end
 			if removal0 then
 				return engineReplay(a, "removal (stops included) of " .. table.concat(removal0, ","), function()
 					return api.engine.util.proposal.makeSegmentsRemoveProposal(removal0)
@@ -8948,6 +8994,10 @@ local function replayNative(a, formIndex)
 		local removal = (#missing == 0) and removalPlan(probe) or nil
 		if removal and G.trackMergeNative(probe) then
 			log("NATIVE REPLAY " .. tostring(a.uid) .. ": a removal of tracks or streets the tool joined again: native street proposal")
+			return replayNativeStreet(a)
+		end
+		if removal and G.pauseNewHit(a, probe) then
+			log("NATIVE REPLAY " .. tostring(a.uid) .. ": a paused removal of street pieces built in this same pause: native street proposal (#542)")
 			return replayNativeStreet(a)
 		end
 		if removal then
@@ -11877,6 +11927,8 @@ local function runNativeReplays()
 				G.aheadLocked = true
 			end
 			nativeArrived(a)
+			-- (0.9.8, #542: the nodes a paused build adds, see G.pauseNewHit)
+			if a.paused then pcall(G.pauseNewNote, a) end
 			-- (0.7.3: built here from its copy shipped at the click, see G.prePost and G.preCancelled)
 			if a.pre then G.preUsed[tostring(a.uid)] = { sig = a.preSig, t = os.clock(), origin = a.origin, at = a.at } end
 			-- (0.6: to the game options' modules that keep a copy of the players' builds, before the replay translates its references,

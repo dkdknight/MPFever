@@ -1201,10 +1201,14 @@ function C.removeOnce(m, gone)
 	local rm, ks = m[key], {}
 	for k in pairs(rm) do if type(k) == "number" then ks[#ks + 1] = k end end
 	table.sort(ks)
+	-- ((0.9.8, #521) and a construction the build itself lists twice, once kept: the engine stops on it the same way, see
+	-- R.translateIn. MPFEVER_CONREFONCE=0: as before)
+	local here = os.getenv("MPFEVER_CONREFONCE") ~= "0" and {} or nil
 	local keep, n = {}, 0
 	for _, k in ipairs(ks) do
 		local e = rm[k]
-		if type(e) == "number" and gone[e] then n = n + 1 else keep[#keep + 1] = e end
+		if type(e) == "number" and (gone[e] or (here and here[e])) then n = n + 1 else keep[#keep + 1] = e end
+		if here and type(e) == "number" then here[e] = true end
 	end
 	if n == 0 then return 0, true end
 	local function full(t) return type(t) == "table" and next(t) ~= nil end
