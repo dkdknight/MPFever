@@ -7603,6 +7603,32 @@ local function tick(pendingState)
 		local oko, erro = pcall(installOwnerLine, U.react, U.builtin)
 		if not oko then log("companies: owner line not installed: " .. tostring(erro)) end
 	end
+	-- (autotest extendpreview, 0.9.8) the industry window's expansion preview asked for these constructions, as the window asks for
+	-- it (gui/entity_window/industry/industry.tl: through api.cmd.sendCommand, with its callback): what the answer was
+	if U.extendTestOn == nil then U.extendTestOn = os.getenv("MPFEVER_SCENARIO") ~= nil end
+	if U.extendTestOn and (U.extendTestAt == nil or os.clock() - U.extendTestAt > 1) then
+		U.extendTestAt = os.clock()
+		local f = C.IO.open(C.DIR .. C.BS .. "ui_extendtest.txt", "rb")
+		if f then
+			local txt = f:read("*a") or ""
+			f:close()
+			if txt:find("%d") then
+				local fw = C.IO.open(C.DIR .. C.BS .. "ui_extendtest.txt", "wb")
+				if fw then fw:close() end
+				for con in txt:gmatch("%d+") do
+					local c = tonumber(con)
+					local okx, errx = pcall(function()
+						api.cmd.sendCommand(api.cmd.makeCreateIndustryExtendProposalCmd(c, 0, 1), function(res, success)
+							local n = nil
+							pcall(function() n = #res.resultCollidingSubconstructions end)
+							log("autotest extendpreview: construction " .. c .. " answered, success " .. tostring(success) .. ", colliding " .. tostring(n))
+						end)
+					end)
+					if not okx then log("autotest extendpreview: construction " .. c .. " failed: " .. tostring(errx):sub(1, 160)) end
+				end
+			end
+		end
+	end
 	-- (autotest) the window maker asked for an entity: what the owner line would show
 	if U.ownerInstalled and (U.selfTestAt == nil or os.clock() - U.selfTestAt > 1) then
 		U.selfTestAt = os.clock()

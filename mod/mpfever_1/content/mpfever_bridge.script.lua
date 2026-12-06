@@ -16790,6 +16790,39 @@ H.buy = function(from, p)
 	end
 end
 
+-- (0.9.8) Industry window's expansion preview (MPFEVER_SCENARIO=extendpreview, PR #546 MPFEVER_EXTENDLOCAL): this game's interface
+-- asks for the extension proposal of MPFEVER_EXTEND_N (4) industries the way the industry window does (api.cmd.sendCommand with its
+-- callback, through MPFever's hook: with EXTENDLOCAL answered by this game only). ui_mod.log says each answer ("autotest
+-- extendpreview"). Run it by both games, then a soak, with MPFEVER_RINGDUMPAT: the free-id queues of both games must stay alike
+-- (the preview may make no entity on one game alone) and the sync checks in sync
+H.extendpreview = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local cons, had = {}, {}
+	for _, e in ipairs(R.entitiesWith("INDUSTRY")) do
+		pcall(function()
+			local c = api.engine.getComponent(e, api.type.ComponentType.INDUSTRY).construction
+			pcall(function()
+				local top = api.engine.system.streetConnectorSystem.getConstructionEntityForSubconstruction(c)
+				if type(top) == "number" and top >= 0 then c = top end
+			end)
+			if type(c) == "number" and c >= 0 and not had[c] then had[c] = true; cons[#cons + 1] = c end
+		end)
+	end
+	table.sort(cons)
+	local want = math.min(#cons, tonumber(os.getenv("MPFEVER_EXTEND_N") or "") or 4)
+	local list = {}
+	for k = 1, want do list[k] = tostring(cons[k]) end
+	local f = C.IO.open(C.DIR .. BS .. "ui_extendtest.txt", "wb")
+	if f then f:write(table.concat(list, " ")); f:close() end
+	AUTO.results[1] = want .. " expansion preview(s) asked by " .. tostring(C.ROLE) .. "'s interface at t=" .. tostring(gameTime())
+		.. " (EXTENDLOCAL=" .. tostring(os.getenv("MPFEVER_EXTENDLOCAL")) .. "; answers in ui_mod.log)"
+	log("AUTOTEST extendpreview: " .. AUTO.results[1])
+	G.waits[#G.waits + 1] = { at = G.frames + 300, fn = autoFinish }
+end
+
 -- Line scenario: a new line with the stops of an existing line, then a vehicle bought and assigned to it
 local function uiRequest(fn, margs)
 	R.translateOut(fn, margs, G.rev)
