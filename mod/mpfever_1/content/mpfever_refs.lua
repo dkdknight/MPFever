@@ -422,11 +422,13 @@ local function sameFile(a, b)
 	return a == b or (isAssetFile(a) and isAssetFile(b))
 end
 
-local function resolveCon(r)
+-- avoid: (0.9.8, #521, see R.translateIn) constructions another reference of the same list of removals already stands for here
+local function resolveCon(r, avoid)
 	if not r then return nil end
 	local c = comp(r.id, "CONSTRUCTION")
-	if c and sameFile(c.fileName, r.f) and dist(matPos(c.transf), r.p) < 1 then return r.id end
+	if c and sameFile(c.fileName, r.f) and dist(matPos(c.transf), r.p) < 1 and not (avoid and avoid[r.id]) then return r.id end
 	local e, d = nearestWith("CONSTRUCTION", function(x)
+		if avoid and avoid[x] then return nil end
 		local cx = comp(x, "CONSTRUCTION")
 		if cx and sameFile(cx.fileName, r.f) then return dist(matPos(cx.transf), r.p) end
 		return nil
@@ -1036,11 +1038,37 @@ function R.translateIn(margs, bind)
 		end
 		return hit.e
 	end
-	local function walk(t, depth)
+	-- (0.9.8, #521: Domenik's game, 2026-11-28 01:11, CyrilPapadakis' mod Devers) A list of constructions to remove whose references
+	-- stand for the same construction here: Devers had laid its render constructions twice at the same places on its builder's game
+	-- and demolished both of each pair in one build (11 references, 6 places). On the replaying game one of each pair had another
+	-- id: found again by its file and place, it was the other one of the pair, the same construction twice in the build, and the
+	-- engine stopped ("SimEntityUpdateHelper.cpp:2013", the same entity twice in removedTnEntities). A reference of such a list now
+	-- stands for a construction no other reference of the list stands for (the next one at that place); when there is none, it is
+	-- left out of the list. MPFEVER_CONREFONCE=0: as before
+	local REMOVALS = { toRemove = true, constructionsToRemove = true }
+	local once = os.getenv("MPFEVER_CONREFONCE") ~= "0"
+	local drops = {}
+	local function walk(t, depth, pkey)
 		if depth > 12 then return end
+		local taken = nil
 		for k, v in pairs(t) do
 			if type(v) == "table" then
-				if v.__ref then
+				if v.__ref and once and v.k == "con" and REMOVALS[pkey] and not (v.key and bind and bind[v.key]) then
+					taken = taken or {}
+					local e = resolveCon(v, taken)
+					if e == nil then
+						e = lookup(v)
+						if e ~= nil and taken[e] then
+							drops[#drops + 1] = { t = t, k = k }
+							e = -999999999
+						elseif e == nil then
+							if not v.opt then missing[#missing + 1] = tostring(v.k) .. "#" .. tostring(v.id) .. (v.key and ("/" .. v.key) or "") end
+							e = -999999999
+						end
+					end
+					if e ~= -999999999 then taken[e] = true end
+					t[k] = e
+				elseif v.__ref then
 					local e = lookup(v)
 					if e == nil and v.opt then
 						-- (an optional reference: what holds it is dropped alone, see C.rebuild)
@@ -1052,7 +1080,7 @@ function R.translateIn(margs, bind)
 						t[k] = e
 					end
 				else
-					walk(v, depth + 1)
+					walk(v, depth + 1, k)
 				end
 			end
 		end
@@ -1060,6 +1088,20 @@ function R.translateIn(margs, bind)
 	local okw, errw = pcall(walk, margs, 0)
 	R.pass = outer
 	if not okw then error(errw, 0) end
+	-- (the references that stood for a construction already in their list: taken out, the list kept in order without a hole)
+	if #drops > 0 then
+		local lists = {}
+		for _, d in ipairs(drops) do lists[d.t] = true; d.t[d.k] = nil end
+		for t in pairs(lists) do
+			local ks = {}
+			for k in pairs(t) do if type(k) == "number" then ks[#ks + 1] = k end end
+			table.sort(ks)
+			local vals = {}
+			for _, k in ipairs(ks) do vals[#vals + 1] = t[k]; t[k] = nil end
+			for i, v in ipairs(vals) do t[i] = v end
+		end
+		R.conRefDrops = (R.conRefDrops or 0) + #drops
+	end
 	return missing
 end
 
