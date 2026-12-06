@@ -211,6 +211,38 @@ static void OnStatusChanged(SnStatusChanged* c)
     _InterlockedIncrement(GetCurrentThreadId() == g_loopTid ? &g_cbOurs : &g_cbOther);
 }
 
+// (0.9.8, #551 #552 #553) Under Wine/Proton (Linux, Steam Deck) the status callback given per connection (option 201) crashed the
+// game at the first state of a connection: Proton's lsteamclient calls our function from ISteamNetworkingSockets::RunCallbacks
+// (crash dumps of all three reports: access violation in kernelbase called by lsteamclient.dll, our loop's thread, the return
+// address right after its RunCallbacks call), as foust joined a friend by a Steam invitation (native.log: "c288-1 connecting to
+// steam-..." then nothing). Under Wine the states now come through Steam's own callbacks instead
+// (SteamNetConnectionStatusChangedCallback_t, 1221, registered like the invitations' 337, which work there: "steam: join requested
+// by a friend" was logged), dispatched by the game's SteamAPI_RunCallbacks to the same ring; no option 201 is given and the loop
+// no longer calls RunCallbacks. The poll of every tracked connection (250 ms) stays the safety net. MPFEVER_WINESTEAMCB=0: as
+// before (option 201 under Wine too); MPFEVER_FORCEWINE=1: the Wine way on Windows (tests)
+class StatusCallback {
+public:
+    // same virtual layout as Steam's CCallbackBase (Run overloads, then GetCallbackSizeBytes), as JoinCallback
+    virtual void Run(void* param);
+    virtual void Run(void* param, bool ioFailure, u64 call);
+    virtual int GetCallbackSizeBytes();
+    u8 flags;
+    int id;
+};
+void StatusCallback::Run(void* param) { if (param) OnStatusChanged((SnStatusChanged*)param); }
+void StatusCallback::Run(void* param, bool, u64) { Run(param); }
+int StatusCallback::GetCallbackSizeBytes() { return (int)sizeof(SnStatusChanged); }
+static StatusCallback g_statusCb;
+static bool g_viaSteamCb = false;   // (Wine) the connections' states through Steam's callback 1221, not option 201
+
+static bool UnderWine()
+{
+    char v[4];
+    if (GetEnvironmentVariableA("MPFEVER_FORCEWINE", v, 3) > 0 && v[0] == '1') return true;
+    HMODULE n = GetModuleHandleW(L"ntdll.dll");
+    return n && GetProcAddress(n, "wine_get_version") != 0;
+}
+
 // Steam's own diagnostics, into native.log (thread-safe: LogLine only; at most 500 lines a game)
 static volatile long g_dbgLines = 0;
 static void OnSteamDebug(int type, const char* msg)
@@ -317,7 +349,7 @@ static int Options(SnConfig* o, int kind, bool ip)
 {
     int n = 0;
     auto put = [&](int id, int type) -> SnConfig& { SnConfig& c = o[n++]; c.id = id; c.type = type; c.v.l = 0; return c; };
-    put(201, 5).v.p = (void*)&OnStatusChanged;
+    if (!g_viaSteamCb) put(201, 5).v.p = (void*)&OnStatusChanged;   // (Wine, #551: Steam's callback 1221 instead)
     put(24, 1).v.i = g_tmoInit;
     put(25, 1).v.i = g_tmoConn[kind];
     put(9, 1).v.i = g_sendBuf[kind];
@@ -1135,7 +1167,7 @@ static DWORD WINAPI SteamNetThread(void*)
         if (!F.getUser()) { ReleaseSRWLockExclusive(&g_steamLock); Sleep(200); continue; }   // (Steam not there: nothing to call)
         u64 now = Now();
         g_busy = false;
-        F.runCallbacks(g_sockets);
+        if (!g_viaSteamCb) F.runCallbacks(g_sockets);   // (Wine, #551: the game's SteamAPI_RunCallbacks gives the states)
         DrainEvents();
         if (now - lastCmd >= 20) { lastCmd = now; TailCommands(); }
         if (now - lastInfo >= 250) { lastInfo = now; PollInfo(); }
@@ -1317,6 +1349,16 @@ extern "C" bool MpfSteamNetStart(HMODULE sa, u64 sid, void* friends)
         if (GetEnvironmentVariableA("MPFEVER_STEAMNET_DEBUG", dv, 3) > 0 && dv[0] == '1') g_debugLevel = 5;
         if (GetEnvironmentVariableA("MPFEVER_AIMDIDLE", dv, 3) > 0 && dv[0] == '0') g_aimdIdle = false;
         F.setDebug(g_utils, (int)g_debugLevel, &OnSteamDebug);
+        // (0.9.8, #551) Wine/Proton: the connections' states through Steam's callback 1221 (see StatusCallback)
+        if (UnderWine()) {
+            typedef void (*RegisterCallbackF)(void* cb, int id);
+            auto reg = (RegisterCallbackF)GetProcAddress(sa, "SteamAPI_RegisterCallback");
+            bool off = GetEnvironmentVariableA("MPFEVER_WINESTEAMCB", dv, 3) > 0 && dv[0] == '0';
+            if (!off && reg) { reg(&g_statusCb, 1221); g_viaSteamCb = true; }
+            Buf w; w.str("steam networking: Wine/Proton: ").str(g_viaSteamCb ? "the connections' states come through Steam's callbacks (1221), not a function per connection (#551)"
+                : off ? "a function per connection for the states (MPFEVER_WINESTEAMCB=0)" : "SteamAPI_RegisterCallback not found: a function per connection for the states");
+            LogLine(w);
+        }
         F.initRelay(g_utils);           // relay pings measured from now: ready before the player hosts or joins
         auth = F.initAuth(g_sockets);   // the certificate P2P connections need
     }

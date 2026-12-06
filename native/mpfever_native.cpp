@@ -1292,6 +1292,10 @@ static void MaintIterGs(void* gs);   // (0.8.17, #388: the first iteration of a 
 // loop's next iteration, read by StepsForBatch. MPFEVER_LOADSTEP=1: as before
 #include "load_step.h"
 static LoadStep g_loadStep = {};
+// (0.9.8, #502) what a load makes, up to its first step (load_diag.h): kept by the entity detours, written at that step
+#include "load_diag.h"
+static LoadDiag g_ld = {};
+static void LoadDiagSeen(void* src);
 static int g_loadStepOn = 1;
 extern "C" u64 PreIterDetour(void* a)
 {
@@ -2224,6 +2228,8 @@ extern "C" u64 ReplDetour(void* src, void* dst, u64 flag)
         g_loadGs[0] = src; g_loadGs[1] = dst;
         // (0.9.1, #426: the update that follows makes no step, see load_step.h)
         LoadStepSeen(&g_loadStep);
+        // (0.9.8, #502: the loaded engine's count and free-id queue at its copy, see load_diag.h)
+        LoadDiagSeen(src);
         // (0.7.5) and this machine's company, the savegame's and the other companies' with it: they belong to the game before.
         // Kept until the first iteration of the new one (see ApplyLocalPlayer), the interface read this machine's company of the
         // game before while it made itself, and the money popups' HUD item keeps the player it is made for: a client that played
@@ -3675,6 +3681,7 @@ extern "C" int* AddEntityDetour(void* engine, int* out)
     if (e == 0 && k != 1 && g_simTid) EntOff("added", r ? *r : -1, _ReturnAddress());
     if (g_entLog && r) EntSeq('+', *r, _ReturnAddress(), e, k);
     if (g_driftOn && r && e == 0 && k == 1) DriftOp(*r, true, _ReturnAddress());
+    if (r && LdKeep(&g_ld, e == 0, k)) LdRecord(&g_ld, engine, *r, true, (u8)k, (u32)((uptr)_ReturnAddress() - g_base));
     return r;
 }
 
@@ -3686,6 +3693,7 @@ extern "C" void RemoveEntityDetour(void* engine, int entity, u8 flag)
     if (e == 0 && k != 1 && g_simTid) EntOff("removed", entity, _ReturnAddress());
     if (g_entLog) EntSeq('-', entity, _ReturnAddress(), e, k);
     if (g_driftOn && e == 0 && k == 1) DriftOp(entity, false, _ReturnAddress());
+    if (LdKeep(&g_ld, e == 0, k)) LdRecord(&g_ld, engine, entity, false, (u8)k, (u32)((uptr)_ReturnAddress() - g_base));
     g_remEntOrig(engine, entity, flag);
 }
 
@@ -4389,6 +4397,145 @@ static bool QueueDigest(u8* eng, u32* size, u64* sum, u32* hash)
     return ok;
 }
 
+// ---------------------------------------------------------------- (0.9.8, #502) what a load makes, up to its first step
+// See load_diag.h. At the load's copy (ReplDetour) the loaded engine's entity count and free-id queue are noted; at its first step
+// (DriftStep) the same again, native_load.txt is written ("<step> <count> <queue size> <sum> <hash> <digest>", read by the mod
+// for its checks' "loadDigest") and load_diag_<n>.txt by a thread of its own. MPFEVER_LOADDIAG=0: none of it
+struct LdState { i64 count; u32 qsize; u64 qsum; u32 qhash; int nIds; i32 ids[64]; };
+static LdState g_ldAt;                 // at the load's copy
+static long g_ldSeq = 0;               // the loads seen
+static u32 g_ldStepAt = 0;             // (the loaded game's step, at its copy)
+
+static i64 LdCount(u8* eng)
+{
+    if (!eng || !Readable(eng + 0x90, 16)) return -1;
+    u64 b = *(u64*)(eng + 0x90), e = *(u64*)(eng + 0x98);
+    if (!b || e < b || (e - b) % 24) return -1;
+    return (i64)((e - b) / 24);
+}
+
+// the queue's first ids (up to 64), read as QueueDigest reads it
+static int QueueFirst(u8* eng, i32* out, int cap)
+{
+    u8* q = eng + 0xd8;
+    if (!Readable(q, 0x28)) return 0;
+    AcquireSRWLockExclusive(&g_fqLock);
+    u64 map = *(u64*)(q + 8), ms = *(u64*)(q + 0x10), off = *(u64*)(q + 0x18), n = *(u64*)(q + 0x20);
+    int k = 0;
+    if (!(n && (!map || !ms || (ms & (ms - 1)) || n > ms * 4 || n > (32u << 20) || !Readable((void*)map, ms * 8)))) {
+        for (u64 i = 0; i < n && k < cap; i++) {
+            u64 j = off + i;
+            i32* blk = *(i32**)(map + ((j >> 2) & (ms - 1)) * 8);
+            if (!blk || ((u64)blk & 3)) break;
+            out[k++] = blk[j & 3];
+        }
+    }
+    ReleaseSRWLockExclusive(&g_fqLock);
+    return k;
+}
+
+static void LdMeasure(u8* eng, LdState* s)
+{
+    s->count = LdCount(eng);
+    QueueDigest(eng, &s->qsize, &s->qsum, &s->qhash);
+    s->nIds = eng ? QueueFirst(eng, s->ids, 64) : 0;
+}
+
+static void LoadDiagSeen(void* src)
+{
+    if (!g_ld.ring) return;
+    u8* gs = (u8*)src;
+    if (!gs || !Readable(gs + 0x18, 8)) return;
+    u8* eng = *(u8**)(gs + 0x18);
+    if (!eng) return;
+    g_ldStepAt = StepOf(gs);
+    LdMeasure(eng, &g_ldAt);
+    g_ldSeq++;
+    LdLoadSeen(&g_ld, eng);
+}
+
+struct LdDump { long seq; u32 stepAt, stepFirst; LdState at, first; void* eng; void* engFirst; long mark, end; LdOp* ring; };
+
+static void LdLine(Buf& b, const char* what, const LdState& s)
+{
+    b.str(what).str(": entities ").dec(s.count).str(" queue ").dec((i64)s.qsize).str(" ").dec((i64)s.qsum).str(" ").dec((i64)s.qhash).str(" first ids");
+    for (int i = 0; i < s.nIds && i < 64 && b.n < 990; i++) b.str(" ").dec((i64)s.ids[i]);
+    b.str("\r\n");
+}
+
+static DWORD WINAPI LoadDiagWriter(void* p)
+{
+    LdDump* d = (LdDump*)p;
+    char path[400], nm[64];
+    Buf f; f.str("load_diag_").dec(d->seq).str(".txt");
+    int k = 0; for (; k < f.n && k < 63; k++) nm[k] = f.s[k]; nm[k] = 0;
+    PathOf(path, nm);
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w;
+        Buf l; l.str("load diagnostic ").dec(d->seq).str(": the game loaded at step ").dec((i64)d->stepAt).str(" (its copy into a fresh state), its first step ")
+            .dec((i64)d->stepFirst).str(" (#502: two games' files side by side tell which caller made the entity one of them has more)\r\n");
+        WriteFile(h, l.s, (DWORD)l.n, &w, 0);
+        Buf a; LdLine(a, "at the load's copy", d->at); WriteFile(h, a.s, (DWORD)a.n, &w, 0);
+        Buf c; LdLine(c, "at the first step", d->first); WriteFile(h, c.s, (DWORD)c.n, &w, 0);
+        // the load's operations on the loaded engine (before its copy), counted by caller
+        static LdHist rows[1024];
+        LoadDiag view = g_ld;
+        int nr = LdHistogram(&view, d->ring, d->eng, d->mark - view.cap, d->mark, rows, 1024);
+        long kept = d->mark < view.cap ? d->mark : view.cap;
+        Buf hdr; hdr.str("the load's operations on the loaded engine, by caller (the ring's last ").dec(kept).str(" operations before the copy; <+|-> <thread: 0 interface, 1 simulation, 2 other> <caller rva> <count>):\r\n");
+        WriteFile(h, hdr.s, (DWORD)hdr.n, &w, 0);
+        for (int i = 0; i < nr; i++) {
+            Buf r; r.str(rows[i].add ? "+ " : "- ").dec((i64)rows[i].kind).str(" ").hex(rows[i].caller).str(" ").dec((i64)rows[i].n).str("\r\n");
+            WriteFile(h, r.s, (DWORD)r.n, &w, 0);
+        }
+        long from = d->mark, to = d->end;
+        if (to - from > view.cap) from = to - view.cap;
+        long shown = to - from > 4000 ? 4000 : to - from;
+        Buf hb; hb.str("the operations between the load's copy and its first step (").dec(to - d->mark).str(", the first ").dec(shown)
+            .str("; <+|-><id> <engine: loaded, first (the first step's), other> <thread> <caller rva>):\r\n");
+        WriteFile(h, hb.s, (DWORD)hb.n, &w, 0);
+        static char chunk[1 << 16];
+        int cn = 0;
+        for (long i = from; i < from + shown; i++) {
+            const LdOp& o = d->ring[i & (view.cap - 1)];
+            Buf b; b.str(o.add ? "+" : "-").dec((i64)o.id).str(o.eng == d->eng ? " loaded " : o.eng == d->engFirst ? " first " : " other ")
+                .dec((i64)o.kind).str(" ").hex(o.caller).str("\r\n");
+            if (cn + b.n > (int)sizeof(chunk)) { WriteFile(h, chunk, (DWORD)cn, &w, 0); cn = 0; }
+            memcpy(chunk + cn, b.s, b.n); cn += b.n;
+        }
+        if (cn) WriteFile(h, chunk, (DWORD)cn, &w, 0);
+        CloseHandle(h);
+    }
+    // (the files of the sixth load before removed: a long session keeps the last six)
+    if (d->seq > 6) { Buf o; o.str("load_diag_").dec(d->seq - 6).str(".txt"); int j = 0; for (; j < o.n && j < 63; j++) nm[j] = o.s[j]; nm[j] = 0; PathOf(path, nm); DeleteFileA(path); }
+    Buf done; done.str("load diagnostic: load_diag_").dec(d->seq).str(".txt written (entities ").dec(d->at.count).str(" at the copy, ").dec(d->first.count)
+        .str(" at the first step; queue ").dec((i64)d->at.qsize).str(" -> ").dec((i64)d->first.qsize).str(")"); LogLine(done);
+    HeapFree(GetProcessHeap(), 0, d->ring); HeapFree(GetProcessHeap(), 0, d);
+    return 0;
+}
+
+// the first step after a load (DriftStep, on the simulation's thread, before the step): the digest for the mod and the file
+static void LoadDiagFirstStep(u8* engine, u32 step)
+{
+    if (!g_ld.ring || !g_ld.window) return;
+    g_ld.window = 0;
+    LdState first;
+    LdMeasure(engine, &first);
+    u32 dg = LdDigest(first.count, first.qsize, first.qsum, first.qhash);
+    Buf nl; nl.dec((i64)step).str(" ").dec(first.count).str(" ").dec((i64)first.qsize).str(" ").dec((i64)first.qsum).str(" ").dec((i64)first.qhash).str(" ").dec((i64)dg).str("\r\n");
+    WriteSessionFile("native_load.txt", nl.s, nl.n);
+    LdDump* d = (LdDump*)HeapAlloc(GetProcessHeap(), 0, sizeof(LdDump));
+    if (!d) return;
+    d->ring = (LdOp*)HeapAlloc(GetProcessHeap(), 0, sizeof(LdOp) * g_ld.cap);
+    if (!d->ring) { HeapFree(GetProcessHeap(), 0, d); return; }
+    d->seq = g_ldSeq; d->stepAt = g_ldStepAt; d->stepFirst = step; d->at = g_ldAt; d->first = first;
+    d->eng = g_ld.eng; d->engFirst = engine; d->mark = g_ld.mark; d->end = g_ld.n;
+    memcpy(d->ring, g_ld.ring, sizeof(LdOp) * g_ld.cap);
+    HANDLE t = CreateThread(0, 0, LoadDiagWriter, d, 0, 0);
+    if (t) CloseHandle(t); else { HeapFree(GetProcessHeap(), 0, d->ring); HeapFree(GetProcessHeap(), 0, d); }
+}
+
 // (0.8.3) The steps' digests, every game's, in the mod's checks: a drift is caught within seconds, while the rings above still
 // hold the step it began at. In the players' reports of 0.8.2 the forced check came minutes after the entities parted (people,
 // towns), and the operations ring (131072, about 3000 steps of a big map with three players) no longer held that step: "older than
@@ -4472,6 +4619,8 @@ static void DriftStep(void* engine)
     if (!gs || !Readable(gs + 0x18, 0x18) || *(void**)(gs + 0x18) != engine) return;
     u32 step = StepOf(gs);
     if (step == 0xFFFFFFFFu) return;
+    // (0.9.8, #502) the first step after a load: what the load made (load_diag.h)
+    if (g_ld.window) LoadDiagFirstStep((u8*)engine, step);
     // (0.8.4) a game loaded since the last step (a resynchronisation: DropAtLoad counts the loads): the rings start again empty. The
     // games paused at the same time T reload the save of T and go on at the next step numbers, so the steps before the load ran on
     // into those after it: "stepsDigest" differed right after every resynchronisation (#255-#261: the first 50 steps' window held
@@ -4639,6 +4788,16 @@ static void InstallDriftDiag()
     InstallDetour(RVA_REMOVEENTITY, P_REMOVEENTITY, sizeof(P_REMOVEENTITY), (void*)&RemoveEntityDetour, (void**)&g_remEntOrig);
     g_entDetours = true;
     g_driftOn = true;
+    {
+        // (0.9.8, #502) the load diagnostic (load_diag.h): a ring of the operations that are not the simulation's own steps
+        char ld[4] = {};
+        if (!(GetEnvironmentVariableA("MPFEVER_LOADDIAG", ld, 3) == 1 && ld[0] == '0')) {
+            g_ld.cap = 1 << 18;
+            g_ld.ring = (LdOp*)HeapAlloc(GetProcessHeap(), 8, sizeof(LdOp) * g_ld.cap);
+            if (!g_ld.ring) g_ld.cap = 0;
+        }
+        Buf lb; lb.str(g_ld.ring ? "load diagnostic: on (what a load makes up to its first step: load_diag_<n>.txt, native_load.txt; MPFEVER_LOADDIAG)" : "load diagnostic: off"); LogLine(lb);
+    }
     { char df[4] = {}; if (GetEnvironmentVariableA("MPFEVER_DRIFTFIRST", df, 3) == 1 && df[0] == '0') g_driftFirstOn = false; }
     { char dc[4] = {}; if (GetEnvironmentVariableA("MPFEVER_DRIFTCMDS", dc, 3) == 1 && dc[0] == '0') g_driftCmds = false; }
     {

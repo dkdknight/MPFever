@@ -339,7 +339,7 @@ namespace MPFever
             if (Environment.GetEnvironmentVariable("MPFEVER_REPORTKEEPDRIFT") == "0") return false;
             string n = name.Replace((char)92, '/');
             n = n.Substring(n.LastIndexOf('/') + 1).ToLowerInvariant();
-            return n.StartsWith("sdump_drift") || n.StartsWith("sdump_epochs") || n.StartsWith("drift_") || n == "native_drift.txt";
+            return n.StartsWith("sdump_drift") || n.StartsWith("sdump_epochs") || n.StartsWith("drift_") || n.StartsWith("load_diag_") || n == "native_drift.txt";
         }
 
         internal static bool TrimmableText(string name) =>
@@ -539,7 +539,7 @@ namespace MPFever
         public static bool EarlierFile(string path)
         {
             var n = Path.GetFileName(path).ToLowerInvariant();
-            if (n.StartsWith("drift_") || n.StartsWith("sdump_drift") || n.StartsWith("sdump_epochs") || n == "native_drift.txt") return true;
+            if (n.StartsWith("drift_") || n.StartsWith("sdump_drift") || n.StartsWith("sdump_epochs") || n.StartsWith("load_diag_") || n == "native_drift.txt" || n == "native_load.txt") return true;
             return n == "mod.log" || n == "out.log" || n == "in.log" || n == "native.log" || n == "native_events.log" || n == "results.log"
                 || n == "resync_claims.txt" || n == "companies.txt" || n == "identity.txt";
         }

@@ -58,6 +58,12 @@ static MEv g_ev[8192]; static int g_evN = 0;
 static u64 g_mySid = 0;
 static void (*g_dbg)(int, const char*) = 0;
 static volatile long g_shutdownCalled = 0;
+// (0.9.8, #551) Steam's callback mechanism, as the core uses it under Wine/Proton: an object registered for 1221
+// (SteamNetConnectionStatusChangedCallback_t), run by "the game's" SteamAPI_RunCallbacks (here a thread of the mock, under the
+// core's Steam lock) for the connections without a function of their own (option 201)
+class MockCallback { public: virtual void Run(void* p); virtual void Run(void* p, bool io, u64 call); virtual int GetCallbackSizeBytes(); u8 flags; int id; };
+static MockCallback* g_reg1221 = 0;
+static volatile long g_cb201Seen = 0, g_runCbCalls = 0, g_gameDispatched = 0;
 static long g_dropNext = 0;   // test: the next SendMessage calls fail with a hard error
 
 static MConn* C(u32 h) { for (auto& c : g_c) if (c.used && !c.freed && c.h == h) return &c; return 0; }
@@ -65,13 +71,13 @@ static MConn* NewC() { for (auto& c : g_c) if (!c.used) { memset(&c, 0, sizeof(c
 static void Post(MConn* c, int st)
 {
     int old = c->state; c->state = st;
-    if (c->cb && g_evN < 8192) { MEv& e = g_ev[g_evN++]; e.h = c->h; e.state = st; e.old = old; e.reason = c->reason; memcpy(e.dbg, c->dbg, 128); }
+    if ((c->cb || g_reg1221) && g_evN < 8192) { MEv& e = g_ev[g_evN++]; e.h = c->h; e.state = st; e.old = old; e.reason = c->reason; memcpy(e.dbg, c->dbg, 128); }
 }
 static void Apply(MConn* c, int n, const SnConfig* o)
 {
     for (int i = 0; i < n; i++) {
         switch (o[i].id) {
-        case 201: c->cb = (Cb)o[i].v.p; break;
+        case 201: c->cb = (Cb)o[i].v.p; _InterlockedIncrement(&g_cb201Seen); break;
         case 10: case 11: c->rate = o[i].v.i; break;
         case 9: c->sendBuf = o[i].v.i; break;
         case 24: c->tmoInit = o[i].v.i; break;
@@ -211,19 +217,39 @@ EXP int SteamAPI_ISteamNetworkingSockets_GetConnectionRealTimeStatus(void*, u32 
     if (g_fakeQ >= 0) { rt->qRemote = g_fakeQ; if (g_fakePend > rt->pendRel) rt->pendRel = g_fakePend; }
     return 1;
 }
-EXP void SteamAPI_ISteamNetworkingSockets_RunCallbacks(void*)
+// the bytes move and the states are told: by ISteamNetworkingSockets::RunCallbacks (the functions per connection), or by the
+// game's SteamAPI_RunCallbacks (the object registered for 1221)
+static void Dispatch(bool game)
 {
     for (auto& c : g_c) if (c.used && !c.freed) Deliver(&c, false);
     static MEv evs[8192];
     int n = g_evN; memcpy(evs, g_ev, sizeof(MEv) * n); g_evN = 0;
     for (int i = 0; i < n; i++) {
-        MConn* c = C(evs[i].h); if (!c || !c->cb) continue;
+        MConn* c = C(evs[i].h); if (!c) continue;
         static SnStatusChanged s;
         Fill(c, &s.info, evs[i].state);
         s.conn = c->h; s.info.endReason = evs[i].reason; memcpy(s.info.endDebug, evs[i].dbg, 128); s.oldState = evs[i].old;
-        c->cb(&s);
+        if (c->cb) c->cb(&s);
+        else if (g_reg1221) { g_reg1221->Run(&s); if (game) _InterlockedIncrement(&g_gameDispatched); }
     }
 }
+EXP void SteamAPI_ISteamNetworkingSockets_RunCallbacks(void*) { _InterlockedIncrement(&g_runCbCalls); Dispatch(false); }
+extern "C" bool MpfSteamEnter();
+extern "C" void MpfSteamLeave();
+static DWORD WINAPI GameThread(void*)
+{
+    for (;;) { Sleep(2); if (!MpfSteamEnter()) return 0; Dispatch(true); MpfSteamLeave(); }
+}
+EXP void SteamAPI_RegisterCallback(void* cb, int id)
+{
+    if (id != 1221 || g_reg1221) return;
+    g_reg1221 = (MockCallback*)cb;
+    HANDLE t = CreateThread(0, 0, GameThread, 0, 0, 0); if (t) CloseHandle(t);
+    Log("mock: callback 1221 registered, run by the game's thread");
+}
+EXP int TestCb201Seen() { return g_cb201Seen; }
+EXP int TestRunCallbacksCalls() { return g_runCbCalls; }
+EXP int TestGameDispatched() { return g_gameDispatched; }
 EXP int SteamAPI_ISteamNetworkingSockets_InitAuthentication(void*) { return 100; }
 EXP int SteamAPI_ISteamNetworkingSockets_GetAuthenticationStatus(void*, SnAuthStatus* s) { if (s) { memset(s, 0, sizeof(*s)); s->avail = 100; } return 100; }
 EXP void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*) {}

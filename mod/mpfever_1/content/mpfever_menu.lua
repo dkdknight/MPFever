@@ -1945,8 +1945,10 @@ local function setup()
 					elseif not isHost and modInstalled(m.id) == false then m.state = "missing"
 					elseif m.here == "differs" then m.state = "differs"
 					elseif m.here == "restart" then m.state = "restart"
+					-- (0.9.8, #557: installed while the game ran, MPFever restarts the game before the host's game is loaded)
+					elseif m.here == "restartnew" then m.state = "restartnew"
 					else m.state = m.level ~= "" and m.level or "ok" end
-					local g = (m.state == "missing" or m.state == "differs" or m.state == "restart" or m.state == "bad") and 1
+					local g = (m.state == "missing" or m.state == "differs" or m.state == "restart" or m.state == "restartnew" or m.state == "bad") and 1
 						or (m.state == "caution" and 2) or (m.state == "fixed" and 3) or 4
 					groups[g][#groups[g] + 1] = m
 				end
@@ -1982,6 +1984,7 @@ local function setup()
 					missing = { T("manquant", "missing"), "error" },
 					differs = { T("autre version que l'hôte", "other version than the host's"), "error" },
 					restart = { T("ancienne copie retirée : redémarrez le jeu", "old copy moved out: restart the game"), "error" },
+					restartnew = { T("installé pendant que le jeu tournait", "installed while the game was running"), "warning" },
 					bad = { T("incompatible", "incompatible"), "error" },
 					caution = { T("script non testé", "untested script"), "warning" },
 					fixed = { T("rendu compatible", "made compatible"), "success" },
@@ -2010,6 +2013,7 @@ local function setup()
 							elseif m.state == "differs" and m.fix == "local" then why = T("Le jeu prend la copie de votre dossier local/mods, qui n'est pas la version de l'hôte : retirez-la, puis installez celle de l'hôte (Mod Hub, ou envoyée par l'hôte).", "The game takes the copy in your local/mods folder, which is not the host's version: move it out, then install the host's (Mod Hub, or sent by the host).")
 							elseif m.state == "differs" then why = T("Mettez-le à jour pour avoir la même version que l'hôte.", "Update it to have the host's version.")
 							elseif m.state == "restart" then why = T("Fermez le jeu et relancez-le par MPFever : il garde la copie trouvée à son démarrage.", "Close the game and start it again through MPFever: it keeps the copy it found when it started.")
+							elseif m.state == "restartnew" then why = T("Le jeu ne lit un mod entièrement qu'à son démarrage : MPFever redémarre le jeu et rejoint la partie dès que tous les mods sont là.", "The game reads a mod fully only when it starts: MPFever restarts the game and joins again as soon as every mod is here.")
 							elseif m.state == "pmine" then why = T("La partie de l'hôte est chargée sans lui chez vous. S'il agit sur la partie, elle se désynchronisera.", "The host's game loads without it here. If it acts on the game, the game will desynchronise.")
 							elseif m.state == "phost" or m.state == "pown" then why = "" end
 							if why ~= "" then rows[#rows + 1] = text("   " .. why, "font-scale-body", W) end

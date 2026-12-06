@@ -422,11 +422,13 @@ local function sameFile(a, b)
 	return a == b or (isAssetFile(a) and isAssetFile(b))
 end
 
-local function resolveCon(r)
+-- avoid: (0.9.8, #521, see R.translateIn) constructions another reference of the same list of removals already stands for here
+local function resolveCon(r, avoid)
 	if not r then return nil end
 	local c = comp(r.id, "CONSTRUCTION")
-	if c and sameFile(c.fileName, r.f) and dist(matPos(c.transf), r.p) < 1 then return r.id end
+	if c and sameFile(c.fileName, r.f) and dist(matPos(c.transf), r.p) < 1 and not (avoid and avoid[r.id]) then return r.id end
 	local e, d = nearestWith("CONSTRUCTION", function(x)
+		if avoid and avoid[x] then return nil end
 		local cx = comp(x, "CONSTRUCTION")
 		if cx and sameFile(cx.fileName, r.f) then return dist(matPos(cx.transf), r.p) end
 		return nil
@@ -741,11 +743,21 @@ end
 -- replaying game crashed (assertion AreAllNodesEmpty, TransportNetworkSystem.cpp:635), three times on 2026-11-11, while the
 -- builder's game took the industry away. The industries of the removal are now removed with it, as the player's own
 -- constructions since issue #15. MPFEVER_INDREMOVE=0: as before)
+-- (0.9.8, #509 #510) An industry a mod's script founds from a file of its own: the "Oil Rigs from 1950" mod
+-- (historical_oil_platforms) replaces the map's oil wells by onshore oil fields at the start ("founded a replacement near
+-- Amöneburg: onshore oil field", the street 58170 to its node 22034 built by its script on both games). Marcel bulldozed one: the
+-- capture was the street, the node and the oil field, but the oil field was not in R.removedConstructions (its file name holds no
+-- "industr"), the replay removed the street and the node only and Anwender's game crashed on the node still connected to the oil
+-- field (assertion AreAllNodesEmpty, entity 22034 = that node), as #230 did. A construction is now an industry too when the engine
+-- says it has one (its component's industries list). MPFEVER_INDBYCOMP=0: by the file name only, as before
 function R.isIndustryConstruction(c)
 	-- (the engine's component is a userdata, not a table: its field read through pcall)
 	if c == nil then return false end
 	local ok, f = pcall(function() return c.fileName end)
-	return ok and type(f) == "string" and f:find("industr", 1, true) ~= nil
+	if ok and type(f) == "string" and f:find("industr", 1, true) ~= nil then return true end
+	if os.getenv("MPFEVER_INDBYCOMP") == "0" then return false end
+	local okn, n = pcall(function() return #c.industries end)
+	return okn and type(n) == "number" and n > 0
 end
 
 function R.removedConstructions(margs)
@@ -1036,11 +1048,37 @@ function R.translateIn(margs, bind)
 		end
 		return hit.e
 	end
-	local function walk(t, depth)
+	-- (0.9.8, #521: Domenik's game, 2026-11-28 01:11, CyrilPapadakis' mod Devers) A list of constructions to remove whose references
+	-- stand for the same construction here: Devers had laid its render constructions twice at the same places on its builder's game
+	-- and demolished both of each pair in one build (11 references, 6 places). On the replaying game one of each pair had another
+	-- id: found again by its file and place, it was the other one of the pair, the same construction twice in the build, and the
+	-- engine stopped ("SimEntityUpdateHelper.cpp:2013", the same entity twice in removedTnEntities). A reference of such a list now
+	-- stands for a construction no other reference of the list stands for (the next one at that place); when there is none, it is
+	-- left out of the list. MPFEVER_CONREFONCE=0: as before
+	local REMOVALS = { toRemove = true, constructionsToRemove = true }
+	local once = os.getenv("MPFEVER_CONREFONCE") ~= "0"
+	local drops = {}
+	local function walk(t, depth, pkey)
 		if depth > 12 then return end
+		local taken = nil
 		for k, v in pairs(t) do
 			if type(v) == "table" then
-				if v.__ref then
+				if v.__ref and once and v.k == "con" and REMOVALS[pkey] and not (v.key and bind and bind[v.key]) then
+					taken = taken or {}
+					local e = resolveCon(v, taken)
+					if e == nil then
+						e = lookup(v)
+						if e ~= nil and taken[e] then
+							drops[#drops + 1] = { t = t, k = k }
+							e = -999999999
+						elseif e == nil then
+							if not v.opt then missing[#missing + 1] = tostring(v.k) .. "#" .. tostring(v.id) .. (v.key and ("/" .. v.key) or "") end
+							e = -999999999
+						end
+					end
+					if e ~= -999999999 then taken[e] = true end
+					t[k] = e
+				elseif v.__ref then
 					local e = lookup(v)
 					if e == nil and v.opt then
 						-- (an optional reference: what holds it is dropped alone, see C.rebuild)
@@ -1052,7 +1090,7 @@ function R.translateIn(margs, bind)
 						t[k] = e
 					end
 				else
-					walk(v, depth + 1)
+					walk(v, depth + 1, k)
 				end
 			end
 		end
@@ -1060,6 +1098,20 @@ function R.translateIn(margs, bind)
 	local okw, errw = pcall(walk, margs, 0)
 	R.pass = outer
 	if not okw then error(errw, 0) end
+	-- (the references that stood for a construction already in their list: taken out, the list kept in order without a hole)
+	if #drops > 0 then
+		local lists = {}
+		for _, d in ipairs(drops) do lists[d.t] = true; d.t[d.k] = nil end
+		for t in pairs(lists) do
+			local ks = {}
+			for k in pairs(t) do if type(k) == "number" then ks[#ks + 1] = k end end
+			table.sort(ks)
+			local vals = {}
+			for _, k in ipairs(ks) do vals[#vals + 1] = t[k]; t[k] = nil end
+			for i, v in ipairs(vals) do t[i] = v end
+		end
+		R.conRefDrops = (R.conRefDrops or 0) + #drops
+	end
 	return missing
 end
 
