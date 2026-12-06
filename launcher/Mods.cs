@@ -371,6 +371,36 @@ namespace MPFever
                     z.CreateEntryFromFile(f, rel, CompressionLevel.Optimal);
                 }
         }
+        /// <summary>(0.9.8, #557: JanBl joined a game of 93 mods; the game's Mod Hub downloaded the missing ones while his game ran
+        /// (the join review installs them by itself), his next join loaded the host's game with them, and the game stopped:
+        /// "ProgramManager: Couldn't find program", just_more_weather_1::/rendering/programs/color.prog. A mod installed while the
+        /// game runs is half there: its rendering programs, read once at the game's start, are not.) The mods found when this
+        /// launcher last started the game: a mod of the host's game found now but not then needs a restart of the game before
+        /// that game is loaded here (Compare: "restartnew"; MainForm.RestartForNewMods restarts it and joins again).
+        /// MPFEVER_NEWMODRESTART=0: not looked at, as before</summary>
+        static HashSet<string> atLaunch;
+        public static bool NewModRestartOn() => Environment.GetEnvironmentVariable("MPFEVER_NEWMODRESTART") != "0";
+        public static void NoteLaunch()
+        {
+            if (!NewModRestartOn()) { atLaunch = null; return; }
+            try
+            {
+                lock (Known)
+                {
+                    dirs = Scan(); dirsAt = DateTime.UtcNow;
+                    atLaunch = new HashSet<string>(dirs.Keys, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+            catch { atLaunch = null; }
+        }
+        /// <summary>(0.9.8, #557) A mod found here now that was not when the game started (installed while it ran).</summary>
+        public static bool NewSinceLaunch(string id)
+        {
+            var a = atLaunch;
+            return NewModRestartOn() && a != null && id != null && !a.Contains(id) && Dir(id) != null;
+        }
+        /// <summary>(selftest) where the mods are, instead of the game's folders</summary>
+        internal static Dictionary<string, string> TestDirs;
 
         /// <summary>The installed mods are looked for again at the next question (a mod was just installed).</summary>
         public static void Rescan() { lock (Known) dirs = null; }
@@ -429,6 +459,7 @@ namespace MPFever
 
         static Dictionary<string, string> Scan()
         {
+            if (TestDirs != null) return new Dictionary<string, string>(TestDirs, StringComparer.OrdinalIgnoreCase);
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var roots = new List<string>();
             // (0.7.7) the player's own mods (local\mods, local\staging_area) first, as the game takes them: a mod installed twice,
@@ -1062,7 +1093,7 @@ namespace MPFever
         /// is installed), "" (not compared: the host's own list, a mod of the game itself, or a folder the host could not find);
         /// personal = "host" (the host's personal mod: not needed here), "mine" (taken for personal here), "" (needed as the
         /// host's). A personal one is never missing nor another version.</summary>
-        public sealed class Check { public string View = ""; public List<string> Differs = new List<string>(), Missing = new List<string>(), Bad = new List<string>(), MissingIds = new List<string>(); }
+        public sealed class Check { public string View = ""; public List<string> Differs = new List<string>(), Missing = new List<string>(), Bad = new List<string>(), MissingIds = new List<string>(), Restart = new List<string>(); }
 
         public static Check Compare(string hostList, bool isHost)
         {
@@ -1082,6 +1113,8 @@ namespace MPFever
                     lock (MovedOut) moved = MovedOut.Contains(e.Id);
                     // (0.8.1) its old copy moved out by this launcher: the game still has the one it found at its start
                     if (moved && personal == "") { here = "restart"; c.Differs.Add(F("{0} (ancienne copie retirée : redémarrez le jeu)", "{0} (old copy moved out: restart the game)", e.Name)); }
+                    // (0.9.8, #557) installed while the game ran: the game must start again before the host's game is loaded
+                    else if (personal == "" && NewSinceLaunch(e.Id)) { here = "restartnew"; c.Restart.Add(e.Name); }
                     else if (Dir(e.Id) == null) { here = "notfound"; if (personal == "") { c.Missing.Add(e.Name); c.MissingIds.Add(e.Id); } }
                     else if (e.Fp != "" && mine.Item1 != "") { here = mine.Item1 == e.Fp ? "ok" : "differs"; if (here == "differs" && personal == "") c.Differs.Add(DiffersName(e.Name, DuplicateLocal(e.Id))); }
                     if (kind == "") kind = mine.Item2;

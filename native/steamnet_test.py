@@ -137,7 +137,7 @@ def tunnel(host, player, E, eport, R, sid, vport, kind, tid, nonce, secret, rout
 
 # ---------------------------------------------------------------- the stand-in for Steam (no game)
 
-def mock(failclosed):
+def mock(failclosed, wine=False):
     SID = 76561197960265728 + 12345
     dll = ctypes.CDLL(os.path.join(HERE, "out", "steamnet_mock.dll"))
     dll.TestStart.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int]
@@ -156,6 +156,9 @@ def mock(failclosed):
     h = g.head()
     check(h.get("ready") == "1" and h.get("sid") == str(SID) and h.get("pid") == str(os.getpid()) and h.get("listen") == "-", f"first status line {h}")
     check("bytes of earlier commands skipped" in g.log() and "mock: debug output reaches the log" in g.log(), "earlier commands skipped, Steam's messages logged")
+    # (0.9.8, #551) under Wine/Proton (MPFEVER_FORCEWINE=1 here): the states through Steam's callback 1221, never option 201, and
+    # the loop no longer calls ISteamNetworkingSockets::RunCallbacks; elsewhere option 201 as before
+    check(("the connections' states come through Steam's callbacks (1221)" in g.log()) == wine, "Wine: the states through Steam's callback 1221" if wine else "not Wine: no word of Steam's callback 1221")
 
     g.cmd("selftest 8")
     g.wait_log("self-test passed", 60)
@@ -249,6 +252,12 @@ def mock(failclosed):
     check(wait(lambda: (g.tunnel("c10") or {}).get("code") == "1001", 5), f"friends only: a stranger refused with 1001 {g.tunnel('c10')}")
     dll.TestNoFriends(0); g.cmd(f"host {rport} {secret}")
 
+    if wine:
+        check(dll.TestCb201Seen() == 0, f"Wine: no connection was given a status function (option 201: {dll.TestCb201Seen()})")
+        check(dll.TestRunCallbacksCalls() == 0, f"Wine: the loop never called RunCallbacks ({dll.TestRunCallbacksCalls()})")
+        check(dll.TestGameDispatched() > 10, f"Wine: the states came through the game's callbacks ({dll.TestGameDispatched()})")
+    else:
+        check(dll.TestCb201Seen() > 0 and dll.TestRunCallbacksCalls() > 0 and dll.TestGameDispatched() == 0, "not Wine: option 201 and RunCallbacks, as before")
     ce, cr = tunnel(g, g, E, eport, R, SID, 28090, "main", "c7", nonce, secret, "lan")
     time.sleep(0.3)
     dll.TestShutdown()
@@ -343,10 +352,12 @@ if __name__ == "__main__":
     if not a: print(__doc__ if __doc__ else open(__file__).read().split("import")[0]); sys.exit(2)
     if a[0] == "mock":
         if len(a) > 1 and a[1] == "failclosed": mock(True)
+        elif len(a) > 1 and a[1] == "wine": mock(False, wine=True)
         else:
             mock(False)
-            # (the module's state is the process's: the fail-closed start runs in a process of its own)
+            # (the module's state is the process's: the fail-closed start and the Wine way run in processes of their own)
             if subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "mock", "failclosed"]).returncode: fails += 1
+            if subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "mock", "wine"], env=dict(os.environ, MPFEVER_FORCEWINE="1")).returncode: fails += 1
     elif a[0] == "selftest": selftest(int(a[1]) if len(a) > 1 else 64, a[2] if len(a) > 2 else None)
     elif a[0] == "games":
         fake = "--fake" in a

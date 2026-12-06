@@ -775,6 +775,42 @@ K.stepsDigestAt = function(at, text)
 	return "absent"
 end
 
+-- (0.9.8, #502) "loadDigest", a diagnostic part of the checks (never a reason to reload): the loaded game's entity count and free-id
+-- queue at its first step, as the native module wrote them (native_load.txt, see load_diag.h). Report #502: Niklas's game, loaded
+-- with nine personal mods of his own, made one entity more at every load than the host's (20931 and 20930), took a queue id for it,
+-- and from then on every new vehicle had another id there: the games were reloaded every 2 to 8 minutes and parted again. Equal on
+-- every game when the loads made the same world. "absent": not written for this load yet (the file is the load's before, or the
+-- first step not made); "off": MPFEVER_LOADDIAG=0 or no native module. K.loadDigestAt(at, text): text is native_load.txt's content
+K.loadDigestAt = function(at, text)
+	if os.getenv("MPFEVER_LOADDIAG") == "0" or type(at) ~= "number" then return "off" end
+	if text == nil then
+		local f = C.IO and C.IO.open(C.DIR .. C.BS .. "native_load.txt", "rb")
+		if not f then return "off" end
+		text = f:read("*a") or ""
+		f:close()
+	end
+	local step, dg = tostring(text):match("^(%d+) %-?%d+ %d+ %d+ %d+ (%d+)")
+	step, dg = tonumber(step), tonumber(dg)
+	if not step or not dg then return "absent" end
+	-- (this script's state is made anew at every load: the first check's step is at or just after the load's; the file of the
+	-- load before has a step minutes older)
+	K.loadFloor = K.loadFloor or math.floor(at / STEP)
+	if step > K.loadFloor or K.loadFloor - step > 300 then return "absent" end
+	return step .. "/" .. dg
+end
+
+-- (0.9.8, #502) "loadMods", a diagnostic part: the personal mods of this game's load as the launcher planned them (load_mods.txt:
+-- "+id" added, "-id" left out, sorted), "none" without a plan. Told with "loadDigest" when the loads made other worlds
+K.loadModsText = function()
+	local plan = C.loadPlan and C.loadPlan()
+	if not plan then return "none" end
+	local t = {}
+	for id in pairs(plan.drop or {}) do t[#t + 1] = "-" .. id end
+	for _, id in ipairs(plan.add or {}) do t[#t + 1] = "+" .. id end
+	table.sort(t)
+	return #t > 0 and table.concat(t, ",") or "none"
+end
+
 -- (0.8.6, #150) "industriesDigest", a diagnostic part of the checks (never a reason to reload): the production state of every
 -- industry (its stock list's rules' and stocks' runtime data, the cargo it threw away), an order-free sum over the industries.
 -- #274's drift began as one cargo item more on one game and showed in "stocks" and "vehicles" only later: this tells at which
@@ -894,6 +930,10 @@ local function simHash(terrainSig, reg, n, buildIds, at)
 	local yCost = { contentHash = tY - tStart }
 	pcall(function() parts.stepsDigest = K.stepsDigestAt(tonumber(at)) end)
 	yCost.stepsDigest = os.clock() - tY
+	tY = os.clock()
+	pcall(function() parts.loadDigest = K.loadDigestAt(tonumber(at)) end)
+	pcall(function() parts.loadMods = K.loadModsText() end)
+	yCost.loadDigest = os.clock() - tY
 	tY = os.clock()
 	pcall(function() parts.industriesDigest = K.industriesDigest() end)
 	yCost.industriesDigest = os.clock() - tY
@@ -5866,6 +5906,22 @@ G.staleDrop = function(kind, p, before)
 	if p.paused and type(G.pt) == "table" and type(G.pt.skip) == "table" then
 		local seq = p.pseq
 		if seq == nil and type(G.pt.of) == "table" and G.ptKey then seq = G.pt.of[G.ptKey(p.origin, p.natId or p.id)] end
+		-- (0.9.8, #562: Pascal joined Pierre's paused game. The save had Pierre's paused actions 384-401 (a mod's events); they were
+		-- left out here, but their turns, keyed "a<oseq>@<time>" (G.actTurnId), not by the action's id, and announced by the host
+		-- only after each action (nat_ticket after act in in.log), were never passed over: Pascal's game waited 30 s for each of
+		-- turns 382-386 ("never applied here in 30 s: skipped"), minutes of a frozen game.) An action's turn is looked up by its
+		-- turn key too, and the keys of what was left out are kept: a turn announced later for one of them is passed over at once
+		-- (G.ptTicket). MPFEVER_STALETURNS=0: as before
+		local keys = nil
+		if G.staleTurnsOn and G.staleTurnsOn() and G.ptKey then
+			keys = { G.ptKey(p.origin, p.natId or p.id) }
+			if p.oseq ~= nil and G.actTurnId then keys[#keys + 1] = G.ptKey(p.origin, G.actTurnId(p)) end
+			if seq == nil and type(G.pt.of) == "table" then
+				for _, k in ipairs(keys) do if seq == nil then seq = G.pt.of[k] end end
+			end
+			G.pt.stale = G.pt.stale or {}
+			for _, k in ipairs(keys) do G.pt.stale[k] = true end
+		end
 		if type(seq) == "number" and seq > (G.pt.done or 0) then G.pt.skip[seq] = true end
 	end
 	G.staleDropped = (G.staleDropped or 0) + 1
@@ -6450,6 +6506,48 @@ local function removalPlan(margs)
 	end
 	if #list == 0 then return nil end
 	return list
+end
+
+-- (0.9.8, #542, also #373 and #382's crash) A removal, in a pause, of street pieces another player built in that same pause: Holzi
+-- built a street at t=70370600 (Holzi#1:155, two new nodes, one segment) and took it away 19 s later, the game still paused
+-- (Holzi#1:156). Samu's game replayed the removal with the engine's own segment removal (makeSegmentsRemoveProposal) and closed at
+-- once: the game's street workers (Main Pool) asked for a component of the two removed nodes ("Engine.h:323
+-- GetComponentDataIndex", entities 75729 and 76642, the nodes of 155). #373 (steamuser#1:115 then :116, node 42880) the same; the
+-- builder's own game, which took them away with its tool's proposal, did not close, and thousands of paused removals of older
+-- streets in the reports were replayed the engine's way without harm. Such a removal is now replayed with the tool's own proposal,
+-- as the builder's game made it. Kept here: the places of the nodes the paused builds handed to the engine at this game time
+-- added (a later time, or a build that is not paused, starts again). MPFEVER_PAUSENEWREMOVE=0: the engine's removal, as before
+G.pauseNew = nil
+G.pauseNewNote = function(a)
+	if os.getenv("MPFEVER_PAUSENEWREMOVE") == "0" or type(a) ~= "table" or not a.paused or type(a.at) ~= "number" then return end
+	local m = type(a.args) == "table" and a.args[1] or nil
+	local st = type(m) == "table" and m.proposal or nil
+	if type(st) ~= "table" then return end
+	if not (G.pauseNew and G.pauseNew.at == a.at) then G.pauseNew = { at = a.at, pos = {} } end
+	for _, nd in ipairs(st.addedNodes or {}) do
+		local q = type(nd) == "table" and type(nd.comp) == "table" and nd.comp.position or nil
+		if type(q) == "table" and type(q.x) == "number" and type(q.y) == "number" then
+			G.pauseNew.pos[#G.pauseNew.pos + 1] = { x = q.x, y = q.y, z = type(q.z) == "number" and q.z or 0 }
+		end
+	end
+end
+-- true when the paused removal a takes away a node a paused build of this same game time added (within 5 cm)
+G.pauseNewHit = function(a, probe)
+	if os.getenv("MPFEVER_PAUSENEWREMOVE") == "0" or type(a) ~= "table" or not a.paused then return false end
+	local pn = G.pauseNew
+	if not (pn and pn.at == a.at and #pn.pos > 0) then return false end
+	local st = probe and probe[1] and probe[1].proposal
+	if type(st) ~= "table" then return false end
+	for _, nd in ipairs(st.removedNodes or {}) do
+		local q = type(nd) == "table" and type(nd.comp) == "table" and nd.comp.position or nil
+		if type(q) == "table" and type(q.x) == "number" and type(q.y) == "number" then
+			for _, p in ipairs(pn.pos) do
+				local dx, dy, dz = q.x - p.x, q.y - p.y, (type(q.z) == "number" and q.z or 0) - p.z
+				if dx * dx + dy * dy + dz * dz < 0.0025 then return true end
+			end
+		end
+	end
+	return false
 end
 
 -- (0.8.4, issue #221) A removal of tracks the tool joined again (segments removed, and the pieces left re-joined into new ones,
@@ -8965,6 +9063,10 @@ local function replayNative(a, formIndex)
 				log("NATIVE REPLAY " .. tostring(a.uid) .. ": a removal of tracks or streets the tool joined again (signals included): native street proposal")
 				return replayNativeStreet(a)
 			end
+			if removal0 and G.pauseNewHit(a, probe) then
+				log("NATIVE REPLAY " .. tostring(a.uid) .. ": a paused removal (stops included) of street pieces built in this same pause: native street proposal (#542)")
+				return replayNativeStreet(a)
+			end
 			if removal0 then
 				return engineReplay(a, "removal (stops included) of " .. table.concat(removal0, ","), function()
 					return api.engine.util.proposal.makeSegmentsRemoveProposal(removal0)
@@ -9055,6 +9157,10 @@ local function replayNative(a, formIndex)
 		local removal = (#missing == 0) and removalPlan(probe) or nil
 		if removal and G.trackMergeNative(probe) then
 			log("NATIVE REPLAY " .. tostring(a.uid) .. ": a removal of tracks or streets the tool joined again: native street proposal")
+			return replayNativeStreet(a)
+		end
+		if removal and G.pauseNewHit(a, probe) then
+			log("NATIVE REPLAY " .. tostring(a.uid) .. ": a paused removal of street pieces built in this same pause: native street proposal (#542)")
 			return replayNativeStreet(a)
 		end
 		if removal then
@@ -9983,11 +10089,17 @@ G.pauseEdge = function(now, stamp)
 	return G.pauseEdgeOn and G.ptOn and p ~= nil and now < p and stamp >= p
 end
 G.ptKey = function(origin, id) return tostring(origin) .. ":" .. tostring(id) end
+G.staleTurnsOn = function() return os.getenv("MPFEVER_STALETURNS") ~= "0" end
 G.ptTicket = function(origin, id, seq)
 	-- (the first turn this game hears of: the ones before it were made before this game was loaded)
 	if not G.pt.seen then G.pt.seen = true; if G.pt.done < seq - 1 then G.pt.done = seq - 1 end end
 	G.pt.of[G.ptKey(origin, id)] = seq
 	if seq >= G.pt.next then G.pt.next = seq + 1 end
+	-- (0.9.8, #562, see G.staleDrop: the turn of an action this game left out after its load, the savegame has it)
+	if G.pt.stale and G.pt.stale[G.ptKey(origin, id)] and seq > G.pt.done and not G.pt.skip[seq] then
+		G.pt.skip[seq] = true
+		log("paused build " .. G.ptKey(origin, id) .. ": turn " .. seq .. " of an action the savegame loaded has already: not waited for")
+	end
 	-- (0.8.17, see G.ptStray: its build already applied here as an ordinary one)
 	if G.ptStrayOn() and G.pt.applied and G.pt.applied[G.ptKey(origin, id)] and seq > G.pt.done then
 		G.pt.skip[seq] = true
@@ -12058,6 +12170,8 @@ local function runNativeReplays()
 				G.aheadLocked = true
 			end
 			nativeArrived(a)
+			-- (0.9.8, #542: the nodes a paused build adds, see G.pauseNewHit)
+			if a.paused then pcall(G.pauseNewNote, a) end
 			-- (0.7.3: built here from its copy shipped at the click, see G.prePost and G.preCancelled)
 			if a.pre then G.preUsed[tostring(a.uid)] = { sig = a.preSig, t = os.clock(), origin = a.origin, at = a.at } end
 			-- (0.6: to the game options' modules that keep a copy of the players' builds, before the replay translates its references,
@@ -14073,6 +14187,7 @@ local function playerContext()
 	return c
 end
 
+
 -- Line scenario: a new line with the stops of an existing line, then a vehicle bought and assigned to it
 local function uiRequest(fn, margs)
 	R.translateOut(fn, margs, G.rev)
@@ -14256,7 +14371,7 @@ G.AUTOTEST_KINDS = {}
 for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_done badui bridgestopprobe broke buildlead " ..
 	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
-	"dsplit dsplitbusy dstop extend farmdraw farmnew featstats fees fincat flockspawn gsburst housebulldoze iterclock " ..
+	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn gsburst housebulldoze iterclock " ..
 	"keepowner langnames leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
 	"replayfile restale roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..

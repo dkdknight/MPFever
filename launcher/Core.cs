@@ -965,6 +965,8 @@ namespace MPFever
         {
             // (0.8.1) a new game finds the mods as they are now: an old copy moved out no longer needs a restart
             lock (Mods.MovedOut) Mods.MovedOut.Clear();
+            // (0.9.8, #557) and the mods it finds now: one installed while it runs needs a restart before a game using it is loaded
+            if (!Server) Mods.NoteLaunch();
             // (0.7.18, tests of the GOG and Epic copies: MPFEVER_GAMEDIR_<NAME>, this game's own copy of Transport Fever 3, e.g.
             // MPFEVER_GAMEDIR_CLIENT=H:\GOG\...; unset: the launcher's copy, as always)
             var ownDir = Environment.GetEnvironmentVariable("MPFEVER_GAMEDIR_" + new string((Name ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant());
@@ -3241,6 +3243,12 @@ namespace MPFever
             }
             try { if (Directory.Exists(dst)) Retry(() => Directory.Move(dst, old)); }
             catch { try { Directory.Delete(tmp, true); } catch { } throw; }
+            // ((0.9.8, #538) the folder the copy goes into: an account's local folder without a mods folder yet (made for this account
+            // a moment before, or a game never started there) failed with "Could not find a part of the path", and the player was told
+            // to free some space. MPFEVER_MKMODSDIR=0: as before)
+            if (Environment.GetEnvironmentVariable("MPFEVER_MKMODSDIR") != "0")
+                try { var parent = Path.GetDirectoryName(dst); if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent); }
+                catch { try { Directory.Delete(tmp, true); } catch { } throw; }
             try { Retry(() => Directory.Move(tmp, dst)); }
             catch
             {

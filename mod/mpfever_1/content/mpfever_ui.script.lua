@@ -295,6 +295,18 @@ local function install()
 			end
 			return O.sendCommand(cmd, cb, progress)
 		end
+		-- (0.9.8) The industry window's expansion preview (gui/entity_window/industry/industry.tl): every few seconds while the
+		-- window is open, it asks the engine for the proposal of an extension, to draw in red where the industry cannot grow. The
+		-- command builds nothing (the extension is a build of its own, see C.makesProposal), but it went to every game as an action
+		-- and its answer came back as plain data, without the proposal's native parts: the window's callback failed on
+		-- res.resultCollidingSubconstructions or proposal.toAdd_native (a few
+		-- hundred failures each) and no red area was drawn, and a mod's copy of that window (Buy Industries) failed on a nil answer.
+		-- It is answered by this game's engine, as in a single-player game. MPFEVER_EXTENDLOCAL=0: sent to every game, as before
+		if tag.name == "makeCreateIndustryExtendProposalCmd" and os.getenv("MPFEVER_EXTENDLOCAL") ~= "0" then
+			U.extendLocal = (U.extendLocal or 0) + 1
+			if U.extendLocal <= 3 then log("an industry's expansion preview answered by this game (it builds nothing)") end
+			return O.sendCommand(cmd, cb, progress)
+		end
 		-- (0.9.2) a railroad crossing's or a signal's window build (see U.winProps): refused in a session, the player told
 		-- (0.9.4: shipped with what it was made from, every game makes it again itself, see U.winShip)
 		local winMeta = nil
@@ -891,6 +903,24 @@ local function sharedGroupOf(e)
 			if type(oe) == "number" and api.engine.getComponent(oe, api.type.ComponentType.STATION) then
 				found = R.stationGroupOf(oe)
 				if found then return end
+			end
+		end
+	end)
+	if found or os.getenv("MPFEVER_LINEPICKCON") == "0" then return found end
+	-- (0.9.8, Discord Sebbe 2026-12-03) A railway station or a harbour of another company: the line tool points at its tracks or
+	-- quays (edges and nodes of the station's construction, with no station object on them, unlike a street stop) or at one of its
+	-- modules (a subconstruction). Their station group is the one of the construction that owns them: before, none was found, so
+	-- only the street stops of the other companies could be picked. MPFEVER_LINEPICKCON=0: as before
+	pcall(function()
+		local scs = api.engine.system.streetConnectorSystem
+		for _, fn in ipairs({ "getConstructionEntityForEdge", "getConstructionEntityForNode", "getConstructionEntityForSubconstruction" }) do
+			local f = scs[fn]
+			if type(f) == "function" then
+				local okc, con = pcall(f, e)
+				if okc and type(con) == "number" and con >= 0 and con ~= e then
+					local okg2, g = pcall(R.stationGroupOf, con)
+					if okg2 and g then found = g; return end
+				end
 			end
 		end
 	end)
@@ -8110,6 +8140,32 @@ local function tick(pendingState)
 		local oko, erro = pcall(installOwnerLine, U.react, U.builtin)
 		if not oko then log("companies: owner line not installed: " .. tostring(erro)) end
 	end
+	-- (autotest extendpreview, 0.9.8) the industry window's expansion preview asked for these constructions, as the window asks for
+	-- it (gui/entity_window/industry/industry.tl: through api.cmd.sendCommand, with its callback): what the answer was
+	if U.extendTestOn == nil then U.extendTestOn = os.getenv("MPFEVER_SCENARIO") ~= nil end
+	if U.extendTestOn and (U.extendTestAt == nil or os.clock() - U.extendTestAt > 1) then
+		U.extendTestAt = os.clock()
+		local f = C.IO.open(C.DIR .. C.BS .. "ui_extendtest.txt", "rb")
+		if f then
+			local txt = f:read("*a") or ""
+			f:close()
+			if txt:find("%d") then
+				local fw = C.IO.open(C.DIR .. C.BS .. "ui_extendtest.txt", "wb")
+				if fw then fw:close() end
+				for con in txt:gmatch("%d+") do
+					local c = tonumber(con)
+					local okx, errx = pcall(function()
+						api.cmd.sendCommand(api.cmd.makeCreateIndustryExtendProposalCmd(c, 0, 1), function(res, success)
+							local n = nil
+							pcall(function() n = #res.resultCollidingSubconstructions end)
+							log("autotest extendpreview: construction " .. c .. " answered, success " .. tostring(success) .. ", colliding " .. tostring(n))
+						end)
+					end)
+					if not okx then log("autotest extendpreview: construction " .. c .. " failed: " .. tostring(errx):sub(1, 160)) end
+				end
+			end
+		end
+	end
 	-- (autotest) the window maker asked for an entity: what the owner line would show
 	if U.ownerInstalled and (U.selfTestAt == nil or os.clock() - U.selfTestAt > 1) then
 		U.selfTestAt = os.clock()
@@ -8137,6 +8193,12 @@ local function tick(pendingState)
 						local ce = nil
 						pcall(function() ce = api.engine.system.streetConstructionSystem.getConstructionEntityForStation(st) end)
 						if type(ce) == "number" and ce >= 0 then pick = pick .. " con " .. ce .. ":" .. tostring(eu.isOwnedByPlayerOrNotOwned(ce)) end
+						-- (0.9.8) the station's tracks or quays: the first edge of its construction (Discord Sebbe, MPFEVER_LINEPICKCON)
+						local ce2 = nil
+						pcall(function() ce2 = api.engine.system.streetConnectorSystem.getConstructionEntityForStation(st) end)
+						local cc = type(ce2) == "number" and ce2 >= 0 and api.engine.getComponent(ce2, api.type.ComponentType.CONSTRUCTION)
+						local fe = cc and cc.frozenEdges and cc.frozenEdges[1]
+						if type(fe) == "number" then pick = pick .. " edge " .. fe .. ":" .. tostring(eu.isOwnedByPlayerOrNotOwned(fe)) end
 					end
 				end)
 				log("selftest window of " .. tostring(e) .. ": recipe " .. tostring(r.recipe) .. ", owner '" .. tostring(p.ownerText) .. "', share '" .. tostring(p.shareText) .. "' edit " .. tostring(p.shareEdit) .. " key " .. tostring(p.shareKey) .. " pickable " .. tostring(pick)

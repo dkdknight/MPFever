@@ -152,7 +152,7 @@ namespace MPFever
 
     sealed partial class MainForm : Form
     {
-        public const string Version = "0.9.8";
+public const string Version = "0.9.9";
         /// <summary>Developer mode (MPFever.exe --dev): local two-game test and determinism test buttons.</summary>
         public static bool Dev;
         public static bool MenuModeDefault;
@@ -388,6 +388,8 @@ namespace MPFever
         volatile bool resyncDropping;   // from the host's save to the end of the loads: actions are not relayed
         double lastActRelayed;   // when the last action was relayed (the checks of a paused session wait for quiet)
         string joinedAddr;   // the host this menu joined (a second request for it is ignored)
+        /// <summary>(0.9.8, #557) the host to join again once the game has started again (see RestartForNewMods), else null</summary>
+        volatile string restartJoin;
         volatile bool detRunning;
 
         // ---- determinism test
@@ -430,7 +432,9 @@ namespace MPFever
         // MPFEVER_PERSONDIGEST=0 gives "off", not compared)
         // ((0.8.3) "stepsDigest": the native module's digest of 50 simulation steps (the free-id queue, the entities made and taken
         // away), see StepsWindow; at the first check where it differs, every game keeps its drift rings, see stepsDumped)
-        static readonly HashSet<string> DiagnosticParts = new HashSet<string> { "buildIds", "personsDigest", "stepsDigest", "industriesDigest" };
+        // ((0.9.8, #502) "loadDigest": the loaded world at its first step, entity count and free-id queue, see OnLoadSplit; "loadMods":
+        // the personal mods of each game's load, told with it)
+        static readonly HashSet<string> DiagnosticParts = new HashSet<string> { "buildIds", "personsDigest", "stepsDigest", "industriesDigest", "loadDigest", "loadMods" };
         // (0.8.3) the drift rings asked for once per run at the first check whose steps' digests differ (a reload starts a new run)
         bool stepsDumped;
         // (0.8.4) the risky personal mods of this player's load last told in the chat (see Mods.RiskyPlan), once per session
@@ -439,7 +443,7 @@ namespace MPFever
         // game state that is never a local measure, even when it differs right after a reload (a company a game missed must be seen)
         // ((0.7.5) "edges2": the segments' second half, see the checks' halves in the bridge's simHash)
         // ((0.7.13) "personsDigest", a diagnostic: still logged after a reload, never "a local measure")
-        static readonly HashSet<string> NeverLocalParts = new HashSet<string> { "companies", "money", "owners", "loans", "edges", "edges2", "ages", "buildIds", "constructions", "lines", "personsDigest", "stepsDigest", "industriesDigest" };
+        static readonly HashSet<string> NeverLocalParts = new HashSet<string> { "companies", "money", "owners", "loans", "edges", "edges2", "ages", "buildIds", "constructions", "lines", "personsDigest", "stepsDigest", "industriesDigest", "loadDigest", "loadMods" };
         // the simulation's own state (passengers boarding, vehicle positions, the towns and what follows them): it used to drift
         // by itself (the game's Lua walked its tables in a different order on every PC, fixed in 0.3.4), so it was only reloaded
         // when it lasted. The games now stay identical: a difference there comes from an action applied differently and must be
@@ -1741,6 +1745,14 @@ namespace MPFever
             };
             menuGame.Exited += () =>
             {
+                // (0.9.8, #557) closed by MPFever to start again with the mods installed while it ran: started again, the host joined again
+                var again = restartJoin;
+                if (again != null)
+                {
+                    restartJoin = null;
+                    try { BeginInvoke((Action)(() => RelaunchAndJoin(again))); } catch { }
+                    return;
+                }
                 // ((0.7.5) with its exit code, and whether another game shared its log)
                 var g = menuGame;
                 string code = g?.ExitCode == null ? "?" : (g.ExitCode.Value < 0 || g.ExitCode.Value > 0xFFFF ? "0x" + g.ExitCode.Value.ToString("X8") : g.ExitCode.Value.ToString());
@@ -1773,6 +1785,55 @@ namespace MPFever
         /// <summary>(0.8.4, #254) The game closed with code 53 less than 30 s after its start: SteamAPI_Init failed (Steam not running,
         /// or Steam and the game with different rights). A game closed later with 53 is not explained this way.</summary>
         internal static bool SteamUnreachableExit(int? code, TimeSpan lived) => code == 53 && lived < TimeSpan.FromSeconds(30);
+
+        /// <summary>(0.9.8, #557) What a player does about the mods of the host's game installed while its own game ran (Mods.Restart:
+        /// the game's Mod Hub downloaded them during the join review): "restart" (all the others are fine: MPFever restarts the game
+        /// and joins again), "" (nothing to restart, or something else to fix first: missing, another version, incompatible).</summary>
+        internal static string NewModsAction(Mods.Check c, bool on)
+        {
+            if (!on || c == null || c.Restart.Count == 0) return "";
+            if (c.Missing.Count > 0 || c.Differs.Count > 0 || c.Bad.Count > 0) return "";
+            return "restart";
+        }
+
+        /// <summary>(0.9.8, #557: JanBl's game stopped loading the host's game, a mod's rendering program not found: the game's Mod Hub
+        /// had installed it while the game ran, see Mods.NoteLaunch) A player about to see or load the host's game while some of its
+        /// mods were installed after this game started: the session ends, the game is closed and started again, and the same host
+        /// is joined again. True when that is under way (nothing else to do now). MPFEVER_NEWMODRESTART=0: as before</summary>
+        bool RestartForNewMods(string where)
+        {
+            if (!menuMode || ServerMode || autotest || hostGame != null || menuGame == null || menuGame.InGame) return false;
+            if (restartJoin != null) return true;
+            var addr = joinedAddr;
+            if (string.IsNullOrEmpty(addr) || string.IsNullOrEmpty(lobbyMods)) return false;
+            Mods.Check c;
+            try { c = Mods.Compare(lobbyMods, false); } catch { return false; }
+            if (NewModsAction(c, Mods.NewModRestartOn()) != "restart") return false;
+            restartJoin = addr;
+            var text = F("Mods installés pendant que le jeu tournait ({0}) : le jeu ne les a pas encore entièrement (il les lit à son démarrage). MPFever redémarre le jeu, puis rejoint la partie.",
+                "Mods installed while the game was running ({0}): the game does not have all of them yet (it reads them when it starts). MPFever restarts the game, then joins again.",
+                string.Join(", ", c.Restart));
+            Log.Warn(text + " (" + where + ")");
+            menuPhase = "connecting"; menuText = text; MenuStatus();
+            new Thread(() =>
+            {
+                EndSession(T("=== Redémarrage du jeu pour les mods installés : fin de la session ===", "=== The game restarts for the mods installed: the session ends ==="));
+                menuPhase = "connecting"; menuText = text; MenuStatus();
+                Thread.Sleep(1500);
+                try { menuGame.Kill(); } catch { restartJoin = null; }
+            }) { IsBackground = true, Name = "New mods restart" }.Start();
+            return true;
+        }
+
+        /// <summary>(0.9.8, #557) the game started again after RestartForNewMods, and the host joined again</summary>
+        void RelaunchAndJoin(string addr)
+        {
+            Log.W(T("Le jeu redémarre avec les mods installés.", "The game starts again with the mods installed."));
+            try { Reporter.KeepGameLog(menuGame.Dir); } catch { }
+            gameStartedAt = DateTime.Now;
+            menuGame.Launch(gameDir);
+            new Thread(() => { Thread.Sleep(1000); OnMenuRequest("join", addr, menuGame.Name); }) { IsBackground = true, Name = "Join again" }.Start();
+        }
 
         /// <summary>The native module of this game holds the tools' builds no more (native_ctl.txt "enable 0"): the mod of a session
         /// turned it on, and nobody releases them once the session is over (a savegame loaded afterwards: no build went through).</summary>
@@ -1900,6 +1961,8 @@ namespace MPFever
             try { if (Environment.GetEnvironmentVariable("MPFEVER_MODRISKLOBBY") != "0") riskyLobby = string.Join(",", Mods.RiskyPlan(mods)); } catch { }
             try { client?.Send(Msg.Make("modcheck", name, "{[\"differs\"]=" + LuaLit.Quote(string.Join(", ", c.Differs)) + ",[\"nohub\"]=" + LuaLit.Quote(string.Join(",", noHub)) + ",[\"missing\"]=" + LuaLit.Quote(string.Join(",", c.MissingIds)) + ",[\"risky\"]=" + LuaLit.Quote(riskyLobby) + "}")); } catch { }
             MenuStatus();
+            // (0.9.8, #557) mods of the host's game installed while this game ran, nothing else to fix: restarted at once
+            if (c.Restart.Count > 0) RestartForNewMods("lobby");
         }
 
         string lastHostDlcs = null;
@@ -1928,7 +1991,7 @@ namespace MPFever
         bool JoinReviewClear()
         {
             var c = modCheck;
-            bool mods = c == null || (c.Missing.Count == 0 && c.Differs.Count == 0 && c.Bad.Count == 0);
+            bool mods = c == null || (c.Missing.Count == 0 && c.Differs.Count == 0 && c.Bad.Count == 0 && c.Restart.Count == 0);
             // (0.7.10, a regression of 0.7.8) different DLCs open the join review again: 0.7.8 dropped the "different DLCs"
             // warning (an unused DLC does nothing, a used one is switched off for the session), and the review, which opened on
             // that warning, no longer showed for most players (the host's DLCs rarely are every player's). MPFEVER_REVIEWDLC=0:
@@ -2842,6 +2905,8 @@ namespace MPFever
                 // (0.7.0) « Join the game » of the join review: the host sends its game now
                 var go = reviewSend;
                 if (go == null) return;
+                // (0.9.8, #557: the review's Mod Hub may have installed some of the host's mods meanwhile)
+                if (RestartForNewMods("join")) return;
                 Log.W(T("Vous rejoignez la partie : l'hôte envoie sa partie.", "You join the game: the host sends its game."));
                 menuPhase = "connected"; menuText = T("Vous rejoignez la partie : l'hôte envoie sa partie...", "You join the game: the host sends its game...");
                 go();
@@ -2995,7 +3060,7 @@ namespace MPFever
             hashN = 0; syncText = "—"; actsRelayed = actRefused = actFails = desyncs = 0;
             lock (hashes) { hashCostRecent.Clear(); hashCostOf.Clear(); }
             hashApart = false;
-            resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; lock (partStreak) partStreak.Clear();
+            resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; lock (partStreak) partStreak.Clear();
             ClearJoinPending(); riskyAnnounced = "";
             lock (reviewing) reviewing.Clear();
             reviewSend = null; reviewAccepted = null;
@@ -4122,6 +4187,8 @@ namespace MPFever
                     // (0.7.7: who plays and whether the game runs, for this player's reports)
                     try { NoteFromHost(m, name); } catch { }
                     // (0.7.7) the DLCs off for this session, before the host's savegame comes (see ApplyDlcOff)
+                    // (0.9.8, #502) the loads made other worlds: this player's own personal mods left out of the next loads (OnLoadSplit)
+                    if (m.Kind == "planaddsoff") { if (Environment.GetEnvironmentVariable("MPFEVER_PLANADDSOFF") != "0") planAddsOff = true; return; }
                     if (m.Kind == "dlcoff")
                     {
                         var dd = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
@@ -4592,6 +4659,50 @@ namespace MPFever
             }
             catch { }
         }
+
+        // (0.9.8, #502) The games' loads of the same savegame made other worlds ("loadDigest" differs: the entity count or the free-id
+        // queue at the first step). Report #502: Niklas's game was loaded with nine personal mods of his own added and made one entity
+        // more at every load than lulei's (20931 and 20930); from then on every new vehicle had another id on his game, the games were
+        // reloaded every 2 to 8 minutes and parted again, the whole evening. Told once per load, in the log and the chat, with each
+        // game's personal mods ("loadMods"); and the players' own personal mods (the "add" lines of their plans) are left out of their
+        // next loads in this session (planAddsOff, "planaddsoff" to the players): the next resynchronisation loads the same mods
+        // everywhere, as far as a player's own additions go. MPFEVER_PLANADDSOFF=0: told only
+        bool loadSplitTold;
+        volatile bool planAddsOff;
+        internal static string LoadSplitText(IList<string> names, IDictionary<string, string> mods, out bool adds)
+        {
+            adds = false;
+            var who = new List<string>();
+            foreach (var nm in names)
+            {
+                string v = mods != null && mods.TryGetValue(nm, out var x) && !string.IsNullOrEmpty(x) ? x : "none";
+                if (v != "none" && v != "absent" && v != "off") { who.Add(nm + " (" + v + ")"); if (v.Split(',').Any(t => t.StartsWith("+"))) adds = true; }
+            }
+            string list = who.Count > 0 ? string.Join(", ", who) : T("aucun", "none");
+            return F("MPFever : les jeux ont chargé la partie différemment (un jeu a une entité de plus : chaque nouveau véhicule y prend un autre numéro, les jeux vont se resynchroniser sans cesse). Mods personnels de ce chargement : {0}. Donnez à tout le monde les mêmes mods ou retirez ces mods personnels.",
+                     "MPFever: the games loaded the savegame differently (one game has an entity more: every new vehicle gets another number there, the games will keep resyncing). Personal mods of this load: {0}. Give everybody the same mods or turn these personal mods off.", list);
+        }
+        void OnLoadSplit(List<string> names, Dictionary<string, Dictionary<object, object>> got)
+        {
+            if (loadSplitTold) return;
+            loadSplitTold = true;
+            var mods = new Dictionary<string, string>();
+            foreach (var nm in names)
+                if (got.TryGetValue(nm, out var g) && g != null && g.TryGetValue("loadMods", out var lm)) mods[nm] = LuaLit.Show(lm).Trim('"');
+            string text = LoadSplitText(names, mods, out bool adds);
+            Log.Warn(text);
+            HostChat("info", "MPFever", text);
+            if (adds && Environment.GetEnvironmentVariable("MPFEVER_PLANADDSOFF") != "0")
+            {
+                planAddsOff = true;
+                HostSend(Msg.Make("planaddsoff", hostName ?? "", "{}"));
+                Log.W(T("Mods personnels ajoutés par les joueurs : laissés de côté aux prochains chargements de cette session.", "Players' own personal mods: left out of the next loads of this session."));
+            }
+        }
+
+        /// <summary>(0.9.8, #502) A load plan without its "add" lines (the player's own personal mods), see OnLoadSplit.</summary>
+        internal static string PlanWithoutAdds(string plan) =>
+            string.Join("", (plan ?? "").Split('\n').Where(l => l.Trim() != "" && !l.StartsWith("add\t")).Select(l => l + "\n"));
 
         void HostChat(string kind, string name, string text)
         {
@@ -5716,6 +5827,9 @@ namespace MPFever
                 // (a line for the reports, as the other diagnostic lines: not translated)
                 Log.Dim("    (diagnostic) stepsDigest: the simulation's steps differ, every game keeps its drift rings at the next check");
             }
+            // (0.9.8, #502) the loads made other worlds: see OnLoadSplit. MPFEVER_LOADSPLIT=0: only logged
+            if (diag.Any(d => DiffKey(d) == "loadDigest") && Environment.GetEnvironmentVariable("MPFEVER_LOADSPLIT") != "0")
+                try { OnLoadSplit(names, got); } catch (Exception e) { Log.W("load split: " + e.Message); }
             diffs = diffs.Where(d => !DiagnosticParts.Contains(DiffKey(d))).ToList();
             // (0.7.7) a difference of the simulation (not money, which the host corrects, nor the names): the next check asks every
             // game for the whole dump, every vehicle with its whole state, at the same moment (see RequestHash, SDUMP.forceWorld)
@@ -5939,6 +6053,7 @@ namespace MPFever
                 lastResync = Now;
                 diffStreak = 0;
                 stepsDumped = false;
+                loadSplitTold = false;   // ((0.9.8, #502) told again after this load, see OnLoadSplit)
                 lock (partStreak) partStreak.Clear();
                 bool wasDropping = resyncDropping;
                 resyncDropping = false;
@@ -6410,6 +6525,8 @@ namespace MPFever
         /// it is not loaded and the session ends.</summary>
         bool StopIfModsDiffer(GameLink game)
         {
+            // (0.9.8, #557) the host's game received: not loaded by a game that started before some of its mods were installed
+            if (menuMode && !game.InGame && RestartForNewMods("load")) return true;
             if (!(menuMode && !game.InGame && modCheck != null && modCheck.Differs.Count > 0)) return false;
             var text = F("Ces mods ne sont pas dans la même version que chez l'hôte ({0}) : {1}. Mettez-les à jour (mod.io ou Steam Workshop) pour avoir la même version que l'hôte, puis rejoignez à nouveau.",
                 "These mods are not the same version as the host's ({0}): {1}. Update them (mod.io or Steam Workshop) to have the host's version, then join again.", modCheck.Differs.Count, string.Join(", ", modCheck.Differs));
@@ -6587,6 +6704,8 @@ namespace MPFever
                 try
                 {
                     var plan = Mods.LoadPlan(lobbyMods);
+                    // ((0.9.8, #502) the loads made other worlds: this player's own personal mods left out, see OnLoadSplit)
+                    if (planAddsOff) { var pa = PlanWithoutAdds(plan); if (pa != plan) Log.W(T("Mods personnels ajoutés laissés de côté pour cette session (les chargements différaient).", "Own personal mods left out for this session (the loads differed).")); plan = pa; }
                     File.WriteAllText(Path.Combine(game.Dir, "load_mods.txt"), plan);
                     // (0.6.7) the savegame's mods for the mod in this game (the host's has host_mods.txt): a "no costs" mod turns the
                     // refund bookings off (see REFUND.freeBuilds in the bridge)
