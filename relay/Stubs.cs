@@ -16,6 +16,8 @@ namespace MPFever
     {
         public static readonly HashSet<string> MovedOut = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public static string InstalledDlcs() => "";
+        // (0.9.8, #557) the mods a started game found: the relay starts no game
+        public static void NoteLaunch() { }
     }
 
     // used by GameLink (the link to a running game), which the Linux relay never creates
