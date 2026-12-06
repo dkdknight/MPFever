@@ -105,6 +105,8 @@ it is stable enough.
       a click on a game notification (#475), a mod's demolition applied several times at once (#467) (0.9.6)
   [x] A mod's bus stop no longer crashes the host (#482), Town Transit Planner's pieces are no longer refused (#487),
       a big report keeps every action of the session (#473) (0.9.7)
+  [x] The resync loop of players' added personal mods found and stopped (#502); crashes fixed: Proton Steam invitations (#551),
+      Devers demolitions (#521), a street removed in its pause (#542), a mod's oil field (#509); paused joins (#562) (0.9.8)
   [x] Next to each player's name in the game: one sign for their sync and one for their game's pace (frames per second,
       simulation speed), green, yellow, orange or red: everybody sees which PC slows the session (#418) (0.9.0)
 

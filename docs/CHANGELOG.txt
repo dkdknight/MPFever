@@ -1,6 +1,8 @@
 MPFever - Changelog
 ===================
 
+0.9.9 - (in progress)
+
 0.9.8 - 2026-12-06: the resync loop of players' added personal mods is found and stopped (#502), Linux/Proton Steam invitations no longer crash (#551), crashes of Devers demolitions (#521), a street removed in the pause it was built in (#542) and a mod's oil field (#509) are fixed, joining a paused game no longer stands still (#562), mods installed while the game ran restart it (#557)
 
   - FIX (#502 #504 #505 #512 #513, lulei and Niklas, Sascha): a session resynchronised every 2 to 8 minutes, the whole evening.
