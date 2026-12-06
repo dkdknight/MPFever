@@ -1,7 +1,8 @@
 MPFever - Changelog
 ===================
 
-0.9.8 - (in progress)
+0.9.9 - (in progress)
+
   - NEW (experimental, server/, docs/DOCKER-SERVER.md): a dedicated server in one Linux Docker container (any x86-64 Docker host): the Windows game under Wine, started through
     Madeira Dock (Valve's own client library: real sign-in and licence check, no Steam desktop, about 280 MB; its sources are in server/dock/,
     unmodified at the import and maintained by this project: server/dock/MAINTAINING.md), software Vulkan with a layer that makes drawing a
@@ -54,6 +55,54 @@ MPFever - Changelog
   - REMOVED (from PR #435, at the maintainer's request): SRV_STEAM_MODE=offline, Dock's offline logon (CanLogonOffline / LogOnOffline, `session-offline-*`, exit codes 50-52, docs/OFFLINE.md) and the
     guide's section about running the account's game on two machines. The server uses a Steam account of its own that owns the game (the guide says so).
 
+0.9.8 - 2026-12-06: the resync loop of players' added personal mods is found and stopped (#502), Linux/Proton Steam invitations no longer crash (#551), crashes of Devers demolitions (#521), a street removed in the pause it was built in (#542) and a mod's oil field (#509) are fixed, joining a paused game no longer stands still (#562), mods installed while the game ran restart it (#557)
+
+  - FIX (#502 #504 #505 #512 #513, lulei and Niklas, Sascha): a session resynchronised every 2 to 8 minutes, the whole evening.
+    Niklas's game loaded the host's game with nine personal mods of his own added; at every load it made one entity more than
+    the host's (20931 and 20930), took an id of the free-id queue for it, and from then on every new vehicle had another id
+    there: the vehicles differed, the games were reloaded, and the same again. The first check where the loads made other worlds
+    now says so, in the log and the chat, with each game's personal mods, and the players' own personal mods are left out of
+    their next loads in that session (MPFEVER_LOADSPLIT=0: not told; MPFEVER_PLANADDSOFF=0: told only). Changed on purpose: a
+    personal mod a player ADDED to the host's game is left out of that session's next loads once such a split was seen.
+  - DIAG (#502): what a load makes up to its first step: load_diag_<n>.txt (the load's entities by caller, the free-id queue at
+    the load's copy and at the first step) and "loadDigest"/"loadMods" in the checks; the reports keep them (MPFEVER_LOADDIAG=0: none).
+  - FIX (#521 #519 #520 #528 #529, Domenik and CyrilPapadakis): Domenik's game stopped while it replayed a demolition of the mod
+    Devers ("SimEntityUpdateHelper.cpp:2013", the same construction twice in one update). Devers had laid its render constructions
+    twice at the same places on CyrilPapadakis' game and took both of each pair away in one build (11 of them at 6 places); on
+    Domenik's game one of each pair had another number, and found again by its place it was the other one: the same construction
+    twice in the build. Each reference of a list of demolitions now stands for a construction no other one of the list stands for
+    (the next one at that place), or is left out; a build that lists a construction twice keeps it once (MPFEVER_CONREFONCE=0: as
+    before).
+  - FIX (#542, also #373 #382, Samu and Holzi): a street built in a pause and taken away in that same pause closed the other
+    players' games ("Engine.h:323 GetComponentDataIndex" on the removed nodes): their games replayed the removal with the engine's
+    own segment removal, while the builder's game, which used its tool's proposal, did not close. Such a removal is now replayed
+    with the tool's own proposal; removals of older streets go the engine's way as before (MPFEVER_PAUSENEWREMOVE=0: as before).
+  - FIX (CRASH, #551 #552 #553, Linux/Proton): the game closed as a Linux player joined a friend by a Steam invitation (Proton's
+    lsteamclient crashed calling MPFever's status function given per Steam connection, inside RunCallbacks). Under Wine/Proton the
+    connections' states now come through Steam's own callback (SteamNetConnectionStatusChangedCallback_t, run by the game), as the
+    invitations already did there. Windows: unchanged (MPFEVER_WINESTEAMCB=0: as before).
+  - FIX (CRASH, #509 #510, Marcel and Anwender): bulldozing an onshore oil field of the "Oil Rigs from 1950" mod crashed the other
+    game (assertion AreAllNodesEmpty). The mod's script founds these fields from a file of its own; the replay removed their
+    entrance street and its node but not the field, which it did not take for an industry (0.8.3 looked at the file name only). A
+    construction whose engine component lists an industry is now removed with it too (MPFEVER_INDBYCOMP=0: as before).
+  - FIX (#562, Pascal and Pierre): a player joining a paused game stood still for minutes: his savegame already had Pierre's
+    paused actions (a mod's events), his game left them out, but waited 30 s for each of their turns of the pause ("paused build
+    turn 382 never applied here in 30 s"): the turns of an action are kept under its own key (a<number>@<time>) and were
+    announced after it. An action left out after a load now passes its turn over, also one announced later
+    (MPFEVER_STALETURNS=0: as before).
+  - FIX (#557, JanBl): the game stopped loading the host's game ("ProgramManager: Couldn't find program", Just More Weather): the
+    join review's Mod Hub had installed the host's mods while the game ran, and the game reads a mod's rendering programs only
+    when it starts. MPFever now notes the mods found when it starts the game; a mod of the host's game installed since then is
+    listed on the Multiplayer page ("installed while the game was running") and, once nothing else is missing, MPFever restarts
+    the game by itself and joins the same host again, before the host's game is loaded (MPFEVER_NEWMODRESTART=0: as before).
+  - FIX (#531 #538, PR #546 by ampynjord): MPFever stopped installing its mod on a Steam account whose game had no "mods" folder
+    yet (the move into it failed): the folder is made first (MPFEVER_MKMODSDIR=0: as before).
+  - FIX (PR #546 by ampynjord): the industry window's expansion preview is answered by the player's own game and no longer sent to
+    every game as an action (MPFEVER_EXTENDLOCAL=0: as before); autotest extendpreview checks the free ids stay alike.
+  - FIX (Discord, Sebbe): with one company per player, the line tool could not pick the railway station or the harbour another
+    company opened to the others (open or a toll): only their street stops. The tool points at the station's tracks, quays or
+    modules, which carry no station of their own; their station is now found through the construction they belong to
+    (MPFEVER_LINEPICKCON=0: as before).
 0.9.7 - 2026-11-24: a mod's bus stop no longer crashes the host (#482), Town Transit Planner's street pieces are no longer refused (#487), and a big report keeps every action of the session (#473)
   - FIX (#482 #483, magnu and williamcolberg): the host's game stopped twice in one evening when williamcolberg placed a stop of
     the Traditional Bus Stops mod ("Assertion '!mil.fatInstances.empty() || !mil.thinInstances.empty()'", CalcBoundingBox). Both

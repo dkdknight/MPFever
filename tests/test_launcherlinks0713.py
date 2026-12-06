@@ -86,6 +86,7 @@ check("the settings window as before (read only for a guest, every game gets the
 check("the first help: where to play (the old text with the old card)",
       'else h = !ConnCardOn ? PlayWhereText() : T("Hébergez une partie ou rejoignez un ami avec son adresse IP.' in main)
 
+# (0.9.8, #557: a third join of an address, the host joined again after the game's restart for the mods installed while it ran)
 # 5. what the sessions use stays: host / join themselves, the menu, Steam invitations, +mpfever_connect, the autotests, the server
 kept = [
     ("StartHost and StartClient", "void StartHost(string name, bool launch, GameLink existing = null)" in main
@@ -97,7 +98,7 @@ kept = [
      and 'StartClient("Client", "127.0.0.1", (int)portBox.Value, true)' in main),
     ("the Multiplayer page's host and join", "try { StartHost(name, false, menuGame); }" in main and "try { StartClient(name, host, port, false, menuGame," in main),
     ("the port of the page's lobby, the relay's, the old card's field", main.count("(int)portBox.Value") >= 5 and "int listenPort = server != null ? server.Port : (int)portBox.Value;" in main),
-    ("Steam invitations and --join", main.count('OnMenuRequest("join", addr, menuGame.Name)') == 2 and 'connect.IndexOf("+mpfever_connect", StringComparison.Ordinal)' in main
+    ("Steam invitations and --join", main.count('OnMenuRequest("join", addr, menuGame.Name)') == 3 and 'connect.IndexOf("+mpfever_connect", StringComparison.Ordinal)' in main
      and 'steamConnect = "+mpfever_connect " + viaSteam + pub + ":" + port' in main),
     ("the page's name shown and kept", 'SaveSetting("name", name);' in main and "nameBox.Text = name" in main),
     ("the buttons off once a session runs (Guard, the menu, the server)", "try { a(); running = true; hostBtn.Enabled = joinBtn.Enabled = localBtn.Enabled = false; }" in main

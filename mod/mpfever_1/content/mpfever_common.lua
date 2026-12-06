@@ -10,7 +10,7 @@ C.TAB = string.char(9)
 -- (0.7.9) this mod's version, the same as MPFever.exe's (tests/check_repo.py): the game says it in its "hello", and the launcher
 -- warns when the game runs another copy of the mod than the one it installed (issue #136: an old copy in the game's own
 -- mods folder, mods/release/MPFever/mod/mpfever_1, which the game takes before the player's mods folder)
-C.MODVERSION = "0.9.8"
+C.MODVERSION = "0.9.9"
 -- (0.7.11, #156) a custom entity's commands that name one (its move, its state, its removal), see the bridge's guard
 C.CUSTOM_ENTITY_FNS = { makeCustomEntityUpdateTransformationCmd = true, makeCustomEntityUpdateStateCmd = true, makeCustomEntityDestroyCmd = true }
 -- (0.7.11, #156/#158) Is entity e no mod's custom entity on this game? Such a command names it by its id on the game that made
@@ -1201,10 +1201,14 @@ function C.removeOnce(m, gone)
 	local rm, ks = m[key], {}
 	for k in pairs(rm) do if type(k) == "number" then ks[#ks + 1] = k end end
 	table.sort(ks)
+	-- ((0.9.8, #521) and a construction the build itself lists twice, once kept: the engine stops on it the same way, see
+	-- R.translateIn. MPFEVER_CONREFONCE=0: as before)
+	local here = os.getenv("MPFEVER_CONREFONCE") ~= "0" and {} or nil
 	local keep, n = {}, 0
 	for _, k in ipairs(ks) do
 		local e = rm[k]
-		if type(e) == "number" and gone[e] then n = n + 1 else keep[#keep + 1] = e end
+		if type(e) == "number" and (gone[e] or (here and here[e])) then n = n + 1 else keep[#keep + 1] = e end
+		if here and type(e) == "number" then here[e] = true end
 	end
 	if n == 0 then return 0, true end
 	local function full(t) return type(t) == "table" and next(t) ~= nil end
