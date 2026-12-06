@@ -26598,6 +26598,71 @@
       "ko": "{0}은(는) 호스트의 게임이 사용하는 차량, 건물 또는 오브젝트를 추가합니다. MPFever는 이를 빼고 진행할 수 없습니다. 그중 하나가 사용되는 순간 게임이 충돌합니다. 설치하세요.",
       "zh-CN": "{0} 添加了主机的游戏所使用的车辆、建筑或物体：MPFever 无法将其排除，一旦用到其中之一，你的游戏就会崩溃。请安装它。",
       "zh-TW": "{0} 新增了主機的遊戲所使用的車輛、建築或物件：MPFever 無法將其排除，一旦用到其中之一，你的遊戲就會當機。請安裝它。"
+    },
+    "Mods installed while the game was running ({0}): the game does not have all of them yet (it reads them when it starts). MPFever restarts the game, then joins again.": {
+      "de": "Mods, die installiert wurden, während das Spiel lief ({0}): Das Spiel hat sie noch nicht vollständig (es liest sie beim Start). MPFever startet das Spiel neu und tritt dann wieder bei.",
+      "es": "Mods instalados mientras el juego estaba en marcha ({0}): el juego aún no los tiene del todo (los lee al arrancar). MPFever reinicia el juego y vuelve a unirse.",
+      "it": "Mod installate mentre il gioco era in esecuzione ({0}): il gioco non le ha ancora del tutto (le legge all'avvio). MPFever riavvia il gioco, poi si unisce di nuovo.",
+      "nl": "Mods geïnstalleerd terwijl het spel draaide ({0}): het spel heeft ze nog niet volledig (het leest ze bij het starten). MPFever start het spel opnieuw en doet dan weer mee.",
+      "pl": "Mody zainstalowane podczas działania gry ({0}): gra nie ma ich jeszcze w całości (wczytuje je przy starcie). MPFever uruchamia grę ponownie, a potem znowu dołącza.",
+      "pt-BR": "Mods instalados enquanto o jogo estava rodando ({0}): o jogo ainda não os tem por completo (ele os lê ao iniciar). O MPFever reinicia o jogo e depois entra de novo.",
+      "ru": "Моды установлены, пока игра работала ({0}): игра ещё не загрузила их полностью (она читает их при запуске). MPFever перезапускает игру и снова подключается.",
+      "ja": "ゲームの実行中にインストールされたMOD（{0}）：ゲームはまだそれらを完全には読み込んでいません（起動時に読み込みます）。MPFeverがゲームを再起動し、もう一度参加します。",
+      "ko": "게임 실행 중에 설치된 모드({0}): 게임이 아직 이 모드들을 완전히 갖고 있지 않습니다(시작할 때 읽음). MPFever가 게임을 다시 시작한 뒤 다시 참가합니다.",
+      "zh-CN": "游戏运行时安装的模组（{0}）：游戏尚未完整读取它们（启动时才读取）。MPFever 将重启游戏，然后重新加入。",
+      "zh-TW": "遊戲執行時安裝的模組（{0}）：遊戲尚未完整讀取它們（啟動時才讀取）。MPFever 將重新啟動遊戲，然後重新加入。"
+    },
+    "=== The game restarts for the mods installed: the session ends ===": {
+      "de": "=== Das Spiel startet für die installierten Mods neu: Die Sitzung endet ===",
+      "es": "=== El juego se reinicia por los mods instalados: la sesión termina ===",
+      "it": "=== Il gioco si riavvia per le mod installate: la sessione termina ===",
+      "nl": "=== Het spel start opnieuw voor de geïnstalleerde mods: de sessie eindigt ===",
+      "pl": "=== Gra uruchamia się ponownie z powodu zainstalowanych modów: sesja się kończy ===",
+      "pt-BR": "=== O jogo reinicia por causa dos mods instalados: a sessão termina ===",
+      "ru": "=== Игра перезапускается из-за установленных модов: сеанс завершается ===",
+      "ja": "=== インストールされたMODのためゲームを再起動します：セッションを終了します ===",
+      "ko": "=== 설치된 모드 때문에 게임을 다시 시작합니다: 세션이 끝납니다 ===",
+      "zh-CN": "=== 因已安装的模组重启游戏：会话结束 ===",
+      "zh-TW": "=== 因已安裝的模組重新啟動遊戲：工作階段結束 ==="
+    },
+    "The game starts again with the mods installed.": {
+      "de": "Das Spiel startet mit den installierten Mods neu.",
+      "es": "El juego se inicia de nuevo con los mods instalados.",
+      "it": "Il gioco si riavvia con le mod installate.",
+      "nl": "Het spel start opnieuw met de geïnstalleerde mods.",
+      "pl": "Gra uruchamia się ponownie z zainstalowanymi modami.",
+      "pt-BR": "O jogo inicia de novo com os mods instalados.",
+      "ru": "Игра запускается снова с установленными модами.",
+      "ja": "インストールされたMODでゲームを再起動します。",
+      "ko": "설치된 모드로 게임을 다시 시작합니다.",
+      "zh-CN": "游戏将带着已安装的模组重新启动。",
+      "zh-TW": "遊戲將帶著已安裝的模組重新啟動。"
+    },
+    "installed while the game was running": {
+      "de": "installiert, während das Spiel lief",
+      "es": "instalado mientras el juego estaba en marcha",
+      "it": "installata mentre il gioco era in esecuzione",
+      "nl": "geïnstalleerd terwijl het spel draaide",
+      "pl": "zainstalowany podczas działania gry",
+      "pt-BR": "instalado enquanto o jogo estava rodando",
+      "ru": "установлен, пока игра работала",
+      "ja": "ゲームの実行中にインストール",
+      "ko": "게임 실행 중에 설치됨",
+      "zh-CN": "在游戏运行时安装",
+      "zh-TW": "在遊戲執行時安裝"
+    },
+    "The game reads a mod fully only when it starts: MPFever restarts the game and joins again as soon as every mod is here.": {
+      "de": "Das Spiel liest eine Mod erst beim Start vollständig: MPFever startet das Spiel neu und tritt wieder bei, sobald alle Mods da sind.",
+      "es": "El juego solo lee un mod por completo al arrancar: MPFever reinicia el juego y vuelve a unirse en cuanto estén todos los mods.",
+      "it": "Il gioco legge una mod per intero solo all'avvio: MPFever riavvia il gioco e si unisce di nuovo appena tutte le mod sono presenti.",
+      "nl": "Het spel leest een mod pas volledig bij het starten: MPFever start het spel opnieuw en doet weer mee zodra alle mods er zijn.",
+      "pl": "Gra wczytuje mod w całości dopiero przy starcie: MPFever uruchamia grę ponownie i znowu dołącza, gdy tylko wszystkie mody będą na miejscu.",
+      "pt-BR": "O jogo só lê um mod por completo ao iniciar: o MPFever reinicia o jogo e entra de novo assim que todos os mods estiverem aqui.",
+      "ru": "Игра полностью читает мод только при запуске: MPFever перезапустит игру и снова подключится, как только все моды будут на месте.",
+      "ja": "ゲームはMODを起動時にしか完全に読み込みません：すべてのMODがそろい次第、MPFeverがゲームを再起動してもう一度参加します。",
+      "ko": "게임은 시작할 때만 모드를 완전히 읽습니다: 모든 모드가 준비되면 MPFever가 게임을 다시 시작하고 다시 참가합니다.",
+      "zh-CN": "游戏只在启动时完整读取模组：所有模组到齐后，MPFever 会重启游戏并重新加入。",
+      "zh-TW": "遊戲只在啟動時完整讀取模組：所有模組到齊後，MPFever 會重新啟動遊戲並重新加入。"
     }
   }
 }

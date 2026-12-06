@@ -93,6 +93,7 @@ namespace MPFever
             ok &= RunModStop088();
             ok &= RunPersonalWorld0817();
             ok &= RunPersonalModels096();
+            ok &= RunNewModRestart098();
             ok &= RunFailClock0817();
             ok &= RunSafeInstall0817();
             ok &= RunBuildStamp0817();
@@ -1268,6 +1269,63 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
         /// <summary>(0.9.6, #471) A host's mod whose things its world uses (models, a train's configuration) is never left out of a
         /// player's game, even taken for personal by hand; an interface mod still may be; a host before 0.9.6 (no "res" field): kinds
         /// assets and load count; MPFEVER_PERSONALMODELS=0 as before.</summary>
+        /// <summary>(0.9.8, #557) A mod of the host's game installed while the player's game ran (the join review's Mod Hub) makes
+        /// MPFever restart the game before the host's game is loaded: JanBl's game stopped on a mod's rendering program that a game
+        /// started before the mod was there does not have ("ProgramManager: Couldn't find program", just_more_weather_1).</summary>
+        static bool RunNewModRestart098()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.8 mods installed while the game ran: " + what); ok &= cond; }
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-selftest-newmods-" + Guid.NewGuid().ToString("N"));
+            var kept = Environment.GetEnvironmentVariable("MPFEVER_NEWMODRESTART");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_NEWMODRESTART", null);
+                string Mod(string id)
+                {
+                    var d = Path.Combine(root, id);
+                    Directory.CreateDirectory(d);
+                    File.WriteAllText(Path.Combine(d, "mod.json"), "{\"modId\":\"" + id + "\"}");
+                    return d;
+                }
+                // the game starts with one of the host's mods; the review's Mod Hub then installs the weather mod
+                Mods.TestDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["selftest_rail"] = Mod("selftest_rail") };
+                Mods.Rescan();
+                Mods.NoteLaunch();
+                Mods.TestDirs["selftest_weather"] = Mod("selftest_weather");
+                Mods.Rescan();
+                var host = "selftest_rail|Rail Pack|mod.io||assets||1|1|1;;selftest_weather|Just More Weather|mod.io||assets||2|1|1";
+                var c = Mods.Compare(host, false);
+                var view = c.View.Split(new[] { ";;" }, StringSplitOptions.None).Select(r => r.Split('|')).ToList();
+                Check(view.First(r => r[0] == "selftest_weather")[5] == "restartnew", "the mod installed after the start: \"restartnew\" for the menu");
+                Check(view.First(r => r[0] == "selftest_rail")[5] != "restartnew", "  the one found at the start: as before");
+                Check(c.Restart.Count == 1 && c.Restart[0] == "Just More Weather" && c.Missing.Count == 0, "  listed to restart for, not missing");
+                Check(MainForm.NewModsAction(c, true) == "restart", "  nothing else to fix: MPFever restarts the game and joins again");
+                c.Missing.Add("Dark UI");
+                Check(MainForm.NewModsAction(c, true) == "", "  another mod still missing: no restart yet (the Mod Hub still downloads it)");
+                Check(MainForm.NewModsAction(Mods.Compare(host, false), false) == "", "  switched off: no restart");
+                // the game started again: it found both
+                Mods.NoteLaunch();
+                Check(Mods.Compare(host, false).Restart.Count == 0, "the game started again: nothing to restart for");
+                // MPFEVER_NEWMODRESTART=0: not looked at (the bug: the host's game loaded at once)
+                Mods.TestDirs.Remove("selftest_weather"); Mods.Rescan(); Mods.NoteLaunch();
+                Mods.TestDirs["selftest_weather"] = Mod("selftest_weather2"); Mods.Rescan();
+                Environment.SetEnvironmentVariable("MPFEVER_NEWMODRESTART", "0");
+                var off = Mods.Compare(host, false);
+                Check(off.Restart.Count == 0 && !off.View.Contains("restartnew"), "MPFEVER_NEWMODRESTART=0: the host's game would be loaded at once (the bug)");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_NEWMODRESTART", kept);
+                Mods.TestDirs = null;
+                Mods.Rescan();
+                Mods.NoteLaunch();
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
+        }
+
         static bool RunPersonalModels096()
         {
             bool ok = true;
