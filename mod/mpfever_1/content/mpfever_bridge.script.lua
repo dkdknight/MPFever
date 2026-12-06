@@ -775,6 +775,42 @@ K.stepsDigestAt = function(at, text)
 	return "absent"
 end
 
+-- (0.9.8, #502) "loadDigest", a diagnostic part of the checks (never a reason to reload): the loaded game's entity count and free-id
+-- queue at its first step, as the native module wrote them (native_load.txt, see load_diag.h). Report #502: Niklas's game, loaded
+-- with nine personal mods of his own, made one entity more at every load than the host's (20931 and 20930), took a queue id for it,
+-- and from then on every new vehicle had another id there: the games were reloaded every 2 to 8 minutes and parted again. Equal on
+-- every game when the loads made the same world. "absent": not written for this load yet (the file is the load's before, or the
+-- first step not made); "off": MPFEVER_LOADDIAG=0 or no native module. K.loadDigestAt(at, text): text is native_load.txt's content
+K.loadDigestAt = function(at, text)
+	if os.getenv("MPFEVER_LOADDIAG") == "0" or type(at) ~= "number" then return "off" end
+	if text == nil then
+		local f = C.IO and C.IO.open(C.DIR .. C.BS .. "native_load.txt", "rb")
+		if not f then return "off" end
+		text = f:read("*a") or ""
+		f:close()
+	end
+	local step, dg = tostring(text):match("^(%d+) %-?%d+ %d+ %d+ %d+ (%d+)")
+	step, dg = tonumber(step), tonumber(dg)
+	if not step or not dg then return "absent" end
+	-- (this script's state is made anew at every load: the first check's step is at or just after the load's; the file of the
+	-- load before has a step minutes older)
+	K.loadFloor = K.loadFloor or math.floor(at / STEP)
+	if step > K.loadFloor or K.loadFloor - step > 300 then return "absent" end
+	return step .. "/" .. dg
+end
+
+-- (0.9.8, #502) "loadMods", a diagnostic part: the personal mods of this game's load as the launcher planned them (load_mods.txt:
+-- "+id" added, "-id" left out, sorted), "none" without a plan. Told with "loadDigest" when the loads made other worlds
+K.loadModsText = function()
+	local plan = C.loadPlan and C.loadPlan()
+	if not plan then return "none" end
+	local t = {}
+	for id in pairs(plan.drop or {}) do t[#t + 1] = "-" .. id end
+	for _, id in ipairs(plan.add or {}) do t[#t + 1] = "+" .. id end
+	table.sort(t)
+	return #t > 0 and table.concat(t, ",") or "none"
+end
+
 -- (0.8.6, #150) "industriesDigest", a diagnostic part of the checks (never a reason to reload): the production state of every
 -- industry (its stock list's rules' and stocks' runtime data, the cargo it threw away), an order-free sum over the industries.
 -- #274's drift began as one cargo item more on one game and showed in "stocks" and "vehicles" only later: this tells at which
@@ -894,6 +930,10 @@ local function simHash(terrainSig, reg, n, buildIds, at)
 	local yCost = { contentHash = tY - tStart }
 	pcall(function() parts.stepsDigest = K.stepsDigestAt(tonumber(at)) end)
 	yCost.stepsDigest = os.clock() - tY
+	tY = os.clock()
+	pcall(function() parts.loadDigest = K.loadDigestAt(tonumber(at)) end)
+	pcall(function() parts.loadMods = K.loadModsText() end)
+	yCost.loadDigest = os.clock() - tY
 	tY = os.clock()
 	pcall(function() parts.industriesDigest = K.industriesDigest() end)
 	yCost.industriesDigest = os.clock() - tY
