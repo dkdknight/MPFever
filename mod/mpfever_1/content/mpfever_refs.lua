@@ -741,11 +741,21 @@ end
 -- replaying game crashed (assertion AreAllNodesEmpty, TransportNetworkSystem.cpp:635), three times on 2026-11-11, while the
 -- builder's game took the industry away. The industries of the removal are now removed with it, as the player's own
 -- constructions since issue #15. MPFEVER_INDREMOVE=0: as before)
+-- (0.9.8, #509 #510) An industry a mod's script founds from a file of its own: the "Oil Rigs from 1950" mod
+-- (historical_oil_platforms) replaces the map's oil wells by onshore oil fields at the start ("founded a replacement near
+-- Amöneburg: onshore oil field", the street 58170 to its node 22034 built by its script on both games). Marcel bulldozed one: the
+-- capture was the street, the node and the oil field, but the oil field was not in R.removedConstructions (its file name holds no
+-- "industr"), the replay removed the street and the node only and Anwender's game crashed on the node still connected to the oil
+-- field (assertion AreAllNodesEmpty, entity 22034 = that node), as #230 did. A construction is now an industry too when the engine
+-- says it has one (its component's industries list). MPFEVER_INDBYCOMP=0: by the file name only, as before
 function R.isIndustryConstruction(c)
 	-- (the engine's component is a userdata, not a table: its field read through pcall)
 	if c == nil then return false end
 	local ok, f = pcall(function() return c.fileName end)
-	return ok and type(f) == "string" and f:find("industr", 1, true) ~= nil
+	if ok and type(f) == "string" and f:find("industr", 1, true) ~= nil then return true end
+	if os.getenv("MPFEVER_INDBYCOMP") == "0" then return false end
+	local okn, n = pcall(function() return #c.industries end)
+	return okn and type(n) == "number" and n > 0
 end
 
 function R.removedConstructions(margs)
