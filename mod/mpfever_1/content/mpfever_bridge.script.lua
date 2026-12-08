@@ -23850,9 +23850,12 @@ local function coGui(st)
 		end
 		-- the tracks the other companies opened (their rule "open" or "toll", or gone companies'): this game's track tool may
 		-- connect to them (see the native module's IsOwnedDetour). Every 300 frames (1800 when listing the tracks is slow, see
-		-- G.openNet), written only when the list changes
-		if c and c.ent and G.frames - (G.openNetAt or -1000) >= (G.openNetEvery or 300) then
+		-- G.openNet), written only when the list changes. (sharing system) At once when the rights "b" given to this company change:
+		-- the bulldozer kept offering a depot 15 s after its right was taken back (the test of 2026-12-08)
+		local bSig = G.grantBSig(c)
+		if c and c.ent and (G.frames - (G.openNetAt or -1000) >= (G.openNetEvery or 300) or bSig ~= G.grantBSeen) then
 			G.openNetAt = G.frames
+			G.grantBSeen = bSig
 			local okO, errO = pcall(G.openNet, reg, c)
 			if not okO then log("companies: open tracks failed: " .. tostring(errO)) end
 		end
@@ -24403,6 +24406,18 @@ end
 -- constructions of a station, a depot, a warehouse, and the companies that gave their network of tracks and roads. Returns the
 -- entities, a signature of the grants (nil, "" when there is none) and the companies whose network it is. Made again when the
 -- grants change, else every 3 minutes (it reads every construction of the map: on a big map, not every minute).
+-- (sharing system) the active rights "b" given to this company, as a short text: a change makes G.openNet look at once
+G.grantBSig = function(me)
+	local st = G.featSt
+	local s = st and st.feat and st.feat.share
+	if not me or type(s) ~= "table" or type(s.grants) ~= "table" then return "" end
+	local sig = {}
+	for _, g in ipairs(s.grants) do
+		if g.state == "active" and g.to == me.id and not g.unpaid and tostring(g.rights):find("b", 1, true) then sig[#sig + 1] = tostring(g.id) end
+	end
+	table.sort(sig)
+	return table.concat(sig, ",")
+end
 G.grantNet = function(me)
 	local st = G.featSt
 	local s = st and st.feat and st.feat.share
