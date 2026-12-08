@@ -247,7 +247,7 @@ cmd_run() {
 
   restrict_wine_root
   # Madeira Dock: Valve's own client library signs in with the remembered session, checks the licence and starts the game
-  # the transfer file (the Steam token) lives in a folder of memory that Wine's Z: does not reach, seen by Dock alone as the drive Y: (a mod's Lua finds it neither under Z: nor on disk)
+  # the transfer file (the Steam token) lives in a folder of memory that Wine's Z: does not reach, reached as the drive Y: (Z: does not show it and it is never on disk; Y: is a drive of the whole prefix, the game sees it too)
   AUTHDIR=/dev/shm/mpfever-auth; AUTH="$AUTHDIR/dock-auth.mdock"; STOPFILE="$RUN/stop"
   rm -rf "$AUTHDIR" "$STOPFILE" "$RUN/dock-auth.mdock"; mkdir -m 700 "$AUTHDIR"
   ln -sfn "$AUTHDIR" "$WINEPREFIX/dosdevices/y:"

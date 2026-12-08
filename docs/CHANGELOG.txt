@@ -49,7 +49,7 @@ MPFever - Changelog
     server/tests/test_newworld.py. Guide: "A new world made by the server".
   - FIX (second review of PR #435): `newworld_save` is a host-only message (a player could have made every game overwrite a savegame of its choosing) and the interface script acts on it
     only in a dedicated server's game (MPFEVER_SERVER=1); tests/test_newworldsave_guard.py. A world still being made is not joinable ("The world is still being made") nor listed, and a new world
-    that fails or times out ends its session instead of staying hosted. Docker: the Steam transfer file is written in a folder of memory that Wine's Z: does not reach (drive Y: for Dock only),
+    that fails or times out ends its session instead of staying hosted. Docker: the Steam transfer file is written in a folder of memory that Wine's Z: does not reach (drive Y:, which the game sees too),
     and SRV_MODS_SYNC is off by default (tested: a path of the form \\?\unix\... still reads the container's files, the guide says the container is not a boundary for a mod's code);
     release.yml reads docker_server_revision through an environment variable.
   - REMOVED (from PR #435, at the maintainer's request): SRV_STEAM_MODE=offline, Dock's offline logon (CanLogonOffline / LogOnOffline, `session-offline-*`, exit codes 50-52, docs/OFFLINE.md) and the
