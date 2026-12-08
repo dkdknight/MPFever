@@ -53,7 +53,10 @@ def block(src, start, end="\nend\n"):
     return src[i:src.index(end, i) + len(end)]
 
 
+shareState = block(bridge, "SIM.shareState = function()")
+shareCovers = block(bridge, "SIM.shareCovers = function(at)")
 shareCheck = block(bridge, "SIM.shareCheck = function(fn, i, e, actor, owner, remove, at)")
+ownerWait = block(bridge, "function G.ownerWait(a)")
 buildGuard = block(bridge, "SIM.buildGuardWhy = function(co, prop, at, bind)")
 ownerSkip = block(bridge, "function G.ownerSkip(a)")
 ownerSelf = block(bridge, "G.ownerSelf = function(copy, at)")
@@ -83,8 +86,9 @@ M.rt.describe = function(env, e) if OWNER[e] == 1 then return "depot", "D:truck@
 M.rt.lots = function() return {} end
 ST = { opts = { grants = true }, feat = { share = { grants = {}, gone = {} } } }
 SIM.stGui = ST
+SIM.stGuiAt = 10000
 """
-GUARD = shareCheck + buildGuard + ownerSkip + ownerSelf + ownerSelfClick
+GUARD = shareState + shareCovers + shareCheck + buildGuard + ownerWait + ownerSkip + ownerSelf + ownerSelfClick
 
 L = lua52.LuaRuntime(unpack_returned_tuples=True)
 M = L.execute(share)
@@ -137,7 +141,10 @@ check("a game whose state has not the end yet (the grant still active): the same
 print("the options and the switches")
 run(grant("b"))
 run("ST.opts = { grants = false }; ST.optsText = ''")
-check("the option grants off: refused whatever is stored", why(DEMOLISH) is not None)
+check("the option grants off: no guard at all, as before the sharing system (review of 2026-12-08)", why(DEMOLISH) is None and why(REBUILD) is None)
+run("ST.feat.share.grants = {}")
+check("  and with no grant either", why(DEMOLISH) is None)
+run(grant("b"))
 run("ST.opts = { grants = true }")
 run("ENV.MPFEVER_BUILDGUARD = '0'")
 check("MPFEVER_BUILDGUARD=0 (the host's setting): no check", why(DEMOLISH) is None and why(REBUILD) is None and why("{ toRemove = { 701 }, toAdd = {} }", 0, 3) is None)
@@ -154,6 +161,41 @@ run("ENV.MPFEVER_SHARELOG = '1'; SIM.shareLogs = nil; SIM.shareWhyN = nil")
 why(DEMOLISH)
 check("  with it, the check says what it looked at", run("return #LOGS") >= 1)
 run("ENV.MPFEVER_SHARELOG = nil")
+
+print("a replay waits for a state that covers its stamp (review of 2026-12-08: no margin taken on trust)")
+def wait(at, frames=110):
+    return run("G.frames = %d; return G.ownerWait({ co = 2, uid = 'w%d', at = %d, args = { { toRemove = { 701 }, toAdd = {} } } })" % (frames, at, at))
+run(grant("b", frm=0) + "; SIM.stGuiAt = 10000; G.ownerWaitAt = nil")
+check("a stamp within the margin of the interface's state: judged at once", wait(10000 + 1999) is False and wait(9000) is False)
+check("a stamp the state is too old for: the replay waits", wait(10000 + 2000) is True)
+check("  once the state is recent enough: judged", run("SIM.stGuiAt = 11000; return true") and wait(12000) is False)
+run("SIM.stGuiAt = 10000; G.ownerWaitAt = nil")
+check("  never more than 10 s (then judged, logged)", wait(15000, 110) is True and wait(15000, 800) is False and "desync risk" in str(run("return LOGS[#LOGS]")))
+check("the simulation's own state never waits", run("SIM.stateObj = { get = function() return ST end }; local r = G.ownerWait({ co = 2, uid = 'x', at = 99999, args = { { toRemove = { 701 } } } }); SIM.stateObj = nil; return r") is False)
+check("a build that removes nothing, or the option off: no wait",
+      run("return G.ownerWait({ co = 2, uid = 'y', at = 99999, args = { { toRemove = {} } } })") is False
+      and run("ST.opts = { grants = false }; local r = G.ownerWait({ co = 2, uid = 'z', at = 99999, args = { { toRemove = { 701 } } } }); ST.opts = { grants = true }; return r") is False)
+check("the replay queue asks it before applying", "elseif due and G.ownerWait(a) then" in bridge)
+check("the interface notes its state's game time", "SIM.stGui = st; SIM.stGuiAt = select(2, pcall(gameTime))" in bridge)
+run("SIM.stGuiAt = 10000")
+
+print("the line tool sees a use grant (review of 2026-12-08)")
+check("shares.txt carries the use grants", '"use\\t" .. clean(k) .. "\\t" .. clean(c)' in bridge)
+check("the interface reads them before the station rules", 'local uk, uco = line:match("^use" .. C.TAB' in ui and "U.useGrants = use" in ui)
+fr = block(ui, "local function foreignRule(sg)")
+check("foreignRule: a station or warehouse given in use is open for this company", 'if g and g[U.myCo] then return "open", 0, false end' in fr
+      and "(U.useGrants and next(U.useGrants) ~= nil)" in fr)
+L3 = lua52.LuaRuntime(unpack_returned_tuples=True)
+L3.execute("""
+C = { IO = io, DIR = '', BS = '', NL = string.char(10), TAB = string.char(9) }
+U = { coMap = { [50] = 1 }, myCo = 2 }
+R = { sgKey = function(sg) return 'c:st@1,1#0' end }
+function ownerOf(e) return 50 end
+U.stationRuleOf = function(key, co) return 'private', 0, true end
+""" + fr.replace("local function foreignRule", "function foreignRule"))
+check("  a private station of company 1 with no grant: private", L3.execute("U.useGrants = {}; return (foreignRule(7))") == "private")
+check("  given in use to this company: open", L3.execute("U.useGrants = { ['station|c:st@1,1#0'] = { [2] = true } }; return (foreignRule(7))") == "open")
+check("  given to another company: still private", L3.execute("U.useGrants = { ['station|c:st@1,1#0'] = { [3] = true } }; return (foreignRule(7))") == "private")
 
 print("the replay of a native build, the script path, the builder's own game")
 run(grant("b", frm=0))

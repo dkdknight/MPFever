@@ -217,7 +217,6 @@ Not run in game: the team leads (offline test only), a warehouse's `u` right.
 - `G.grantNet` reads every construction of the map: every 3 minutes (and when the grants change) instead of every minute.
 - Not changed: `U.shareBarParam` still runs the game's Manage Line / Manage Vehicles `onClick` once per draw to read its target, with `fireEvent` replaced so that nothing fires (the game gives the action bar no entity: the tealdef of `ActionButtonBarParams` has none, and a cache per closure does not hold, the game makes new ones at each draw).
 
-
 ## 17. Measured after the review of #544 (2026-12-04, scenario ownertest, two games on one PC, the `testpkg` savegame: company 1 has 3 depots)
 
 Modes 6, 7 and 8 of `MPFEVER_OWNERGRANT` (in `mpfever_autotest.lua`): the answer to "does using the right `b` leave the games apart?".

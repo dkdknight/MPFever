@@ -786,8 +786,15 @@ local function pollShares()
 	f:close()
 	if txt == U.shareTxt then return end
 	U.shareTxt = txt
-	local t = {}
+	local t, use = {}, {}
 	for line in txt:gmatch("[^" .. C.NL .. "]+") do
+		-- (sharing system: "use TAB kind|key TAB company", the use another company gave this one, see the bridge's shares.txt)
+		local uk, uco = line:match("^use" .. C.TAB .. "(.-)" .. C.TAB .. "(%d+)$")
+		if uk then
+			use[uk] = use[uk] or {}
+			use[uk][tonumber(uco)] = true
+			goto nextLine
+		end
 		local k, rule, fee = line:match("^(.-)" .. C.TAB .. "(%a+)" .. C.TAB .. "(%d+)$")
 		if k then
 			t[k] = { rule = rule, fee = tonumber(fee) or 0 }
@@ -796,8 +803,10 @@ local function pollShares()
 			local n = tonumber(fee2) or 0
 			if k2 then t[k2] = { rule = n > 0 and "toll" or "private", fee = n } end
 		end
+		::nextLine::
 	end
 	U.stationRules = t
+	U.useGrants = use
 	U.shareVersion = (U.shareVersion or 0) + 1
 end
 
@@ -935,9 +944,18 @@ local function foreignRule(sg)
 	local co = owner and U.coMap[owner]
 	if not co or co == U.myCo then return nil end
 	local key = nil
-	if U.stationRules and next(U.stationRules) ~= nil then
+	if (U.stationRules and next(U.stationRules) ~= nil) or (U.useGrants and next(U.useGrants) ~= nil) then
 		local okk, k = pcall(R.sgKey, sg)
 		if okk then key = k end
+	end
+	-- (sharing system) a station or warehouse its owner gave this company the use of: open and free for it, as the game's own rule says
+	-- (mpfever_eco.lua E.useGranted, E.stopFee)
+	local ug = U.useGrants
+	if key and ug and U.myCo then
+		for _, kind in ipairs({ "station", "warehouse" }) do
+			local g = ug[kind .. "|" .. tostring(key)]
+			if g and g[U.myCo] then return "open", 0, false end
+		end
 	end
 	return U.stationRuleOf(key, co)
 end
