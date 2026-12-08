@@ -253,6 +253,11 @@ bf = bf[:bf.index("\n}\n") + 3]
 check("the bulldozer's filter lets the other companies' players in for a bull_net entity only, on the interface's thread",
       "InBullNet(entity)" in bf and "GetCurrentThreadId() == g_mainTid" in bf and "g_bullAcceptOrig(filter, entity)" in bf)
 check("  and puts the owner list back after the call", "v[0] = b0; v[1] = e0; v[2] = c0;" in bf and bf.index("bool r = g_bullAcceptOrig") < bf.index("v[0] = b0; v[1] = e0;"))
+bp = nat[nat.index("static bool BullPickDetour("):]
+bp = bp[:bp.index("\n}\n") + 3]
+check("the bulldozer's pick gets the other companies' players for a bull_net entity only, on the interface's thread",
+      "InBullNet(*(const i32*)ent)" in bp and "GetCurrentThreadId() == g_mainTid" in bp and "(u64)v2" in bp)
+check("  its call found by its place in the bulldozer's Step", "4C 8D 8E 60 0A 00 00 4D 8B 07 48 8B 56 30 48 8B 4C 24 60 E8" in nat)
 check("  installed with the open tracks, off with MPFEVER_NOBULLGRANT=1", "if (g_layout) InstallBullGrant();" in nat and '"MPFEVER_NOBULLGRANT"' in nat)
 scen = bridge
 if os.path.exists(os.path.join(CONTENT, "mpfever_autotest.lua")):   # (the scenarios' own file, once they leave the bridge)
