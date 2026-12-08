@@ -5443,7 +5443,7 @@ H.ownertest = function(from, p)
 		if not okP then note("remove " .. what .. " " .. tostring(e) .. ": the proposal could not be made: " .. shortErr(errP)) end
 	end
 	local steps = {}
-	local function step(what, start, done) steps[#steps + 1] = { what = what, start = start, done = done } end
+	local function step(what, start, done, limit) steps[#steps + 1] = { what = what, start = start, done = done, limit = limit } end
 	step("a company here", function() end, function() return G.co ~= nil and G.myCo ~= nil and otherCo() ~= nil or C.ROLE == "host" and G.co ~= nil end)
 	step("settle", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 300 end end)())
 	step("before", function()
@@ -5460,7 +5460,7 @@ H.ownertest = function(from, p)
 	-- the sharing system (MPFEVER_OWNERGRANT=0: the option "grants" on, nothing given; =1: the host's chief gives the client's company
 	-- the right to build on its depot (b), to manage its station and its line (m); the client accepts; its attempts then follow;
 	-- =6: only the right b on its depot, and the client only demolishes that depot: a granted demolition and nothing forged, to see whether
-	-- using the right alone leaves the games apart)
+	-- using the right alone leaves the games apart; =9: the real bulldozer, a person at the client's game, a right given then taken back)
 	local grantMode = os.getenv("MPFEVER_OWNERGRANT")
 	-- (=6 and =8: only the right b on the depot, and the client only demolishes it; =8: the client does not answer the offer, so it has no
 	-- right: its build is left out at its click and the games stay together)
@@ -5487,6 +5487,76 @@ H.ownertest = function(from, p)
 				uiRequest("makeScriptingSendEventCmd", { n = 4, [1] = "mpfever", [2] = "mpfever", [3] = "co_depot_default", [4] = { rule = "private", toll = 0 } })
 				note("host: the company's stations and depots are private")
 			end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 240 end end)())
+	end
+	-- (=9, the maintainer's review of 2026-12-08: the REAL bulldozer, a person at the client's game) The host gives the right "b" on two
+	-- of its depots; the client accepts; its camera is put over the first one, which the person bulldozes by hand (it must go on both
+	-- games); the host then takes the right on the second one back, the client's camera goes over it and the person tries the bulldozer
+	-- again (it must stay on both games: the tool does not let it be picked, or the build is left out at the click). The sync checks of
+	-- the whole run say whether the games stayed together. MPFEVER_SCENARIO_SECONDS=1500 at least.
+	if grantMode == "9" and SH then
+		local function stands(e) return e ~= nil and api.engine.entityExists(e) and api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION) ~= nil end
+		local function keyOf(e) local k, key = SH.rt.describe({ R = R, E = C.eco() }, e or -1); return k == "depot" and key or nil end
+		local function grantOn(key, state)
+			for _, g in ipairs((GS() or {}).grants or {}) do if g.kind == "depot" and g.key == key and g.state == (state or "active") then return g end end
+			return nil
+		end
+		local function lookAt(e)
+			pcall(function()
+				local c = api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION)
+				local m = c.transf
+				local x, y = m[13], m[14]
+				local cam = api.gui.camera
+				local d = cam.getCameraData()
+				if d.x ~= nil then d.x, d.y = x, y else d[1], d[2], d[3] = x, y, 150 end
+				cam.setCameraData(d)
+			end)
+		end
+		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
+		step("two depots", function()
+				local ds = constructionsOf(victim(), "depots")
+				targets.depotA, targets.depotB = ds[1], ds[2]
+				targets.keyA, targets.keyB = keyOf(ds[1]), keyOf(ds[2])
+				note("real tool: depot A " .. tostring(ds[1]) .. " '" .. tostring(targets.keyA) .. "', depot B " .. tostring(ds[2]) .. " '" .. tostring(targets.keyB) .. "'")
+			end, function() return true end)
+		if C.ROLE == "host" then
+			step("give b on both depots", function()
+					local other = otherCo()
+					for _, key in ipairs({ targets.keyA, targets.keyB }) do
+						if other and key then note("host gives b on depot '" .. key .. "' to company " .. other.id); gReq("offer", { to = other.id, kind = "depot", key = key, rights = "b", rent = 0, months = 0 }) end
+					end
+				end, function() return grantOn(targets.keyA) ~= nil and grantOn(targets.keyB) ~= nil end, 3600)
+			step("depot A bulldozed by hand on the client's game", function() end, function() return not stands(targets.depotA) end, 60 * 330)
+			step("take the right on depot B back", function()
+					local g = grantOn(targets.keyB)
+					if g then note("host takes back grant " .. g.id .. " on depot B"); gReq("revoke", { id = g.id }) end
+				end, function() return grantOn(targets.keyB) == nil end, 3600)
+			step("the client tries depot B", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 60 * 150 end end)(), 60 * 160)
+		else
+			local answered = {}
+			step("accept the rights", function() end, function()
+					for _, g in ipairs((GS() or {}).grants or {}) do
+						if g.state == "offer" and g.to == G.myCo and not answered[g.id] then answered[g.id] = true; gReq("answer", { id = g.id, accept = true }) end
+					end
+					return grantOn(targets.keyA) ~= nil and grantOn(targets.keyB) ~= nil
+				end, 3600)
+			step("the grants start", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 600 end end)())
+			step("bulldoze depot A by hand", function()
+					lookAt(targets.depotA)
+					note("A PERSON: in the CLIENT's game, take the bulldozer and demolish the depot under the camera (depot A, " .. tostring(targets.depotA) .. "), within 5 minutes")
+					G.coSay("AUTOTEST: bulldoze the depot under the camera (depot A)")
+				end, function() return not stands(targets.depotA) end, 60 * 300)
+			step("after depot A", function() note("depot A " .. (stands(targets.depotA) and "STILL STANDS here (not bulldozed in time?)" or "bulldozed by hand: gone here")) end, function() return true end)
+			step("the right on depot B taken back", function() end, function() return grantOn(targets.keyB) == nil end, 3600)
+			step("its end counts", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 600 end end)())
+			step("try depot B by hand", function()
+					lookAt(targets.depotB)
+					note("A PERSON: in the CLIENT's game, try to bulldoze the depot under the camera (depot B, " .. tostring(targets.depotB) .. ") within 2 minutes: the right was taken back")
+					G.coSay("AUTOTEST: try to bulldoze the depot under the camera (depot B): the right was taken back")
+				end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 60 * 120 end end)(), 60 * 130)
+		end
+		step("the end", function()
+				note("real tool, on this game (" .. C.ROLE .. "): depot A " .. (stands(targets.depotA) and "stands" or "gone") .. ", depot B " .. (stands(targets.depotB) and "stands" or "gone"))
+			end, function() return true end)
 	end
 	if C.ROLE == "client" and grantMode == "5" then
 		-- (counts the host's ROAD segments (tracks are open by default, only the roads follow the grant) that are in this game's open_net.txt: G.netIn of G.netMine; see G.grantNet and G.openTracks)
@@ -5619,7 +5689,7 @@ H.ownertest = function(from, p)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 400 then
 				note("vehicle bought at the host's private depot: vehicles " .. veh0 .. " -> " .. #R.entitiesWith("TRANSPORT_VEHICLE")); return true end end end)())
-	elseif C.ROLE == "client" and grantMode ~= "4" and grantMode ~= "7" then
+	elseif C.ROLE == "client" and grantMode ~= "4" and grantMode ~= "7" and grantMode ~= "9" then
 		if not depotOnly then
 		step("sell the host's vehicle", function()
 				if not targets.veh then return note("no vehicle to try") end
@@ -5656,7 +5726,7 @@ H.ownertest = function(from, p)
 			end,
 			(function() local t0; return function() t0 = t0 or G.frames; if G.frames - t0 > 360 then
 				note("depot " .. tostring(targets.depot) .. " " .. (targets.depot and api.engine.entityExists(targets.depot) and "still exists here" or "is gone here")); return true end end end)())
-	elseif C.ROLE ~= "client" or grantMode == "7" then
+	elseif (C.ROLE ~= "client" or grantMode == "7") and grantMode ~= "9" then
 		if grantMode == "7" and C.ROLE ~= "client" then
 			-- (=7: the baseline of =6: the host demolishes its OWN depot with the same scripted build, nobody else involved)
 			step("remove its own depot", function()
@@ -5692,8 +5762,8 @@ H.ownertest = function(from, p)
 		local function poll()
 			local ok, d = pcall(s.done)
 			if ok and d then return nextStep() end
-			local limit = s.what == "stay open" and (tonumber(os.getenv("MPFEVER_OWNERWATCH")) or 0) + 1200 or 2400
-			if G.frames - since > limit then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within 40 s"); return nextStep() end
+			local limit = s.limit or (s.what == "stay open" and (tonumber(os.getenv("MPFEVER_OWNERWATCH")) or 0) + 1200 or 2400)
+			if G.frames - since > limit then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within " .. math.floor(limit / 60) .. " s"); return nextStep() end
 			G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
 		end
 		G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
