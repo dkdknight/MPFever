@@ -49,11 +49,36 @@ MPFever - Changelog
     server/tests/test_newworld.py. Guide: "A new world made by the server".
   - FIX (second review of PR #435): `newworld_save` is a host-only message (a player could have made every game overwrite a savegame of its choosing) and the interface script acts on it
     only in a dedicated server's game (MPFEVER_SERVER=1); tests/test_newworldsave_guard.py. A world still being made is not joinable ("The world is still being made") nor listed, and a new world
-    that fails or times out ends its session instead of staying hosted. Docker: the Steam transfer file is written in a folder of memory that Wine's Z: does not reach (drive Y: for Dock only),
+    that fails or times out ends its session instead of staying hosted. Docker: the Steam transfer file is written in a folder of memory that Wine's Z: does not reach (drive Y:, which the game sees too),
     and SRV_MODS_SYNC is off by default (tested: a path of the form \\?\unix\... still reads the container's files, the guide says the container is not a boundary for a mod's code);
     release.yml reads docker_server_revision through an environment variable.
   - REMOVED (from PR #435, at the maintainer's request): SRV_STEAM_MODE=offline, Dock's offline logon (CanLogonOffline / LogOnOffline, `session-offline-*`, exit codes 50-52, docs/OFFLINE.md) and the
     guide's section about running the account's game on two machines. The server uses a Steam account of its own that owns the game (the guide says so).
+  - FIX (#586, Martas76 and TheFloxiCz): a computer company's buses stood 15 to 45 minutes with "No path" at the player
+    company's stops, until the player removed one. The company now looks at its vehicles: a line whose vehicles find no path has
+    a problem (two looks in a row: its vehicles sold, then the line), and the other companies' stops of that line are not used
+    again; the pair of towns is made again with other stops. What a company learnt (its given-up pairs of stops, those stops,
+    the tolls too dear) is kept in the session's folder and read back after a resynchronisation: it made the same failing line
+    again after each reload (MPFEVER_AISTUCK=0: as before).
+  - FIX (#569, julia and Henrik): the mod A Corporate World names the industries after brands ("Kuwait Petroleum Vang"). An
+    industry has no name of its own: the game renames its name stem, as the base game does for the industries, stations and
+    depots of a construction. MPFever's check against names on things without one (#162) turned every such rename down on every
+    game; the mod saw the old name and sent it again: 18421 refused actions in one evening, 75 industries about 200 times a minute.
+    Such a rename of an industry, station or depot whose name stem exists can go to the game on every game with MPFEVER_NAMESTEM=1
+    (off until checked in a real game: the stem may be the town); anything else without a name is still turned down. A game script's rename that every game turned
+    down is not sent again for 10 minutes, it is answered at once on its own game (MPFEVER_GSNAMEONCE=0: sent every time).
+
+  - FIX (#583, arian and Lukas; #542 again): the 0.9.8 fix of #542 was not enough. In a pause Lukas took away 13 pieces of track,
+    among them pieces arian had built and upgraded in that same pause; arian's game replayed the removal with the tool's own
+    proposal, as 0.9.8 does, and closed all the same ("Engine.h:323 GetComponentDataIndex" on the removed nodes). The game that
+    replays such a removal closes whatever the way; the game whose tool made it does not. The tools now turn such a removal down
+    before the click, with the reason in red: "Unpause the game to remove pieces built during this pause". Only a pure removal,
+    only in a pause, only of pieces built in that pause, by any player (MPFEVER_PAUSENEWVETO=0: as before). Changed on purpose:
+    those pieces are taken away once the game runs again.
+  - FIX (#566, Derrick and Ed): back to the main menu and the same savegame started again, the session never started ("The games
+    are not at the same time (31838400, 31739200)"). Ed's game still ran the world of the session before when it joined the new
+    one, and said that world's time; the start came a second before its new world's clocks and read the old one. A game's "ready"
+    now gives that player's clock the time of the world it just loaded (MPFEVER_HELLOCLOCK=0: as before).
 
 0.9.8 - 2026-12-06: the resync loop of players' added personal mods is found and stopped (#502), Linux/Proton Steam invitations no longer crash (#551), crashes of Devers demolitions (#521), a street removed in the pause it was built in (#542) and a mod's oil field (#509) are fixed, joining a paused game no longer stands still (#562), mods installed while the game ran restart it (#557)
 
