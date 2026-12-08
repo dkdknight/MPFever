@@ -3,6 +3,19 @@ MPFever - Changelog
 
 0.9.9 - (in progress)
 
+  - AI: the computer companies' railways come within reach. In a soak of 7 years of game (Normal and Hard companies) not
+    one railway was built: the Hard company's railway of 2.7 km waited for 15.2 million while its buses spent every million it
+    earned. A railway's first train now has 3 wagons (a train more, full length, where cargo waits), and while a railway waits
+    for its money and the company's lines earn, its new lines of buses and trucks wait once it holds a third of the price (and until it is built); its full
+    lines still get their vehicles (MPFEVER_AIRAILFIRST=<wagons>, 0: as before; MPFEVER_AIRAILSAVE=0: as before). A company
+    with twice its level's spare money besides its reserve waits a quarter as long after a new line: the Normal company sat idle
+    on 9 million (MPFEVER_AIRICHSETTLE=0: as before).
+    The plan of a railway's way now runs in slices (the game is not held; it was given up after 2 s: "the plan took longer
+    than 2 s" for 2.7 km), and the way is checked before the company saves for it: it saved 17 million for railways over water
+    and through town houses (MPFEVER_AIRAILSLICE=0: as before). The check waits no longer than a minute for its slices (it
+    came 10 minutes late) and only looks at the town houses near the track (a 9 km look held the game 4 s, now 0.2 s).
+  - FIX: a computer company's step failed ("attempt to index local 'con'") when an industry it wanted to join to the streets
+    had closed since it was picked.
   - FIX (#586, Martas76 and TheFloxiCz): a computer company's buses stood 15 to 45 minutes with "No path" at the player
     company's stops, until the player removed one. The company now looks at its vehicles: a line whose vehicles find no path has
     a problem (two looks in a row: its vehicles sold, then the line), and the other companies' stops of that line are not used

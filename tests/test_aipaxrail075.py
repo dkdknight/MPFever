@@ -148,7 +148,7 @@ def main():
     check("A.paxNextAt = E.G.frames + 3600" in lv[:500], "a pair left: the next one a minute later (each plan holds the host's game a little)")
     fin = src[src.find("function RP.finish(E, co, sa, sb, money)"):]
     check("template.stops = { freightStop(E, sa.term, stop0, pid), freightStop(E, sb.term, stop0, pid) }" in fin, "both stops of its line load the passengers")
-    check("RL.buyTrain(E, co, depot.depot, t, pid, depot.pos)" in fin and "local t = RL.train(E, pid)" in fin, "its train: coaches for the passengers")
+    check("RL.buyTrain(E, co, depot.depot, t, pid, depot.pos)" in fin and "local t = RL.train(E, pid, RL.firstWagons())" in fin, "its train: coaches for the passengers")
 
     print(f"\n{len(failures)} failure(s)" if failures else "\nall passed")
     return 1 if failures else 0
