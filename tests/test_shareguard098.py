@@ -254,7 +254,10 @@ check("the bulldozer's filter lets the other companies' players in for a bull_ne
       "InBullNet(entity)" in bf and "GetCurrentThreadId() == g_mainTid" in bf and "g_bullAcceptOrig(filter, entity)" in bf)
 check("  and puts the owner list back after the call", "v[0] = b0; v[1] = e0; v[2] = c0;" in bf and bf.index("bool r = g_bullAcceptOrig") < bf.index("v[0] = b0; v[1] = e0;"))
 check("  installed with the open tracks, off with MPFEVER_NOBULLGRANT=1", "if (g_layout) InstallBullGrant();" in nat and '"MPFEVER_NOBULLGRANT"' in nat)
-check("ownertest mode 9 counts a person's steps in seconds", "os.clock() - sinceClock > s.secs" in bridge)
+scen = bridge
+if os.path.exists(os.path.join(CONTENT, "mpfever_autotest.lua")):   # (the scenarios' own file, once they leave the bridge)
+    scen += read("mpfever_autotest.lua")
+check("ownertest mode 9 counts a person's steps in seconds", "os.clock() - sinceClock > s.secs" in scen)
 
 print("the stations' and depots' combo while the option is off")
 check("the old combo stays unless the option grants is on", "U.oldShareCombo = function() return U.OLD_SHARE_COMBO or not U.shareGrantsOn() end" in ui
