@@ -9,6 +9,13 @@ MPFever - Changelog
     again; the pair of towns is made again with other stops. What a company learnt (its given-up pairs of stops, those stops,
     the tolls too dear) is kept in the session's folder and read back after a resynchronisation: it made the same failing line
     again after each reload (MPFEVER_AISTUCK=0: as before).
+  - FIX (#569, julia and Henrik): the mod A Corporate World names the industries after brands ("Kuwait Petroleum Vang"). An
+    industry has no name of its own: the game renames its name stem, as the base game does for the industries, stations and
+    depots of a construction. MPFever's check against names on things without one (#162) turned every such rename down on every
+    game; the mod saw the old name and sent it again: 18421 refused actions in one evening, 75 industries about 200 times a minute.
+    Such a rename of an industry, station or depot whose name stem exists can go to the game on every game with MPFEVER_NAMESTEM=1
+    (off until checked in a real game: the stem may be the town); anything else without a name is still turned down. A game script's rename that every game turned
+    down is not sent again for 10 minutes, it is answered at once on its own game (MPFEVER_GSNAMEONCE=0: sent every time).
 
   - FIX (#583, arian and Lukas; #542 again): the 0.9.8 fix of #542 was not enough. In a pause Lukas took away 13 pieces of track,
     among them pieces arian had built and upgraded in that same pause; arian's game replayed the removal with the tool's own

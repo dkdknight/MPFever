@@ -1238,6 +1238,29 @@ end
 -- (in a block: the main chunk of this script is at Lua's limit of 200 locals)
 local executeAction
 do
+-- (0.9.9, #569: julia and Henrik, 2026-12-05, the mod A Corporate World) The mod names the industries after brands ("Kuwait
+-- Petroleum Vang") with makeEntitySetNameCmd(industry, name, false). An industry has no name of its own: the engine then renames its
+-- name stem (forceSameEntity false: "things like stations that don't have a name on their own will set the stem name instead"),
+-- as the base game's name_util does for the industries, stations and depots of a construction. NAMEGUARD (#162: a name on an
+-- entity without one closed the game) skipped every such rename on every game; the mod saw the old name and sent it again: 18421
+-- refused actions in one evening, 75 industries about 200 times a minute. Such a rename goes to the engine again when the entity is
+-- an industry, a station or a depot whose name stem exists here (not with forceSameEntity: that one asks for the entity itself).
+-- Anything else without a name is still skipped. OFF by default until checked in a real game (the stem of an industry may be its
+-- town: the town would be renamed): MPFEVER_NAMESTEM=1 turns it on; the anti-loop below is on either way
+local nameStemN = 0
+local function nameStemOk(e, force)
+	if os.getenv("MPFEVER_NAMESTEM") ~= "1" or force == true or type(e) ~= "number" or e < 0 then return false end
+	local CT = api.type.ComponentType
+	local kind = nil
+	for _, c in ipairs({ "INDUSTRY", "STATION", "VEHICLE_DEPOT" }) do
+		if kind == nil and CT[c] ~= nil and api.engine.getComponent(e, CT[c]) ~= nil then kind = c end
+	end
+	if kind == nil then return false end
+	local stem = api.engine.util.getEntityNameStem(e)
+	local se = type(stem) == "table" and stem[2] or nil
+	if type(se) ~= "number" or se < 0 or not api.engine.entityExists(se) then return false end
+	return true, kind
+end
 local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	local result = { tok = a.tok, id = a.id, uid = a.uid, fn = a.fn, success = false }
 	-- companies mode: a new line takes its company's colour (a little darker for each line the company already has), so that the
@@ -1327,6 +1350,15 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 			elseif a.fn == "makeEntitySetColorCmd" then need, what = api.type.ComponentType.COLOR, "something with a colour" end
 		end
 		local okL, has = pcall(function() return api.engine.getComponent(a.args[1], need) ~= nil end)
+		-- (0.9.9, #569, see nameStemOk: an industry, station or depot renamed by its name stem, as the base game does)
+		if not (okL and has) and a.fn == "makeEntitySetNameCmd" and nameGuard then
+			local okN, stemOk, kind = pcall(nameStemOk, a.args[1], a.args[3])
+			if okN and stemOk then
+				has, okL = true, true
+				nameStemN = nameStemN + 1
+				if nameStemN <= 3 or nameStemN % 200 == 0 then log("action " .. tostring(a.uid) .. " " .. a.fn .. " on " .. tostring(kind) .. " " .. tostring(a.args[1]) .. " (no name of its own): its name stem is renamed, as the game does (#569) x" .. nameStemN) end
+			end
+		end
 		if not (okL and has) then
 			result.err = "mod command on entity " .. tostring(a.args[1]) .. ", which is not " .. what .. " here"
 			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err)
@@ -9831,6 +9863,20 @@ G.gsHook = function()
 	end)
 	return okH and h or nil
 end
+-- (0.9.9, #569) A game script's rename that every game refused (the same entity, the same name) is not shipped again for 10
+-- minutes: it is answered here at once as refused. A mod that checks its names every few seconds sent the same refused renames
+-- without end (19409 actions relayed, 18421 refused). MPFEVER_GSNAMEONCE=0: shipped every time, as before
+G.gsNameKey = function(name, args)
+	if name ~= "makeEntitySetNameCmd" or os.getenv("MPFEVER_GSNAMEONCE") == "0" or type(args) ~= "table" then return nil end
+	if type(args[1]) ~= "number" or type(args[2]) ~= "string" then return nil end
+	return tostring(args[1]) .. "|" .. args[2]
+end
+G.gsNameRefused = function(h, key, now)
+	local t = key and type(h) == "table" and type(h.nameRefused) == "table" and h.nameRefused[key] or nil
+	if t == nil then return false end
+	if now - t > 600 then h.nameRefused[key] = nil; return false end
+	return true
+end
 -- (0.9.4) A mod's command that another game sends (the host's, or the owner company's), or that a resynchronisation drops, was
 -- never answered on this game: the mod waited for its callback in vain (Roadcraft Speed Limits, 2026-11-19/20, on the client
 -- after its jobs: "Batch journal failed; reload the save to recover before further edits. Batch command callback did not
@@ -9997,6 +10043,17 @@ G.installGsMods = function()
 				pcall(G.gsDropAnswer, h, cb, verdict, tag.name, L)
 				return
 			end
+			-- (0.9.9, #569: a rename every game refused, not shipped again for a while, see G.gsNameRefused)
+			local nameKey = G.gsNameKey(tag.name, tag.args)
+			if nameKey and G.gsNameRefused(h, nameKey, os.clock()) then
+				h.nameDropped = (h.nameDropped or 0) + 1
+				if h.nameDropped <= 3 or h.nameDropped % 500 == 0 then L("mods: " .. tag.name .. " of the game script " .. label .. " refused on every game a moment ago (" .. nameKey .. "): not shipped again, answered here x" .. h.nameDropped) end
+				if type(cb) == "function" then
+					local function answer() pcall(cb, nil, false, {}) end
+					if type(h.later) == "function" then h.later(answer) else answer() end
+				end
+				return
+			end
 			local okm, margs = pcall(function()
 				local r = { n = tag.args.n }
 				for i = 1, tag.args.n do r[i] = C.marshal(tag.args[i]) end
@@ -10010,6 +10067,7 @@ G.installGsMods = function()
 			h.seq = h.seq + 1
 			C.appendFile(C.DIR .. BS .. "ui.log", C.line("act_req", { tok = h.tok, id = h.seq, fn = tag.name, args = margs }))
 			if cb then h.pending[h.seq] = { cb = cb, at = os.clock(), name = tag.name } end
+			if nameKey then h.nameKeys = h.nameKeys or {}; h.nameKeys[h.seq] = nameKey end
 			if n <= 5 or n % 100 == 0 then L("mods: " .. tag.name .. " of the game script " .. label .. " shipped as " .. h.tok .. "#" .. h.seq .. " (" .. tostring(why) .. ") x" .. n) end
 		end
 	end)
@@ -10020,6 +10078,12 @@ end
 G.gsAnswer = function(r)
 	local h = package.loaded["mpfever_gs_hook"]
 	if type(h) ~= "table" or type(r) ~= "table" or r.tok == nil or r.tok ~= h.tok then return end
+	-- (0.9.9, #569: a rename refused on every game, see G.gsNameRefused)
+	if type(h.nameKeys) == "table" and h.nameKeys[r.id] ~= nil then
+		local key = h.nameKeys[r.id]
+		h.nameKeys[r.id] = nil
+		if r.success ~= true then h.nameRefused = h.nameRefused or {}; h.nameRefused[key] = os.clock() end
+	end
 	local w = h.pending[r.id]
 	if not w then return end
 	h.pending[r.id] = nil
