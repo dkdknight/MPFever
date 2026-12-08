@@ -2000,22 +2000,6 @@ H.stops = function(from, p)
 	end
 end
 
--- The ends of an autotest builder's copy of segment c (its BASE_EDGE), as the stop and signal tools copy a segment: its own
--- ends (position0/1), which may lie off its nodes; rev: the copy runs the other way round. The other games replay such a
--- copy with their segment's own ends (replayStop): a builder that put the ends on the nodes laid an offset segment on the
--- ground again on its own game only, a desync the test itself made (tramstop, dsignal, dstop). MPFEVER_DSTOPNODEPOS=1: the
--- nodes' positions, as before
-G.autoSegEnds = function(c, rev)
-	local p0, p1
-	if os.getenv("MPFEVER_DSTOPNODEPOS") == "1" then
-		p0, p1 = vec(nodePosition(c.node0)), vec(nodePosition(c.node1))
-	else
-		p0, p1 = vec(c.position0), vec(c.position1)
-	end
-	if rev then return p1, p0 end
-	return p0, p1
-end
-
 -- How far the ends of segment c (its BASE_EDGE) lie off its nodes, in metres (nil, nil if not readable): for the autotests' logs
 G.autoEndsOff = function(c)
 	local ok, d0, d1 = pcall(function()

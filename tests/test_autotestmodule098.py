@@ -119,6 +119,22 @@ check("the kinds that load the module are its handlers, no more, no less", liste
 check("the bridge loads it only for those kinds", "G.loadAutotest and G.AUTOTEST_KINDS[kind] then" in bridge)
 check("no handler of the module is also one of the bridge's own", not (handlers & set(re.findall(r"(?m)^\s*H\.([A-Za-z0-9_]+)\s*=", bridge))))
 
+# ---- what the rest of the mod uses from G is not defined only in the module (it is not loaded in a player's game)
+import glob
+others = {}
+for f in glob.glob(os.path.join(CONTENT, "*.lua")):
+    if f.endswith("mpfever_autotest.lua"):
+        continue
+    others[os.path.basename(f)] = strip(open(f, encoding="utf-8").read().replace("\r\n", "\n"))
+only_module = set(re.findall(r"(?m)^\s*G\.(\w+)\s*=\s*function", code))
+defined_elsewhere = set()
+for s in others.values():
+    defined_elsewhere |= set(re.findall(r"\bG\.(\w+)\s*=[^=]", s))
+leaks = sorted("%s uses G.%s" % (name, n) for name, s in others.items() for n in only_module - defined_elsewhere
+               if re.search(r"\bG\.%s\b" % n, s))
+check("no function the module alone defines is used by the rest of the mod (G.autoSegEnds: the computer companies' stops)", not leaks, "; ".join(leaks))
+check("G.autoSegEnds is the bridge's", "G.autoSegEnds = function(c, rev)" in bridge and "G.autoSegEnds = function" not in auto)
+
 print()
 if failures:
     print("FAILED: %d check(s)" % len(failures))
