@@ -26703,6 +26703,19 @@
       "zh-CN": "本次会话已排除自己的个人模组（各次加载结果不同）。",
       "zh-TW": "本次工作階段已排除自己的個人模組（各次載入結果不同）。"
     },
+    "Unpause the game to remove pieces built during this pause: removed while paused, they crash the other players' games.": {
+      "de": "Setzt das Spiel fort, um Teile zu entfernen, die während dieser Pause gebaut wurden: In der Pause entfernt, lassen sie die Spiele der anderen Spieler abstürzen.",
+      "es": "Reanuda la partida para quitar piezas construidas durante esta pausa: quitadas en pausa, hacen que las partidas de los demás jugadores se cierren.",
+      "it": "Riprendi la partita per rimuovere i pezzi costruiti durante questa pausa: rimossi in pausa, fanno chiudere le partite degli altri giocatori.",
+      "ja": "このポーズ中に建設したものを撤去するには、ゲームを再開してください。ポーズ中に撤去すると、他のプレイヤーのゲームがクラッシュします。",
+      "ko": "이 일시정지 중에 건설한 부분을 제거하려면 게임을 재개하세요. 일시정지 중에 제거하면 다른 플레이어의 게임이 충돌합니다.",
+      "nl": "Hervat het spel om stukken te verwijderen die tijdens deze pauze zijn gebouwd: verwijderd tijdens de pauze laten ze de spellen van de andere spelers crashen.",
+      "pl": "Wznów grę, aby usunąć elementy zbudowane podczas tej pauzy: usunięte w pauzie powodują awarię gier pozostałych graczy.",
+      "pt-BR": "Retome o jogo para remover peças construídas durante esta pausa: removidas em pausa, elas fazem os jogos dos outros jogadores travarem.",
+      "ru": "Снимите игру с паузы, чтобы убрать объекты, построенные во время этой паузы: убранные на паузе, они приводят к вылету игры у других игроков.",
+      "zh-CN": "请先恢复游戏，再拆除本次暂停期间建造的部分：在暂停时拆除会导致其他玩家的游戏崩溃。",
+      "zh-TW": "請先恢復遊戲，再拆除本次暫停期間建造的部分：在暫停時拆除會導致其他玩家的遊戲當機。"
+    },
     "Maintains %s vehicle(s) of other companies.": {
       "de": "Wartet %s Fahrzeug(e) anderer Unternehmen.",
       "es": "Mantiene %s vehículo(s) de otras empresas.",
