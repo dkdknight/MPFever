@@ -262,6 +262,8 @@ check("  installed with the open tracks, off with MPFEVER_NOBULLGRANT=1", "if (g
 scen = bridge
 if os.path.exists(os.path.join(CONTENT, "mpfever_autotest.lua")):   # (the scenarios' own file, once they leave the bridge)
     scen += read("mpfever_autotest.lua")
+check("the bulldozer's list is written again as soon as the rights b given to this company change",
+      "local bSig = G.grantBSig(c)" in bridge and "or bSig ~= G.grantBSeen) then" in bridge and "G.grantBSig = function(me)" in bridge)
 check("ownertest mode 9 counts a person's steps in seconds", "os.clock() - sinceClock > s.secs" in scen)
 
 print("the stations' and depots' combo while the option is off")
