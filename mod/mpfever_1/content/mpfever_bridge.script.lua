@@ -1328,6 +1328,29 @@ end
 -- (in a block: the main chunk of this script is at Lua's limit of 200 locals)
 local executeAction
 do
+-- (0.9.9, #569: julia and Henrik, 2026-12-05, the mod A Corporate World) The mod names the industries after brands ("Kuwait
+-- Petroleum Vang") with makeEntitySetNameCmd(industry, name, false). An industry has no name of its own: the engine then renames its
+-- name stem (forceSameEntity false: "things like stations that don't have a name on their own will set the stem name instead"),
+-- as the base game's name_util does for the industries, stations and depots of a construction. NAMEGUARD (#162: a name on an
+-- entity without one closed the game) skipped every such rename on every game; the mod saw the old name and sent it again: 18421
+-- refused actions in one evening, 75 industries about 200 times a minute. Such a rename goes to the engine again when the entity is
+-- an industry, a station or a depot whose name stem exists here (not with forceSameEntity: that one asks for the entity itself).
+-- Anything else without a name is still skipped. OFF by default until checked in a real game (the stem of an industry may be its
+-- town: the town would be renamed): MPFEVER_NAMESTEM=1 turns it on; the anti-loop below is on either way
+local nameStemN = 0
+local function nameStemOk(e, force)
+	if os.getenv("MPFEVER_NAMESTEM") ~= "1" or force == true or type(e) ~= "number" or e < 0 then return false end
+	local CT = api.type.ComponentType
+	local kind = nil
+	for _, c in ipairs({ "INDUSTRY", "STATION", "VEHICLE_DEPOT" }) do
+		if kind == nil and CT[c] ~= nil and api.engine.getComponent(e, CT[c]) ~= nil then kind = c end
+	end
+	if kind == nil then return false end
+	local stem = api.engine.util.getEntityNameStem(e)
+	local se = type(stem) == "table" and stem[2] or nil
+	if type(se) ~= "number" or se < 0 or not api.engine.entityExists(se) then return false end
+	return true, kind
+end
 local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	local result = { tok = a.tok, id = a.id, uid = a.uid, fn = a.fn, success = false }
 	-- companies mode: a new line takes its company's colour (a little darker for each line the company already has), so that the
@@ -1417,6 +1440,15 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 			elseif a.fn == "makeEntitySetColorCmd" then need, what = api.type.ComponentType.COLOR, "something with a colour" end
 		end
 		local okL, has = pcall(function() return api.engine.getComponent(a.args[1], need) ~= nil end)
+		-- (0.9.9, #569, see nameStemOk: an industry, station or depot renamed by its name stem, as the base game does)
+		if not (okL and has) and a.fn == "makeEntitySetNameCmd" and nameGuard then
+			local okN, stemOk, kind = pcall(nameStemOk, a.args[1], a.args[3])
+			if okN and stemOk then
+				has, okL = true, true
+				nameStemN = nameStemN + 1
+				if nameStemN <= 3 or nameStemN % 200 == 0 then log("action " .. tostring(a.uid) .. " " .. a.fn .. " on " .. tostring(kind) .. " " .. tostring(a.args[1]) .. " (no name of its own): its name stem is renamed, as the game does (#569) x" .. nameStemN) end
+			end
+		end
 		if not (okL and has) then
 			result.err = "mod command on entity " .. tostring(a.args[1]) .. ", which is not " .. what .. " here"
 			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err)
@@ -6550,6 +6582,74 @@ G.pauseNewHit = function(a, probe)
 	return false
 end
 
+-- (0.9.9, #583: the #542 crash again in 0.9.8) Lukas took away, in a pause, 13 pieces of track that arian had built (arian:29) and
+-- upgraded (arian:31) in that same pause, with others; arian's game replayed the removal with the tool's own proposal (the 0.9.8
+-- fix above) and closed all the same: the street workers asked for nodes 96197 and 101999, built and removed in that pause
+-- ("Engine.h:323 GetComponentDataIndex"). The way the removal is replayed does not matter then: the game that replays such a
+-- removal closes, the game whose tool made it does not. Such a removal is now turned down in the tool before the click, with the
+-- reason in red (as the game's permits do): the player takes those pieces away once the game runs again. Only a pure removal (no
+-- new segment), only in a pause, only of nodes a build of this pause added (another player's, from G.pauseNewNote, or this
+-- player's own, noted here when its tool applies it). Only this player's interface: nothing is sent. MPFEVER_PAUSENEWVETO=0: no
+-- answer, as before
+G.pauseNewOn = function() return os.getenv("MPFEVER_PAUSENEWVETO") ~= "0" and os.getenv("MPFEVER_PAUSENEWREMOVE") ~= "0" end
+-- this player's own paused build, as its tool applies it (param: the tool's proposal, a userdata or a table of the same shape)
+G.pauseNewOwn = function(param, now, pauseAt)
+	if not G.pauseNewOn() or pauseAt == nil or now == nil or now < pauseAt then return end
+	local st = nil
+	pcall(function() st = param[1].proposal end)
+	if st == nil then return end
+	-- (the pause's builds are stamped at the latest game time of the session, see pausedStamp: kept while it is this pause)
+	if not (G.pauseNew and G.pauseNew.at >= pauseAt) then G.pauseNew = { at = now, pos = {} } end
+	local list = nil
+	pcall(function() list = st.addedNodes end)
+	local n = 0
+	pcall(function() n = #list end)
+	for i = 1, n do
+		pcall(function()
+			local q = list[i].comp.position
+			if type(q.x) == "number" and type(q.y) == "number" then
+				G.pauseNew.pos[#G.pauseNew.pos + 1] = { x = q.x, y = q.y, z = type(q.z) == "number" and q.z or 0 }
+			end
+		end)
+	end
+end
+-- the answer to a tool's proposal (builder.proposalCreate): the reason in red, or nil
+G.pauseNewVeto = function(id, name, param, now, pauseAt)
+	if name ~= "builder.proposalCreate" or not G.pauseNewOn() then return nil end
+	if pauseAt == nil or now == nil or now < pauseAt then return nil end
+	local pn = G.pauseNew
+	if not (pn and pn.at >= pauseAt and #pn.pos > 0) then return nil end
+	local st = nil
+	pcall(function() st = param[1].proposal end)
+	if st == nil then return nil end
+	local added = 0
+	pcall(function() added = #st.addedSegments end)
+	if added > 0 then return nil end
+	local list, n = nil, 0
+	pcall(function() list = st.removedNodes; n = #list end)
+	for i = 1, n do
+		local q = nil
+		pcall(function() q = list[i].comp.position end)
+		local qx, qy, qz = nil, nil, 0
+		pcall(function() qx, qy, qz = q.x, q.y, (type(q.z) == "number" and q.z or 0) end)
+		if type(qx) == "number" and type(qy) == "number" then
+			for _, p in ipairs(pn.pos) do
+				local dx, dy, dz = qx - p.x, qy - p.y, qz - p.z
+				if dx * dx + dy * dy + dz * dz < 0.0025 then
+					G.pauseNewVetoN = (G.pauseNewVetoN or 0) + 1
+					if G.pauseNewVetoN <= 3 or G.pauseNewVetoN % 100 == 0 then
+						pcall(log, "pause: the " .. tostring(id) .. " tool's removal turned down here: it takes away pieces built in this pause (#583)")
+					end
+					local why = C.Tf("Relancez le jeu pour retirer des pièces construites pendant cette pause : retirées en pause, elles font planter les autres joueurs.",
+						"Unpause the game to remove pieces built during this pause: removed while paused, they crash the other players' games.")
+					return { errorMessages = { [why] = true }, skipRender = false }
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- (0.8.4, issue #221) A removal of tracks the tool joined again (segments removed, and the pieces left re-joined into new ones,
 -- every new one a track): replayed by the engine's own removal, the ground was put back otherwise than on the builder's game (LPEM
 -- bulldozed 20 tracks with signals, -5 +1 segments: terrain alignment removed 141.750 there, 99.417 on ls_pa's game, a
@@ -9870,6 +9970,20 @@ G.gsHook = function()
 	end)
 	return okH and h or nil
 end
+-- (0.9.9, #569) A game script's rename that every game refused (the same entity, the same name) is not shipped again for 10
+-- minutes: it is answered here at once as refused. A mod that checks its names every few seconds sent the same refused renames
+-- without end (19409 actions relayed, 18421 refused). MPFEVER_GSNAMEONCE=0: shipped every time, as before
+G.gsNameKey = function(name, args)
+	if name ~= "makeEntitySetNameCmd" or os.getenv("MPFEVER_GSNAMEONCE") == "0" or type(args) ~= "table" then return nil end
+	if type(args[1]) ~= "number" or type(args[2]) ~= "string" then return nil end
+	return tostring(args[1]) .. "|" .. args[2]
+end
+G.gsNameRefused = function(h, key, now)
+	local t = key and type(h) == "table" and type(h.nameRefused) == "table" and h.nameRefused[key] or nil
+	if t == nil then return false end
+	if now - t > 600 then h.nameRefused[key] = nil; return false end
+	return true
+end
 -- (0.9.4) A mod's command that another game sends (the host's, or the owner company's), or that a resynchronisation drops, was
 -- never answered on this game: the mod waited for its callback in vain (Roadcraft Speed Limits, 2026-11-19/20, on the client
 -- after its jobs: "Batch journal failed; reload the save to recover before further edits. Batch command callback did not
@@ -10036,6 +10150,17 @@ G.installGsMods = function()
 				pcall(G.gsDropAnswer, h, cb, verdict, tag.name, L)
 				return
 			end
+			-- (0.9.9, #569: a rename every game refused, not shipped again for a while, see G.gsNameRefused)
+			local nameKey = G.gsNameKey(tag.name, tag.args)
+			if nameKey and G.gsNameRefused(h, nameKey, os.clock()) then
+				h.nameDropped = (h.nameDropped or 0) + 1
+				if h.nameDropped <= 3 or h.nameDropped % 500 == 0 then L("mods: " .. tag.name .. " of the game script " .. label .. " refused on every game a moment ago (" .. nameKey .. "): not shipped again, answered here x" .. h.nameDropped) end
+				if type(cb) == "function" then
+					local function answer() pcall(cb, nil, false, {}) end
+					if type(h.later) == "function" then h.later(answer) else answer() end
+				end
+				return
+			end
 			local okm, margs = pcall(function()
 				local r = { n = tag.args.n }
 				for i = 1, tag.args.n do r[i] = C.marshal(tag.args[i]) end
@@ -10049,6 +10174,7 @@ G.installGsMods = function()
 			h.seq = h.seq + 1
 			C.appendFile(C.DIR .. BS .. "ui.log", C.line("act_req", { tok = h.tok, id = h.seq, fn = tag.name, args = margs }))
 			if cb then h.pending[h.seq] = { cb = cb, at = os.clock(), name = tag.name } end
+			if nameKey then h.nameKeys = h.nameKeys or {}; h.nameKeys[h.seq] = nameKey end
 			if n <= 5 or n % 100 == 0 then L("mods: " .. tag.name .. " of the game script " .. label .. " shipped as " .. h.tok .. "#" .. h.seq .. " (" .. tostring(why) .. ") x" .. n) end
 		end
 	end)
@@ -10059,6 +10185,12 @@ end
 G.gsAnswer = function(r)
 	local h = package.loaded["mpfever_gs_hook"]
 	if type(h) ~= "table" or type(r) ~= "table" or r.tok == nil or r.tok ~= h.tok then return end
+	-- (0.9.9, #569: a rename refused on every game, see G.gsNameRefused)
+	if type(h.nameKeys) == "table" and h.nameKeys[r.id] ~= nil then
+		local key = h.nameKeys[r.id]
+		h.nameKeys[r.id] = nil
+		if r.success ~= true then h.nameRefused = h.nameRefused or {}; h.nameRefused[key] = os.clock() end
+	end
 	local w = h.pending[r.id]
 	if not w then return end
 	h.pending[r.id] = nil
@@ -17164,6 +17296,8 @@ local function guiHandleEvent(userParams, state, guiState, src, id, name, param)
 	elseif name == "builder.proposalPrepareForApply" then
 		-- (0.7.4: the copy of a build shipped at the click, the proposal the tool sends next, see G.toolPrepared)
 		pcall(G.toolPrepared, param, id)
+		-- (0.9.9, #583: the nodes this player's own paused build adds, see G.pauseNewVeto)
+		if G.session and G.session.pauseAt ~= nil then pcall(G.pauseNewOwn, param, gameTime(), G.session.pauseAt) end
 		-- (0.7.5: the copy for the game options' allow, taken here: proposalApply comes after the engine applied the build, so the
 		-- copy taken there came too late for the DLL's "deferred" and G.featTakeTool gave nothing. MPFEVER_FEATTOOLAPPLY=1: as before)
 		if G.featOn and G.featAllow and os.getenv("MPFEVER_FEATTOOLAPPLY") ~= "1" then pcall(G.featTool, param) end
@@ -17198,6 +17332,11 @@ local function guiHandleEvent(userParams, state, guiState, src, id, name, param)
 	-- click, a station, stop or depot in another company's territory, the vehicle store's buy button off, a line kept), returned
 	-- as the game's own scripts return theirs. Only while a module on answers (G.featVeto); nothing while no option is on: no
 	-- answer, as before. MPFEVER_FEATVETO=0 (K.FEATVETO false) or MPFEVER_FEAT=0: never
+	-- (0.9.9, #583: a paused removal of pieces built in this pause, see G.pauseNewVeto)
+	if name == "builder.proposalCreate" and G.session and G.session.pauseAt ~= nil then
+		local okP, rp = pcall(G.pauseNewVeto, id, name, param, gameTime(), G.session.pauseAt)
+		if okP and rp ~= nil then return rp end
+	end
 	do
 		local okS, rs = pcall(G.streetVeto, id, name, param)
 		if okS and rs ~= nil then return rs end
