@@ -19912,12 +19912,69 @@ H.ownertest = function(from, p)
 			end)
 		end
 		step("options on", function() end, function() local o = G.featSt and G.featSt.opts; return o and o.grants == "1" end)
-		step("two depots", function()
+		-- (the second test of 2026-12-08: the savegame's depots are a mission's, locked for the bulldozer even for their owner. The
+		-- host builds two road depots of its own next to its first one, copies of it named "OWNERTEST A" and "OWNERTEST B", and both
+		-- games take them by their name. MPFEVER_OWNERBUILD=0: the savegame's first two depots, as before)
+		local ownBuild = os.getenv("MPFEVER_OWNERBUILD") ~= "0"
+		local function named(n)
+			for _, e in ipairs(constructionsOf(victim(), "depots")) do if nameOf(e) == n then return e end end
+			return nil
+		end
+		if ownBuild and C.ROLE == "host" then
+			local built, tries, busy = 0, 0, false
+			step("build two depots", function() end, function()
+					if named("OWNERTEST A") and named("OWNERTEST B") then return true end
+					if busy then return false end
+					local tpl = nil
+					for _, e in ipairs(constructionsOf(G.myCo, "depots")) do
+						local c = api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION)
+						if not tpl and c and tostring(c.fileName):find("road", 1, true) then tpl = c end
+					end
+					tries = tries + 1
+					if not tpl or tries > 48 then
+						if tries == 49 or not tpl then note("host: NO depot built (" .. (tpl and "every place refused" or "no road depot to copy") .. ")"); tries = 99 end
+						return false
+					end
+					-- (8 directions, 4 distances: the next place each time the engine refuses one)
+					local dir, dist = (tries - 1) % 8, ({ 40, 70, 100, 140 })[math.floor((tries - 1) / 8) + 1] or 180
+					local a = dir * math.pi / 4
+					local name = built == 0 and named("OWNERTEST A") == nil and "OWNERTEST A" or "OWNERTEST B"
+					local okP, errP = pcall(function()
+						local ce = C.newOf("ConstructionEntity")
+						ce.fileName = tpl.fileName
+						ce.params = C.plain(tpl.params)
+						local m = C.plain(tpl.transf)
+						m[13], m[14] = m[13] + dist * math.cos(a), m[14] + dist * math.sin(a)
+						ce.transf = m
+						ce.playerEntity = api.engine.util.getPlayer()
+						ce.name = name
+						local sp = api.type.SimpleProposal.new()
+						sp.constructionsToAdd = { ce }
+						local ctx = api.type.Context.new()
+						ctx.checkTerrainAlignment = true
+						ctx.cleanupStreetGraph = true
+						ctx.gatherBuildings = true
+						ctx.player = api.engine.util.getPlayer()
+						busy = true
+						deferredSend(G.wbp(sp, ctx, false, true), function(res, success)
+							busy = false
+							if success then built = built + 1 end
+							note("host builds '" .. name .. "' " .. dist .. " m away (direction " .. dir .. "): " .. (success and "built" or "refused"))
+						end)
+					end)
+					if not okP then busy = false; note("host: the depot's proposal could not be made: " .. shortErr(errP)) end
+					return false
+				end, nil, 300)
+		end
+		step("two depots", function() end, function()
 				local ds = constructionsOf(victim(), "depots")
+				if ownBuild then ds = { named("OWNERTEST A"), named("OWNERTEST B") } end
+				if not (ds[1] and ds[2]) then return false end
 				targets.depotA, targets.depotB = ds[1], ds[2]
 				targets.keyA, targets.keyB = keyOf(ds[1]), keyOf(ds[2])
 				note("real tool: depot A " .. tostring(ds[1]) .. " '" .. tostring(targets.keyA) .. "', depot B " .. tostring(ds[2]) .. " '" .. tostring(targets.keyB) .. "'")
-			end, function() return true end)
+				return true
+			end, nil, 420)
 		if C.ROLE == "host" then
 			step("give b on both depots", function()
 					local other = otherCo()
