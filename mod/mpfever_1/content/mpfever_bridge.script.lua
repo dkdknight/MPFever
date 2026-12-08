@@ -6443,6 +6443,74 @@ G.pauseNewHit = function(a, probe)
 	return false
 end
 
+-- (0.9.9, #583: the #542 crash again in 0.9.8) Lukas took away, in a pause, 13 pieces of track that arian had built (arian:29) and
+-- upgraded (arian:31) in that same pause, with others; arian's game replayed the removal with the tool's own proposal (the 0.9.8
+-- fix above) and closed all the same: the street workers asked for nodes 96197 and 101999, built and removed in that pause
+-- ("Engine.h:323 GetComponentDataIndex"). The way the removal is replayed does not matter then: the game that replays such a
+-- removal closes, the game whose tool made it does not. Such a removal is now turned down in the tool before the click, with the
+-- reason in red (as the game's permits do): the player takes those pieces away once the game runs again. Only a pure removal (no
+-- new segment), only in a pause, only of nodes a build of this pause added (another player's, from G.pauseNewNote, or this
+-- player's own, noted here when its tool applies it). Only this player's interface: nothing is sent. MPFEVER_PAUSENEWVETO=0: no
+-- answer, as before
+G.pauseNewOn = function() return os.getenv("MPFEVER_PAUSENEWVETO") ~= "0" and os.getenv("MPFEVER_PAUSENEWREMOVE") ~= "0" end
+-- this player's own paused build, as its tool applies it (param: the tool's proposal, a userdata or a table of the same shape)
+G.pauseNewOwn = function(param, now, pauseAt)
+	if not G.pauseNewOn() or pauseAt == nil or now == nil or now < pauseAt then return end
+	local st = nil
+	pcall(function() st = param[1].proposal end)
+	if st == nil then return end
+	-- (the pause's builds are stamped at the latest game time of the session, see pausedStamp: kept while it is this pause)
+	if not (G.pauseNew and G.pauseNew.at >= pauseAt) then G.pauseNew = { at = now, pos = {} } end
+	local list = nil
+	pcall(function() list = st.addedNodes end)
+	local n = 0
+	pcall(function() n = #list end)
+	for i = 1, n do
+		pcall(function()
+			local q = list[i].comp.position
+			if type(q.x) == "number" and type(q.y) == "number" then
+				G.pauseNew.pos[#G.pauseNew.pos + 1] = { x = q.x, y = q.y, z = type(q.z) == "number" and q.z or 0 }
+			end
+		end)
+	end
+end
+-- the answer to a tool's proposal (builder.proposalCreate): the reason in red, or nil
+G.pauseNewVeto = function(id, name, param, now, pauseAt)
+	if name ~= "builder.proposalCreate" or not G.pauseNewOn() then return nil end
+	if pauseAt == nil or now == nil or now < pauseAt then return nil end
+	local pn = G.pauseNew
+	if not (pn and pn.at >= pauseAt and #pn.pos > 0) then return nil end
+	local st = nil
+	pcall(function() st = param[1].proposal end)
+	if st == nil then return nil end
+	local added = 0
+	pcall(function() added = #st.addedSegments end)
+	if added > 0 then return nil end
+	local list, n = nil, 0
+	pcall(function() list = st.removedNodes; n = #list end)
+	for i = 1, n do
+		local q = nil
+		pcall(function() q = list[i].comp.position end)
+		local qx, qy, qz = nil, nil, 0
+		pcall(function() qx, qy, qz = q.x, q.y, (type(q.z) == "number" and q.z or 0) end)
+		if type(qx) == "number" and type(qy) == "number" then
+			for _, p in ipairs(pn.pos) do
+				local dx, dy, dz = qx - p.x, qy - p.y, qz - p.z
+				if dx * dx + dy * dy + dz * dz < 0.0025 then
+					G.pauseNewVetoN = (G.pauseNewVetoN or 0) + 1
+					if G.pauseNewVetoN <= 3 or G.pauseNewVetoN % 100 == 0 then
+						pcall(log, "pause: the " .. tostring(id) .. " tool's removal turned down here: it takes away pieces built in this pause (#583)")
+					end
+					local why = C.Tf("Relancez le jeu pour retirer des pièces construites pendant cette pause : retirées en pause, elles font planter les autres joueurs.",
+						"Unpause the game to remove pieces built during this pause: removed while paused, they crash the other players' games.")
+					return { errorMessages = { [why] = true }, skipRender = false }
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- (0.8.4, issue #221) A removal of tracks the tool joined again (segments removed, and the pieces left re-joined into new ones,
 -- every new one a track): replayed by the engine's own removal, the ground was put back otherwise than on the builder's game (LPEM
 -- bulldozed 20 tracks with signals, -5 +1 segments: terrain alignment removed 141.750 there, 99.417 on ls_pa's game, a
@@ -25480,6 +25548,8 @@ local function guiHandleEvent(userParams, state, guiState, src, id, name, param)
 	elseif name == "builder.proposalPrepareForApply" then
 		-- (0.7.4: the copy of a build shipped at the click, the proposal the tool sends next, see G.toolPrepared)
 		pcall(G.toolPrepared, param, id)
+		-- (0.9.9, #583: the nodes this player's own paused build adds, see G.pauseNewVeto)
+		if G.session and G.session.pauseAt ~= nil then pcall(G.pauseNewOwn, param, gameTime(), G.session.pauseAt) end
 		-- (0.7.5: the copy for the game options' allow, taken here: proposalApply comes after the engine applied the build, so the
 		-- copy taken there came too late for the DLL's "deferred" and G.featTakeTool gave nothing. MPFEVER_FEATTOOLAPPLY=1: as before)
 		if G.featOn and G.featAllow and os.getenv("MPFEVER_FEATTOOLAPPLY") ~= "1" then pcall(G.featTool, param) end
@@ -25514,6 +25584,11 @@ local function guiHandleEvent(userParams, state, guiState, src, id, name, param)
 	-- click, a station, stop or depot in another company's territory, the vehicle store's buy button off, a line kept), returned
 	-- as the game's own scripts return theirs. Only while a module on answers (G.featVeto); nothing while no option is on: no
 	-- answer, as before. MPFEVER_FEATVETO=0 (K.FEATVETO false) or MPFEVER_FEAT=0: never
+	-- (0.9.9, #583: a paused removal of pieces built in this pause, see G.pauseNewVeto)
+	if name == "builder.proposalCreate" and G.session and G.session.pauseAt ~= nil then
+		local okP, rp = pcall(G.pauseNewVeto, id, name, param, gameTime(), G.session.pauseAt)
+		if okP and rp ~= nil then return rp end
+	end
 	do
 		local okS, rs = pcall(G.streetVeto, id, name, param)
 		if okS and rs ~= nil then return rs end

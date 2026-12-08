@@ -3,6 +3,14 @@ MPFever - Changelog
 
 0.9.9 - (in progress)
 
+  - FIX (#583, arian and Lukas; #542 again): the 0.9.8 fix of #542 was not enough. In a pause Lukas took away 13 pieces of track,
+    among them pieces arian had built and upgraded in that same pause; arian's game replayed the removal with the tool's own
+    proposal, as 0.9.8 does, and closed all the same ("Engine.h:323 GetComponentDataIndex" on the removed nodes). The game that
+    replays such a removal closes whatever the way; the game whose tool made it does not. The tools now turn such a removal down
+    before the click, with the reason in red: "Unpause the game to remove pieces built during this pause". Only a pure removal,
+    only in a pause, only of pieces built in that pause, by any player (MPFEVER_PAUSENEWVETO=0: as before). Changed on purpose:
+    those pieces are taken away once the game runs again.
+
 0.9.8 - 2026-12-06: the resync loop of players' added personal mods is found and stopped (#502), Linux/Proton Steam invitations no longer crash (#551), crashes of Devers demolitions (#521), a street removed in the pause it was built in (#542) and a mod's oil field (#509) are fixed, joining a paused game no longer stands still (#562), mods installed while the game ran restart it (#557)
 
   - FIX (#502 #504 #505 #512 #513, lulei and Niklas, Sascha): a session resynchronised every 2 to 8 minutes, the whole evening.
