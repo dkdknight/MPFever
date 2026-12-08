@@ -19943,9 +19943,12 @@ H.ownertest = function(from, p)
 						local ce = C.newOf("ConstructionEntity")
 						ce.fileName = tpl.fileName
 						ce.params = C.plain(tpl.params)
-						local m = C.plain(tpl.transf)
+						-- (a new matrix: C.plain hands the component's own back, and writing in it moved the savegame's depot on this game
+						-- alone, the test of 2026-12-08)
+						local m = { __mat = true }
+						for k = 1, 16 do m[k] = tpl.transf[k] end
 						m[13], m[14] = m[13] + dist * math.cos(a), m[14] + dist * math.sin(a)
-						ce.transf = m
+						ce.transf = C.plain(m)
 						ce.playerEntity = api.engine.util.getPlayer()
 						ce.name = name
 						local sp = api.type.SimpleProposal.new()
@@ -19959,7 +19962,9 @@ H.ownertest = function(from, p)
 						deferredSend(G.wbp(sp, ctx, false, true), function(res, success)
 							busy = false
 							if success then built = built + 1 end
-							note("host builds '" .. name .. "' " .. dist .. " m away (direction " .. dir .. "): " .. (success and "built" or "refused"))
+							local why = ""
+							if not success then pcall(function() why = " " .. C.ser(C.marshal(res.resultProposalData.errorState.messages)):sub(1, 160) end) end
+							note("host builds '" .. name .. "' " .. dist .. " m away (direction " .. dir .. "): " .. (success and "built" or ("refused" .. why)))
 						end)
 					end)
 					if not okP then busy = false; note("host: the depot's proposal could not be made: " .. shortErr(errP)) end
