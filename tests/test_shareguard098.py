@@ -242,6 +242,23 @@ check("the release of a held build asks nothing more (G.restale is not the place
       "G.ownerSelf" not in bridge[bridge.index("G.restaleBody = function(r, at)"):][:600])
 check("MPFEVER_NOBUILDGUARD is read nowhere", "NOBUILDGUARD" not in bridge)
 
+print("the real bulldozer (review of 2026-12-08: it could not pick a granted depot)")
+nat = open(os.path.join(HERE, "..", "native", "mpfever_native.cpp"), encoding="utf-8").read().replace("\r\n", "\n")
+on = block(bridge, "G.openNet = function(reg, me)")
+check("the mod writes bull_net.txt with the constructions given with b alone (not the open tracks and roads)",
+      'C.IO.open(C.DIR .. BS .. "bull_net.txt", "wb")' in on and "for _, e in ipairs(grantIds or {}) do bull[#bull + 1] = e end" in on)
+check("the native module reads it with open_net.txt", "LoadOpenNet(); LoadBullNet(); }" in nat and 'PathOf(path, "bull_net.txt");' in nat)
+bf = nat[nat.index("static bool BullFilterDetour(u64 filter, i32 entity)"):]
+bf = bf[:bf.index("\n}\n") + 3]
+check("the bulldozer's filter lets the other companies' players in for a bull_net entity only, on the interface's thread",
+      "InBullNet(entity)" in bf and "GetCurrentThreadId() == g_mainTid" in bf and "g_bullAcceptOrig(filter, entity)" in bf)
+check("  and puts the owner list back after the call", "v[0] = b0; v[1] = e0; v[2] = c0;" in bf and bf.index("bool r = g_bullAcceptOrig") < bf.index("v[0] = b0; v[1] = e0;"))
+check("  installed with the open tracks, off with MPFEVER_NOBULLGRANT=1", "if (g_layout) InstallBullGrant();" in nat and '"MPFEVER_NOBULLGRANT"' in nat)
+scen = bridge
+if os.path.exists(os.path.join(CONTENT, "mpfever_autotest.lua")):   # (the scenarios' own file, once they leave the bridge)
+    scen += read("mpfever_autotest.lua")
+check("ownertest mode 9 counts a person's steps in seconds", "os.clock() - sinceClock > s.secs" in scen)
+
 print("the stations' and depots' combo while the option is off")
 check("the old combo stays unless the option grants is on", "U.oldShareCombo = function() return U.OLD_SHARE_COMBO or not U.shareGrantsOn() end" in ui
       and "if rule and p.shareEdit and U.oldShareCombo() then" in ui and "if p.depotEdit and U.oldShareCombo() then" in ui)

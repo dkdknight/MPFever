@@ -5443,7 +5443,7 @@ H.ownertest = function(from, p)
 		if not okP then note("remove " .. what .. " " .. tostring(e) .. ": the proposal could not be made: " .. shortErr(errP)) end
 	end
 	local steps = {}
-	local function step(what, start, done, limit) steps[#steps + 1] = { what = what, start = start, done = done, limit = limit } end
+	local function step(what, start, done, limit, secs) steps[#steps + 1] = { what = what, start = start, done = done, limit = limit, secs = secs } end
 	step("a company here", function() end, function() return G.co ~= nil and G.myCo ~= nil and otherCo() ~= nil or C.ROLE == "host" and G.co ~= nil end)
 	step("settle", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 300 end end)())
 	step("before", function()
@@ -5525,12 +5525,12 @@ H.ownertest = function(from, p)
 						if other and key then note("host gives b on depot '" .. key .. "' to company " .. other.id); gReq("offer", { to = other.id, kind = "depot", key = key, rights = "b", rent = 0, months = 0 }) end
 					end
 				end, function() return grantOn(targets.keyA) ~= nil and grantOn(targets.keyB) ~= nil end, 3600)
-			step("depot A bulldozed by hand on the client's game", function() end, function() return not stands(targets.depotA) end, 60 * 330)
+			step("depot A bulldozed by hand on the client's game", function() end, function() return not stands(targets.depotA) end, nil, 330)
 			step("take the right on depot B back", function()
 					local g = grantOn(targets.keyB)
 					if g then note("host takes back grant " .. g.id .. " on depot B"); gReq("revoke", { id = g.id }) end
 				end, function() return grantOn(targets.keyB) == nil end, 3600)
-			step("the client tries depot B", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 60 * 150 end end)(), 60 * 160)
+			step("the client tries depot B", function() end, (function() local t0; return function() t0 = t0 or os.clock(); return os.clock() - t0 > 150 end end)(), nil, 160)
 		else
 			local answered = {}
 			step("accept the rights", function() end, function()
@@ -5544,7 +5544,7 @@ H.ownertest = function(from, p)
 					lookAt(targets.depotA)
 					note("A PERSON: in the CLIENT's game, take the bulldozer and demolish the depot under the camera (depot A, " .. tostring(targets.depotA) .. "), within 5 minutes")
 					G.coSay("AUTOTEST: bulldoze the depot under the camera (depot A)")
-				end, function() return not stands(targets.depotA) end, 60 * 300)
+				end, function() return not stands(targets.depotA) end, nil, 300)
 			step("after depot A", function() note("depot A " .. (stands(targets.depotA) and "STILL STANDS here (not bulldozed in time?)" or "bulldozed by hand: gone here")) end, function() return true end)
 			step("the right on depot B taken back", function() end, function() return grantOn(targets.keyB) == nil end, 3600)
 			step("its end counts", function() end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 600 end end)())
@@ -5552,7 +5552,7 @@ H.ownertest = function(from, p)
 					lookAt(targets.depotB)
 					note("A PERSON: in the CLIENT's game, try to bulldoze the depot under the camera (depot B, " .. tostring(targets.depotB) .. ") within 2 minutes: the right was taken back")
 					G.coSay("AUTOTEST: try to bulldoze the depot under the camera (depot B): the right was taken back")
-				end, (function() local t0; return function() t0 = t0 or G.frames; return G.frames - t0 > 60 * 120 end end)(), 60 * 130)
+				end, (function() local t0; return function() t0 = t0 or os.clock(); return os.clock() - t0 > 120 end end)(), nil, 130)
 		end
 		step("the end", function()
 				note("real tool, on this game (" .. C.ROLE .. "): depot A " .. (stands(targets.depotA) and "stands" or "gone") .. ", depot B " .. (stands(targets.depotB) and "stands" or "gone"))
@@ -5759,11 +5759,12 @@ H.ownertest = function(from, p)
 		end
 		pcall(s.start)
 		since = G.frames
+		local sinceClock = os.clock()
 		local function poll()
 			local ok, d = pcall(s.done)
 			if ok and d then return nextStep() end
 			local limit = s.limit or (s.what == "stay open" and (tonumber(os.getenv("MPFEVER_OWNERWATCH")) or 0) + 1200 or 2400)
-			if G.frames - since > limit then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within " .. math.floor(limit / 60) .. " s"); return nextStep() end
+			if (s.secs and os.clock() - sinceClock > s.secs) or (not s.secs and G.frames - since > limit) then note(C.ROLE .. ": step '" .. s.what .. "': NOT DONE within " .. (s.secs or math.floor(limit / 60)) .. " s"); return nextStep() end
 			G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }
 		end
 		G.waits[#G.waits + 1] = { at = G.frames + 30, fn = poll }

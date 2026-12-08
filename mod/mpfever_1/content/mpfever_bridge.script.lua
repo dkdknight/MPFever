@@ -15499,8 +15499,16 @@ G.openNet = function(reg, me)
 	G.openNetSkipKey, G.openNetSkipNext = G.openNetSkipNext, nil
 	table.sort(ids)
 	local txt = table.concat(ids, " ")
-	if txt == G.openNetTxt then return end
-	G.openNetTxt = txt
+	-- (sharing system) the constructions given with the right "b", alone: the native module lets the bulldozer pick them, and only them
+	-- (open_net.txt also lists the open tracks and roads, which the bulldozer must not take)
+	local bull = {}
+	for _, e in ipairs(grantIds or {}) do bull[#bull + 1] = e end
+	table.sort(bull)
+	local btxt = table.concat(bull, " ")
+	if txt == G.openNetTxt and btxt == G.bullNetTxt then return end
+	G.openNetTxt, G.bullNetTxt = txt, btxt
+	local fb = C.IO.open(C.DIR .. BS .. "bull_net.txt", "wb")
+	if fb then fb:write(btxt .. NL); fb:close() end
 	local f = C.IO.open(C.DIR .. BS .. "open_net.txt", "wb")
 	if not f then return end
 	f:write(txt .. NL)
