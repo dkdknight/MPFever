@@ -4886,6 +4886,24 @@ namespace MPFever
 
         void BroadcastSession() { HostSend(Msg.Make("session", hostName ?? "Host", SessionPayload())); SendHostRules(); }
 
+        /// <summary>(0.9.9, #566) A game's "ready" (hello) says the time of the world it just loaded: that player's clock is that time
+        /// from now on, never a clock its game said from the world it ran before the load. Without a time, its clock is forgotten (the
+        /// next one comes from the new world). Derrick and Ed, 2026-12-04: back to the main menu and the same savegame started again,
+        /// Ed's game still ran the world of the session before for a few seconds, joined the new session from it and said that
+        /// world's time (31838400); its new world's clocks came a second after its "ready", and the session's start (AutoStart, at
+        /// once) read the old one: "The games are not at the same time (31838400, 31739200)", and the session never started.</summary>
+        void HelloClock(string from, string payload)
+        {
+            if (from == null) return;
+            var h = LuaLit.Parse(payload ?? "") as Dictionary<object, object>;
+            lock (clocks)
+            {
+                if (h != null && h.TryGetValue("time", out var tv) && tv is double td && td >= 0)
+                    clocks[from] = new PlayerClock { T = (long)td, Sp = 0, At = Now };
+                else clocks.Remove(from);
+            }
+        }
+
         void StartSession()
         {
             List<long> times; int n;
@@ -5091,6 +5109,8 @@ namespace MPFever
                     // (0.7.4, MODRETRY: the server's world is loaded, its mods were all there)
                     if (m.From == hostName) serverModRetries = 0;
                     Log.W(F("{0} : jeu prêt {1}", "{0}: game ready {1}", m.From, m.Payload));
+                    // (0.9.9, #566: its clock is the new world's time, see HelloClock. MPFEVER_HELLOCLOCK=0: as before)
+                    if (Environment.GetEnvironmentVariable("MPFEVER_HELLOCLOCK") != "0") HelloClock(m.From, m.Payload);
                     WarnUnknownBuild(m.Payload);
                     WarnOtherBuild(m.From, m.Payload);
                     // a game started again (resynchronisation): it needs its identity again

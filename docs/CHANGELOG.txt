@@ -24,6 +24,10 @@ MPFever - Changelog
     before the click, with the reason in red: "Unpause the game to remove pieces built during this pause". Only a pure removal,
     only in a pause, only of pieces built in that pause, by any player (MPFEVER_PAUSENEWVETO=0: as before). Changed on purpose:
     those pieces are taken away once the game runs again.
+  - FIX (#566, Derrick and Ed): back to the main menu and the same savegame started again, the session never started ("The games
+    are not at the same time (31838400, 31739200)"). Ed's game still ran the world of the session before when it joined the new
+    one, and said that world's time; the start came a second before its new world's clocks and read the old one. A game's "ready"
+    now gives that player's clock the time of the world it just loaded (MPFEVER_HELLOCLOCK=0: as before).
 
 0.9.8 - 2026-12-06: the resync loop of players' added personal mods is found and stopped (#502), Linux/Proton Steam invitations no longer crash (#551), crashes of Devers demolitions (#521), a street removed in the pause it was built in (#542) and a mod's oil field (#509) are fixed, joining a paused game no longer stands still (#562), mods installed while the game ran restart it (#557)
 
