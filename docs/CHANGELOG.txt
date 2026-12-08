@@ -3,6 +3,13 @@ MPFever - Changelog
 
 0.9.9 - (in progress)
 
+  - FIX (#586, Martas76 and TheFloxiCz): a computer company's buses stood 15 to 45 minutes with "No path" at the player
+    company's stops, until the player removed one. The company now looks at its vehicles: a line whose vehicles find no path has
+    a problem (two looks in a row: its vehicles sold, then the line), and the other companies' stops of that line are not used
+    again; the pair of towns is made again with other stops. What a company learnt (its given-up pairs of stops, those stops,
+    the tolls too dear) is kept in the session's folder and read back after a resynchronisation: it made the same failing line
+    again after each reload (MPFEVER_AISTUCK=0: as before).
+
   - FIX (#583, arian and Lukas; #542 again): the 0.9.8 fix of #542 was not enough. In a pause Lukas took away 13 pieces of track,
     among them pieces arian had built and upgraded in that same pause; arian's game replayed the removal with the tool's own
     proposal, as 0.9.8 does, and closed all the same ("Engine.h:323 GetComponentDataIndex" on the removed nodes). The game that

@@ -461,6 +461,8 @@ end
 -- whether this company may stop at another company's stop: "use" (open, or a toll worth paying), "dear" (a toll too dear, or one
 -- of a line it gave up for losing money) or "closed" (private); and the toll
 function SH.use(E, s)
+	-- (0.9.9, #586: another company's stop of a line whose vehicles found no path, see manageLines: not used again)
+	if os.getenv("MPFEVER_AISTUCK") ~= "0" and ((E.G.AI or {}).stuckBad or {})[s.group] then return "dear", 0 end
 	local eco = E.C.eco and E.C.eco() or nil
 	if not eco or not eco.stationRule then return "closed", 0 end
 	local okR, rule, fee = pcall(eco.stationRule, E.G.co, E.R.sgKey(s.group), s.co)
@@ -723,7 +725,10 @@ local function myVehicles(E, ent)
 	for _, v in ipairs(R.entitiesWith("TRANSPORT_VEHICLE")) do
 		if ownerOf(E, v) == ent then
 			local tv = api.engine.getComponent(v, api.type.ComponentType.TRANSPORT_VEHICLE)
-			if not (tv and RL.on() and RL.isTrain(E, tv)) then out[#out + 1] = { e = v, line = tv and tv.line or -1 } end
+			-- (0.9.9, #586: whether the engine finds it no path, see manageLines)
+			local np = false
+			pcall(function() np = tv ~= nil and tv.noPath == true end)
+			if not (tv and RL.on() and RL.isTrain(E, tv)) then out[#out + 1] = { e = v, line = tv and tv.line or -1, noPath = np } end
 		end
 	end
 	return out
@@ -1786,6 +1791,88 @@ local function meanUse(E, line)
 	return s / #h
 end
 
+-- (0.9.9, #586) Vehicles stuck with "No path" (Martas76 and TheFloxiCz, 2026-12-07: the computer company's buses stood 15 to 45
+-- minutes at the player company's stops until the player removed one): a line with such vehicles has a problem (see
+-- manageLines); when it is given up, the other companies' stops it used are not used again (M.stuckGiveUp, SH.use). What the
+-- company learnt so (its given-up pairs of stops, those stops, the too dear tolls) was in this interface's memory only: a
+-- resynchronisation reloads the game and it made the same lines again (« Česká Lípa - Březnice » given up twice, made a third
+-- time after a resync). It is now kept in the session's folder (M.memSave, M.memLoad) and read back after a load.
+-- MPFEVER_AISTUCK=0: none of it, as before
+function M.stuckOn() return os.getenv("MPFEVER_AISTUCK") ~= "0" end
+-- the line's stop groups that are other companies' stops
+function M.foreignGroups(E, ent, groups)
+	local out, mine = {}, {}
+	for _, g in ipairs(groups or {}) do mine[g] = true end
+	local okO, others = pcall(SH.others, E, ent)
+	if not okO then return out end
+	local seen = {}
+	for _, o in ipairs(others or {}) do
+		if mine[o.group] and not seen[o.group] then seen[o.group] = true; out[#out + 1] = o.group end
+	end
+	table.sort(out)
+	return out
+end
+-- a line given up for a problem: its other companies' stops, if its vehicles found no path, are not used again
+function M.stuckGiveUp(E, A, line)
+	if not M.stuckOn() then return end
+	local fg = A.stuckLine and A.stuckLine[line]
+	if type(fg) ~= "table" or #fg == 0 then return end
+	A.stuckBad = A.stuckBad or {}
+	for _, g in ipairs(fg) do A.stuckBad[g] = true end
+	L(E, "line " .. line .. ": its vehicles found no path through other companies' stops " .. table.concat(fg, ",") .. ": not used again")
+end
+-- the session's file of what a computer company learnt (by its number and its company)
+function M.memPath(E, n, coId)
+	if not (E.C and E.C.DIR and E.C.IO and E.BS) then return nil end
+	return E.C.DIR .. E.BS .. "ai_memory_" .. tostring(n) .. "_" .. tostring(coId) .. ".txt"
+end
+M.MEMKEYS = { "badPair", "stuckBad", "tollBad" }
+function M.memText(A)
+	local t = {}
+	for _, k in ipairs(M.MEMKEYS) do
+		if type(A[k]) == "table" and next(A[k]) ~= nil then
+			local keys = {}
+			for x, v in pairs(A[k]) do if v == true then keys[#keys + 1] = x end end
+			table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+			t[k] = keys
+		end
+	end
+	return next(t) and t or nil
+end
+function M.memSave(E, A, n, coId)
+	if not M.stuckOn() then return end
+	local p = M.memPath(E, n, coId)
+	local t = M.memText(A)
+	if not p or not t then return end
+	local s = E.C.ser(t)
+	if s == A.memSaved then return end
+	local f = E.C.IO.open(p, "wb")
+	if not f then return end
+	f:write(s)
+	f:close()
+	A.memSaved = s
+end
+function M.memLoad(E, A, n, coId)
+	if not M.stuckOn() then return 0 end
+	local p = M.memPath(E, n, coId)
+	if not p then return 0 end
+	local f = E.C.IO.open(p, "rb")
+	if not f then return 0 end
+	local s = f:read("*a")
+	f:close()
+	local t = E.C.deser(s or "")
+	if type(t) ~= "table" then return 0 end
+	local count = 0
+	for _, k in ipairs(M.MEMKEYS) do
+		if type(t[k]) == "table" then
+			A[k] = A[k] or {}
+			for _, x in ipairs(t[k]) do A[k][x] = true; count = count + 1 end
+		end
+	end
+	A.memSaved = s
+	return count
+end
+
 -- the company's lines the engine reports a problem for (a stop no vehicle reaches...)
 local function problemLines(E, ent)
 	local out = {}
@@ -2006,7 +2093,7 @@ local function manageLines(E, co, lines, vehicles, money)
 		local liveL, liveV = {}, {}
 		for _, l in ipairs(lines) do liveL[l.e] = true end
 		for _, v in ipairs(vehicles) do liveV[v.e] = true end
-		for _, name in ipairs({ "emptyRuns", "trucksFor", "problemSeen", "useHist", "seenAt", "losing", "born", "ratio", "dropLine", "changedAt" }) do
+		for _, name in ipairs({ "emptyRuns", "trucksFor", "problemSeen", "useHist", "seenAt", "losing", "born", "ratio", "dropLine", "changedAt", "stuckLine" }) do
 			local t = A[name]
 			if type(t) == "table" then for k in pairs(t) do if not liveL[k] then t[k] = nil end end end
 		end
@@ -2261,12 +2348,24 @@ local function manageLines(E, co, lines, vehicles, money)
 		local n, last = 0, nil
 		for _, v in ipairs(vehicles) do if v.line == l.e then n = n + 1; last = v.e end end
 		local use = l.use
+		-- (0.9.9, #586) its vehicles the engine finds no path for ("No path"): a problem of the line, as the engine's own line
+		-- problems. Martas76's computer company's buses stood 15 to 45 minutes at the player company's stops, the line never
+		-- reported. A line through other companies' stops: those stops are not used again (see SH.use), and the pair of towns is
+		-- not left for good: made again with other stops. MPFEVER_AISTUCK=0: as before
+		if M.stuckOn() then
+			local stuck = 0
+			for _, v in ipairs(vehicles) do if v.line == l.e and v.noPath then stuck = stuck + 1 end end
+			if stuck > 0 and not probs[l.e] then probs[l.e] = "vehicles without a path (" .. stuck .. ")" end
+			A.stuckLine = A.stuckLine or {}
+			A.stuckLine[l.e] = stuck > 0 and M.foreignGroups(E, co.ent, l.groups) or nil
+		end
 		L(E, string.format("line %d: %d bus(es), %s of the seats used on average, balance of the last 2 months %s%s", l.e, n,
 			use and (math.floor(use * 100) .. "%") or "?", l.bal and tostring(math.floor(l.bal)) or "?", probs[l.e] and (", problem " .. tostring(probs[l.e])) or ""))
 		-- (0.5.14, MPFEVER_AIPROBLEMSELL: its vehicles sold first, one a look, the line destroyed with the last as an empty one; the
 		-- engine keeps a line that still has a vehicle. MPFEVER_AIPROBLEMSELL=0: destroyed at once, as before)
 		if probs[l.e] and n > 0 and (A.problemSeen or {})[l.e] and os.getenv("MPFEVER_AIPROBLEMSELL") ~= "0" then
 			L(E, "line " .. l.e .. " has a problem (" .. tostring(probs[l.e]) .. "): its vehicles sold, then the line")
+			M.stuckGiveUp(E, A, l.e)
 			A.dropLine = A.dropLine or {}; A.dropLine[l.e] = true
 			sellVehicle(E, co, last, "line " .. l.e .. " with a problem", l.e)
 			return true
@@ -2274,6 +2373,7 @@ local function manageLines(E, co, lines, vehicles, money)
 		if probs[l.e] and n > 0 and (A.problemSeen or {})[l.e] and lineIdle(E, l) then
 			-- (a problem seen twice in a row: the line is given up, its buses go to the company's other lines)
 			L(E, "line " .. l.e .. " given up (problem " .. tostring(probs[l.e]) .. ")")
+			M.stuckGiveUp(E, A, l.e)
 			local ln = tostring(l.e)
 			pcall(function() ln = E.api.engine.getComponent(l.e, E.api.type.ComponentType.NAME).name end)
 			journal(E, co.id, "giveup", nil, ln)
@@ -6356,7 +6456,9 @@ M.f = { townsForLines = townsForLines, areaOf = areaOf, inArea = inArea, isLeft 
 	manageLines = manageLines, lineIdle = lineIdle, mayExpand = mayExpand, spendOk = spendOk, ltSync = ltSync, ltProject = ltProject, connectIndustry = connectIndustry, roadProject = roadProject,
 	townFreightProject = townFreightProject, industryProject = industryProject, freightProject = freightProject,
 	buildingsHit = buildingsHit, stockTakes = stockTakes, stopReaches = stopReaches, townDropPoint = townDropPoint, townGood = townGood,
-	step = step, RL = RL, RP = RP, stopSegments = stopSegments }
+	step = step, RL = RL, RP = RP, stopSegments = stopSegments,
+	-- (0.9.9)
+	SH = SH }
 
 -- (0.6) the pure rules, and the module's state of the company under way, for the offline tests (tests/test_ai_*.py)
 M.p = { floorOf = floorOf, renewStep = renewStep, renewPick = renewPick, vehicleAge = vehicleAge, modelSeatsOf = modelSeatsOf, ltBudget = ltBudget, ltJudge = ltJudge, ltScore = ltScore, densest = densest, LT = LT, FLOOR_MIN = FLOOR_MIN,
@@ -6444,6 +6546,12 @@ function M.tick(E, st)
 		G.AI = G.AIS[cur.n]
 	end
 	if known then G.AI.coId = known.id end
+	-- (0.9.9, #586: what it learnt before this load, see M.memLoad)
+	if known and not G.AI.memLoaded then
+		G.AI.memLoaded = true
+		local okM, nM = pcall(M.memLoad, E, G.AI, cur.n, known.id)
+		if okM and nM > 0 then L(E, "what it learnt earlier in this session read back: " .. nM .. " pair(s) or stop(s) not used again") end
+	end
 	AINAME = known and known.name ~= "" and known.name or newName(E, cur.n)
 	-- (0.7.4: its lines made before this version, their stops' cargo lists filled, see M.fullStop)
 	if known then
@@ -6456,6 +6564,7 @@ function M.tick(E, st)
 	ph(E)
 	step(E)
 	ph(E, "towns, buses, pairs (the step's last part)")
+	if known then pcall(M.memSave, E, G.AI, cur.n, known.id) end
 	-- (after a purchase, a build or a new line, the level's pause: a Hard company that acted at every look spent its 2 million in
 	-- 90 s on a map of 1972, then sold everything in debt)
 	if G.AI.busy and G.AI.busy ~= busyBefore then G.AI.lookAt = math.max(G.AI.lookAt or 0, G.frames + (LV.pause or 600)) end
