@@ -68,7 +68,8 @@ Players can also join a game already running, and a lost connection reconnects b
 - **One company for everybody** (co-op): shared money, vehicles and lines.
 - **One company per player**: each player has their own money, network, vehicles, lines, loans, contracts and Company window.
   - Each player picks their company's colour in the lobby; the map's icons show who owns what, and a dot of their colour can float over the other companies' vehicles (off by default: tick it in the Settings tab).
-  - What belongs to another company can't be sold, edited or used.
+  - What belongs to another company cannot be sold or changed without permission. With the optional **Rights between companies** setting, a company can grant another the right to use, manage or demolish specific assets; ownership does not change.
+  - **Rights between companies** is off by default. Companies offer and accept rights through the Sharing page or an object's Sharing button, free or for a monthly rent, for a fixed term or until revoked. See [SHARING-MAP](docs/SHARING-MAP.md).
   - Tracks, stations and depots are open to the other companies by default. Each company sets its rules in the Rules tab of the MPFever window: private, open, or with a toll (per passage, per stop, per vehicle). A station's or depot's own setting comes first.
   - An open depot (or one with a toll) also works for the other companies: they buy vehicles there, and it maintains their vehicles within its range and capacity. A toll depot charges its toll at each purchase and once a month for each vehicle of another company it maintains. The host can turn this off in the lobby (« Open depots usable by the other companies »).
   - Several players can run one company together: ask to join another company (its chief accepts), leave yours, or merge two companies.
