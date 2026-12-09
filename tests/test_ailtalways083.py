@@ -23,7 +23,7 @@ def check(name, cond):
 
 src = open(AI, encoding="utf-8").read().replace("\r\n", "\n")
 check("the long-term freight line is tried while the growth waits (MPFEVER_AILTALWAYS=0: only while it may grow)",
-      '\tif (grow or os.getenv("MPFEVER_AILTALWAYS") ~= "0") and ltProject(E, co, stops, lines, vehicles, money) == true then return end\n' in src)
+      '\tif not saving and (grow or os.getenv("MPFEVER_AILTALWAYS") ~= "0") and ltProject(E, co, stops, lines, vehicles, money) == true then return end\n' in src)
 check("  the old line is gone", "\tif grow and ltProject(E, co, stops, lines, vehicles, money) == true then return end\n" not in src)
 lt = src[src.index("local function ltProject(E, co, stops, lines, vehicles, money)"):]
 lt = lt[:lt.index("\nend\n")]

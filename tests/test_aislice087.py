@@ -126,13 +126,13 @@ r = bridge[bridge.index("if G.aiMod and G.aiMod.tick then"):]
 r = r[:r.index("\nend\n")]
 check('if G.aiMod.slicing and (sl == "1" or (sl ~= "0" and G.aiMod.slicingWanted and G.aiMod.slicingWanted())) then' in r,
       "the bridge: in slices only while a plan needs it, MPFEVER_AISLICE=1 always, =0 never")
-check('function M.slicingWanted() local v = os.getenv("MPFEVER_AIPAXRAIL"); return v == "1" or v == "hard" or (v ~= "0" and M.trainsOn == true) end' in ai,
-      "  needed by the passenger railway only (off by default: the step in one go, as in 0.8.6)")
+check('return v == "1" or v == "hard" or (v ~= "0" and M.trainsOn == true) or next(RL.want) ~= nil' in ai,
+      "  needed by the passenger railway (off by default) and (0.9.9) a railway of cargo planned (RL.want): else the step in one go, as in 0.8.6")
 L2 = lupa.LuaRuntime(unpack_returned_tuples=True)
 sw = ai[ai.index("function M.slicingWanted()"):]
-sw = sw[:sw.index("\n")]
+sw = sw[:sw.index("\nend\n") + 5]
 for val, want in [(None, False), ("1", True), ("hard", True), ("0", False)]:
-    L2.execute("M = {}; ENVV = " + ("nil" if val is None else '"' + val + '"') + "; os.getenv = function() return ENVV end\n" + sw)
+    L2.execute("M = {}; RL = { want = {} }; ENVV = " + ("nil" if val is None else '"' + val + '"') + "; os.getenv = function() return ENVV end\n" + sw)
     check(L2.eval("M.slicingWanted()") == want, f"  MPFEVER_AIPAXRAIL={val}: slices {want}")
 check(r.index('coroutine.status(G.aiCo) == "suspended"') < r.index("coroutine.create("), "  a step under way resumed before any new one")
 check("longest frame of the last minute" in r, "  the longest frame of each minute logged")
