@@ -276,7 +276,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
   - the translations into 13 languages;
   - the in-game window and the chat.
 - **[Steelworm](https://github.com/Steelworm)**: build timing fixes, the builder lead, in-depth issue analyses.
-- **[ampynjord](https://github.com/ampynjord)**: the relay (mpfever-relay, `relay/`) and hosting through it (PR #334).
+- **[ampynjord](https://github.com/ampynjord)**: the relay and hosting through it (PR #334), the experimental Docker dedicated server (PR #435), and fixes for the industry expansion preview and mod installation on a new Steam account (PR #546).
 - **[Juliansgith](https://github.com/Juliansgith)**: several order fixes, the smooth pacing, the signatures, the company rules, the industries' demand fix, the faster industry connection, the faster saves and the Mod Hub folders (MIT).
 - **DubstepDude-hub, Kev1505in (keviK), AMD and hschi**: long sessions sent with the logs of every player, which showed
   that players with different DLCs desynchronise (0.6.9).
