@@ -68,7 +68,8 @@ Players can also join a game already running, and a lost connection reconnects b
 - **One company for everybody** (co-op): shared money, vehicles and lines.
 - **One company per player**: each player has their own money, network, vehicles, lines, loans, contracts and Company window.
   - Each player picks their company's colour in the lobby; the map's icons show who owns what, and a dot of their colour can float over the other companies' vehicles (off by default: tick it in the Settings tab).
-  - What belongs to another company can't be sold, edited or used.
+  - What belongs to another company cannot be sold or changed without permission. With the optional **Rights between companies** setting, a company can grant another the right to use, manage or demolish specific assets; ownership does not change.
+  - **Rights between companies** is off by default. Companies offer and accept rights through the Sharing page or an object's Sharing button, free or for a monthly rent, for a fixed term or until revoked. See [SHARING-MAP](docs/SHARING-MAP.md).
   - Tracks, stations and depots are open to the other companies by default. Each company sets its rules in the Rules tab of the MPFever window: private, open, or with a toll (per passage, per stop, per vehicle). A station's or depot's own setting comes first.
   - An open depot (or one with a toll) also works for the other companies: they buy vehicles there, and it maintains their vehicles within its range and capacity. A toll depot charges its toll at each purchase and once a month for each vehicle of another company it maintains. The host can turn this off in the lobby (« Open depots usable by the other companies »).
   - Several players can run one company together: ask to join another company (its chief accepts), leave yours, or merge two companies.
@@ -209,6 +210,7 @@ The savegames are in `Steam\userdata\<number>\3493540\local\save\` (Steam) or `%
 | Game mod | `mod/mpfever_1/` (Lua) | Captures player actions and replays them in every game at the same game time (barrier lockstep). It computes the state checksums and manages the companies. It also draws the multiplayer page and the in-game windows. It does nothing unless the game was started by the launcher. |
 | Native module | `native/` (C++, no CRT) | `winhttp.dll` in the game folder, a pass-through proxy. In a session, it holds construction commands until the shared step, copies terrain edits, separates each player's company, and fixes the game's sources of randomness and its pacing. |
 | Relay (`mpfever-relay`) | `relay/` (C#, .NET 9) | Not the dedicated server: an optional meeting point that runs on any small Linux or Windows machine, with no game on it: the first player in hosts through it (no port to open, one address for everybody) and, with experimental `--migration`, an eligible player can take over when the host leaves. See [RELAY](docs/RELAY.md). |
+| Dedicated server in Docker (`mpfever-server`, experimental) | `server/` | The Windows game under Wine in a Linux container, with Valve's own client library through Madeira Dock: a dedicated server for any x86-64 Docker host, no GPU. See [docs/DOCKER-SERVER.md](docs/DOCKER-SERVER.md). |
 | Tests | `tests/` (Python + lupa) | Language files and a simulated lockstep. |
 
 The launcher and the game talk through files in `%TEMP%\mpfever\<session>\`. No process injection is used.
@@ -246,7 +248,7 @@ python tools\mksigs.py check "<path>\TransportFever3.exe"
   - `tests\test_locals.py`: every Lua file loads in the game (its 200 locals);
   - `tests\test_lang.py`: every text translated in every language;
   - `MPFever.exe --selftest`: the relay, the client, the server settings, the updates, UPnP and the redaction of reports.
-- `MPFever.exe --autotest <savegame>`: two real games on one PC, with scenarios chosen by environment variables. See [RESEARCH](docs/RESEARCH.md).
+- `MPFever.exe --autotest <savegame>`: two real games on one PC, with scenarios chosen by environment variables; `tools\two_games.ps1` wraps it and can keep both games open for a person to look at a feature. See [TESTING](docs/TESTING.md) and [RESEARCH](docs/RESEARCH.md).
 
 ---
 
@@ -275,7 +277,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
   - the translations into 13 languages;
   - the in-game window and the chat.
 - **[Steelworm](https://github.com/Steelworm)**: build timing fixes, the builder lead, in-depth issue analyses.
-- **[ampynjord](https://github.com/ampynjord)**: the relay (mpfever-relay, `relay/`) and hosting through it (PR #334).
+- **[ampynjord](https://github.com/ampynjord)**: the relay and hosting through it (PR #334), the experimental Docker dedicated server (PR #435), rights between companies (PR #544), launcher and autotest improvements (PR #545), and fixes for the industry expansion preview and mod installation on a new Steam account (PR #546).
 - **[Juliansgith](https://github.com/Juliansgith)**: several order fixes, the smooth pacing, the signatures, the company rules, the industries' demand fix, the faster industry connection, the faster saves and the Mod Hub folders (MIT).
 - **DubstepDude-hub, Kev1505in (keviK), AMD and hschi**: long sessions sent with the logs of every player, which showed
   that players with different DLCs desynchronise (0.6.9).

@@ -33,7 +33,7 @@ def check(cond, name, got=""):
         fails.append(name)
 
 
-bridge = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read().replace("\r\n", "\n")
+bridge = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n")).replace("\r\n", "\n")
 a = bridge.index("local DET = {}\nlocal function installRandom()")
 b = bridge.index("-- (0.7.13, #172, the review of the night's fix) game_time.gs's answer")
 block = bridge[a:b]

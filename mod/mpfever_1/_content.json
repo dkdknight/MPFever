@@ -3,6 +3,7 @@
     "files": [
         "mpfever.gs.lua",
         "mpfever_bridge.script.lua",
+        "mpfever_autotest.lua",
         "mpfever_common.lua",
         "mpfever_entry.res.lua",
         "mpfever_bar.res.lua",
@@ -24,6 +25,7 @@
         "mpfever_feat_tenders.lua",
         "mpfever_feat_perms.lua",
         "mpfever_feat_trade.lua",
+        "mpfever_feat_share.lua",
         "mpfever_feat_stock.lua",
         "mpfever_feat_cargo.lua",
         "mpfever_feat_ai.lua",

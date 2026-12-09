@@ -38,7 +38,7 @@ def func(src, head):
 
 
 def main():
-    src = open(BRIDGE, encoding="utf-8").read().replace("\r\n", "\n")
+    src = (open(BRIDGE, encoding="utf-8").read() + "\n" + open(BRIDGE.replace("mpfever_bridge.script.lua", "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n")).replace("\r\n", "\n")
     unknown = func(src, "G.coUnknownHere = function()")
     refuse = func(src, "G.resyncRefuse = function(what)")
     check("G.resyncRefuse asks G.coUnknownHere (tool builds, scripted builds, the interface's commands go through it)",

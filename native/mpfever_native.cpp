@@ -586,6 +586,52 @@ static void LoadOpenNet()
     static long shown = 0;
     if (shown++ < 20 || truncated) { Buf b; b.str("open tracks of the other companies: ").dec(n).str(" entities").str(sorted ? "" : " (NOT SORTED: ignored)").str(truncated ? " (TRUNCATED: the list is longer)" : ""); LogLine(b); }
 }
+// (0.9.9, sharing system) The other companies' constructions this company was given the right "b" on (bull_net.txt, written by
+// the mod with open_net.txt, see G.openNet): the bulldozer's filter lets its player pick them (see BullFilterDetour). Only these:
+// the open tracks and roads of open_net.txt stay out of the bulldozer's reach.
+#define BULL_NET_MAX 8192
+static i32 g_bullNet[2][BULL_NET_MAX];
+static volatile long g_bullNetN[2] = { 0, 0 };
+static volatile long g_bullNetCur = 0;
+static volatile long g_bullLet = 0;
+static void LoadBullNet()
+{
+    char path[400];
+    PathOf(path, "bull_net.txt");
+    long next = 1 - g_bullNetCur;
+    long n = 0;
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (f != INVALID_HANDLE_VALUE) {
+        static char buf[BULL_NET_MAX * 12];
+        DWORD got = 0;
+        ReadFile(f, buf, sizeof(buf) - 1, &got, 0);
+        CloseHandle(f);
+        for (DWORD k = 0; k < got && n < BULL_NET_MAX; ) {
+            while (k < got && (buf[k] < '0' || buf[k] > '9')) k++;
+            if (k >= got) break;
+            long v = 0;
+            while (k < got && buf[k] >= '0' && buf[k] <= '9') v = v * 10 + (buf[k++] - '0');
+            g_bullNet[next][n++] = (i32)v;
+        }
+        for (long i = 1; i < n; i++) if (g_bullNet[next][i - 1] > g_bullNet[next][i]) { n = 0; break; }
+    }
+    g_bullNetN[next] = n;
+    _InterlockedExchange(&g_bullNetCur, next);
+    static long shown = 0;
+    if (shown++ < 20) { Buf b; b.str("constructions given to this company's bulldozer: ").dec(n); LogLine(b); }
+}
+static bool InBullNet(i32 e)
+{
+    long cur = g_bullNetCur;
+    long lo = 0, hi = g_bullNetN[cur] - 1;
+    const i32* a = g_bullNet[cur];
+    while (lo <= hi) {
+        long mid = (lo + hi) >> 1;
+        if (a[mid] == e) return true;
+        if (a[mid] < e) lo = mid + 1; else hi = mid - 1;
+    }
+    return false;
+}
 static bool InOpenNet(i32 e)
 {
     long cur = g_openNetCur;
@@ -757,7 +803,7 @@ static void ReadControl()
     }
     if (!canonFirst) takeCanon();
     if (hudTok && hudTok != g_hudShareTok) { g_hudShareTok = hudTok; LoadHudShare(); }
-    if (openTok && openTok != g_openNetTok) { g_openNetTok = openTok; LoadOpenNet(); }
+    if (openTok && openTok != g_openNetTok) { g_openNetTok = openTok; LoadOpenNet(); LoadBullNet(); }
     if (pk.haveOthers && pk.othersTok != g_othersTok) {
         g_othersTok = pk.othersTok;
         g_nOthers = 0;
@@ -6144,6 +6190,92 @@ static bool IsOwnedDetour(void* engine, i32 player, i32 entity)
     if (g_mainTid && (long)GetCurrentThreadId() == g_mainTid && g_openNetN[g_openNetCur] > 0 && InOpenNet(entity)) { _InterlockedIncrement(&g_openLet); return false; }
     return g_isOwnedOrig(engine, player, entity);
 }
+// (0.9.9, sharing system) The bulldozer's filter (the object its constructor stores at +0xc0, vtable found by the signature of
+// InstallToolCompany): slot 1, bool Accepts(filter, entity), hands the owner list at +0x10 (a std::vector of players: begin +0x10,
+// end +0x18, capacity +0x20) to each sub-filter and accepts the entity when one of them does. The bulldozer only offers what the
+// list's players own, so another company's depot or station stayed out of reach even with the right "b" (the maintainer's test with
+// the real bulldozer, 2026-12-08). For an entity of bull_net.txt only, on the interface's thread, the list also holds the other
+// companies' players for that one call (the vector is pointed at a copy, then put back: the sub-filters copy it, nothing keeps it).
+// What is then built is judged like any build (the mod's guard at the click and at every replay). MPFEVER_NOBULLGRANT=1: off.
+typedef bool (*BullAcceptF)(u64 filter, i32 entity);
+static BullAcceptF g_bullAcceptOrig = 0;
+static bool BullFilterDetour(u64 filter, i32 entity)
+{
+    if (!(g_mainTid && (long)GetCurrentThreadId() == g_mainTid && g_bullNetN[g_bullNetCur] > 0 && g_nOthers > 0 && InBullNet(entity))
+        || !Readable((void*)(filter + 0x10), 24))
+        return g_bullAcceptOrig(filter, entity);
+    u64* v = (u64*)(filter + 0x10);
+    u64 b0 = v[0], e0 = v[1], c0 = v[2];
+    if (e0 < b0 || ((e0 - b0) & 3) || (e0 - b0) > 4 * 64 || (b0 && !Readable((void*)b0, (size_t)(e0 - b0)))) return g_bullAcceptOrig(filter, entity);
+    i32 list[64 + 32];
+    long k = 0;
+    for (const i32* q = (const i32*)b0; q < (const i32*)e0; q++) list[k++] = *q;
+    long n = g_nOthers;
+    for (long i = 0; i < n && i < 32; i++) if (g_others[i]) list[k++] = (i32)g_others[i];
+    v[0] = (u64)list; v[1] = (u64)(list + k); v[2] = (u64)(list + k);
+    bool r = g_bullAcceptOrig(filter, entity);
+    v[0] = b0; v[1] = e0; v[2] = c0;
+    _InterlockedIncrement(&g_bullLet);
+    return r;
+}
+// (0.9.9, sharing system) The bulldozer's pick (build 40444 at 0x4d5870, called from its Step with its owner list at +0xa8): it copies
+// the list beside the entity under the mouse and hands both to the checks of what may be demolished, which judge the owner from that
+// list, before the filter above. With the filter alone the person's bulldozer still did not offer a granted depot (the test of
+// 2026-12-08, the filter let 263 times). For an entity of bull_net.txt only, on the interface's thread, the list handed holds the
+// other companies' players too (a copy on the stack: the pick copies it, nothing keeps it).
+typedef bool (*BullPickF)(u64, u64, u64, u64, u64, u64, u64, u64, u64);
+static BullPickF g_bullPickOrig = 0;
+static volatile long g_bullPickLet = 0;
+static bool BullPickDetour(u64 a, u64 b, u64 c, u64 ent, u64 vec, u64 f1, u64 f2, u64 p8, u64 p9)
+{
+    if (g_mainTid && (long)GetCurrentThreadId() == g_mainTid && g_bullNetN[g_bullNetCur] > 0 && g_nOthers > 0
+        && ent && Readable((void*)ent, 4) && InBullNet(*(const i32*)ent) && vec && Readable((void*)vec, 24)) {
+        u64 b0 = *(u64*)vec, e0 = *(u64*)(vec + 8);
+        if (e0 >= b0 && !((e0 - b0) & 3) && (e0 - b0) <= 4 * 64 && (!b0 || Readable((void*)b0, (size_t)(e0 - b0)))) {
+            i32 list[64 + 32];
+            long k = 0;
+            for (const i32* q = (const i32*)b0; q < (const i32*)e0; q++) list[k++] = *q;
+            long nO = g_nOthers;
+            for (long i = 0; i < nO && i < 32; i++) if (g_others[i]) list[k++] = (i32)g_others[i];
+            u64 v2[3] = { (u64)list, (u64)(list + k), (u64)(list + k) };
+            _InterlockedIncrement(&g_bullPickLet);
+            return g_bullPickOrig(a, b, c, ent, (u64)v2, f1, f2, p8, p9);
+        }
+    }
+    return g_bullPickOrig(a, b, c, ent, vec, f1, f2, p8, p9);
+}
+
+static void InstallBullGrant()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOBULLGRANT", 0, 0) > 0) { Buf b; b.str("bulldozer on granted constructions: off (MPFEVER_NOBULLGRANT)"); LogLine(b); return; }
+    u32 store = FindSigRva("48 8D 05 ?? ?? ?? ?? 48 89 03 48 89 73 08 48 89 7B 10 48 89 7B 18 48 89 7B 20 66 C7 43 28 00 00 EB 03 48 8B DF 48 89 5D D8 49 89 9E C0 00 00 00");
+    u32 fn = 0;
+    if (store) {
+        uptr vt = g_base + store + 7 + *(const i32*)(g_base + store + 3);
+        if (vt >= g_textEnd && Readable((void*)vt, 16)) {
+            uptr f = *(const uptr*)(vt + 8);
+            if (f >= g_textStart && f + 16 <= g_textEnd) fn = (u32)(f - g_base);
+        }
+    }
+    // (mov [rsp+8],rbx; mov [rsp+10h],rbp; mov [rsp+18h],rsi: build 40444 at 0x4d5720)
+    static const u8 P_BULL[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18 };
+    bool ok = fn && InstallDetour(fn, P_BULL, sizeof(P_BULL), (void*)&BullFilterDetour, (void**)&g_bullAcceptOrig);
+    Buf b; b.str("bulldozer on granted constructions: ").str(ok ? "the filter's test hooked at " : "OFF (the bulldozer's filter was not found)");
+    if (ok) b.hex(fn);
+    LogLine(b);
+    // its pick: the call in its Step after "lea rax,[rsi+0a8h]; mov [rsp+20h],rax; lea r9,[rsi+0a60h]; mov r8,[r15]; mov rdx,[rsi+30h];
+    // mov rcx,[rsp+60h]"
+    u32 site = FindSigRva("48 8D 86 A8 00 00 00 48 89 44 24 20 4C 8D 8E 60 0A 00 00 4D 8B 07 48 8B 56 30 48 8B 4C 24 60 E8");
+    u32 pick = site ? (u32)(site + 36 + *(const i32*)(g_base + site + 32)) : 0;
+    // (push rbp/rbx/rsi/rdi/r12-r15; lea rbp,[rsp-7]: build 40444 at 0x4d5870)
+    static const u8 P_PICK[] = { 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xF9 };
+    bool okP = pick && pick > g_textStart - g_base && pick < g_textEnd - g_base
+        && InstallDetour(pick, P_PICK, sizeof(P_PICK), (void*)&BullPickDetour, (void**)&g_bullPickOrig);
+    Buf b2; b2.str("bulldozer on granted constructions: ").str(okP ? "its pick hooked at " : "its pick OFF (not found)");
+    if (okP) b2.hex(pick);
+    LogLine(b2);
+}
+
 static void InstallOpenNet()
 {
     if (GetEnvironmentVariableA("MPFEVER_NOOPENNET", 0, 0) > 0) { Buf b; b.str("open tracks: off (MPFEVER_NOOPENNET)"); LogLine(b); return; }
@@ -6558,7 +6690,7 @@ static void LogOrderCounts()
     Buf b; b.str("order fixes:");
     for (int i = 0; i < ORDER_N; i++) b.str(" ").str(ORDER_FIXES[i].name).str(" ").dec(g_orderSorts[i]).str("/").dec(g_orderReorders[i]).str("/").dec(g_orderRefused[i]);
     b.str(" road entries ").dec(g_orderSorts[ROAD_W]).str("/").dec(g_orderReorders[ROAD_W]).str("/").dec(g_orderRefused[ROAD_W]);
-    b.str("; tools' company written ").dec(g_toolWrites).str(" time(s); shared station icons let through ").dec(g_hudShareLet).str("; stop tool snaps on any owner ").dec(g_stopSnapLet).str("; open tracks let through ").dec(g_openLet);
+    b.str("; tools' company written ").dec(g_toolWrites).str(" time(s); shared station icons let through ").dec(g_hudShareLet).str("; stop tool snaps on any owner ").dec(g_stopSnapLet).str("; open tracks let through ").dec(g_openLet).str("; granted constructions offered to the bulldozer ").dec(g_bullLet).str("/").dec(g_bullPickLet);
     // (the industries' demand scheduler: calls given the kept history / on the kept one's own state / of a history not of the
     // world (left alone) / refused; histories kept and let go)
     b.str("; industry demand ").dec(g_ind.shared).str("/").dec(g_ind.own).str("/").dec(g_ind.other).str("/").dec(g_ind.refused)
@@ -7503,6 +7635,7 @@ static DWORD WINAPI Init(void*)
     if (g_layout) InstallHudShare();
     if (g_layout) InstallStopSnap();
     if (g_layout) InstallOpenNet();
+    if (g_layout) InstallBullGrant();
     InstallVehicleWear();
     InstallSharedMaint();
     InstallFastSpan();
