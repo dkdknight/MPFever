@@ -734,8 +734,25 @@ local function myVehicles(E, ent)
 	return out
 end
 
+-- (0.9.9) A vehicle within reach: in a late start (Test Leawood, 2020s) the bus with most seats cost 1.9 million and the truck 8.3
+-- million, a new company had 2 million and never bought one in an hour of game. Given what it can spend (reach), a model it can
+-- pay comes before any it cannot; among those, most room then the newest; with none it can pay, the cheapest (it waits the
+-- least). Without reach, or MPFEVER_AIAFFORD=0: most room then the newest, as before
+local function affordOn() return os.getenv("MPFEVER_AIAFFORD") ~= "0" end
+local function betterVehicle(a, b, reach)
+	if not b then return true end
+	if reach and affordOn() then
+		local pa, pb = a.price or 0, b.price or 0
+		local ia, ib = pa <= reach, pb <= reach
+		if ia ~= ib then return ia end
+		if not ia then if pa ~= pb then return pa < pb end end
+	end
+	if a.seats ~= b.seats then return a.seats > b.seats end
+	return a.from > b.from
+end
+
 -- the best bus on sale this year: most seats, then the newest
-local function bestBus(E)
+local function bestBus(E, reach)
 	local api = E.api
 	local year = currentYear(E)
 	local best
@@ -758,10 +775,11 @@ local function bestBus(E)
 						for _, lc in ipairs(comp.loadConfigs) do seats = math.max(seats, lc.cargoEntry.capacity or 0) end
 					end
 				end)
-				if seats > 0 and (not best or seats > best.seats or (seats == best.seats and from > best.from)) then
-					best = { id = id, name = name, seats = seats, from = from }
+				if seats > 0 then
+					local c = { id = id, name = name, seats = seats, from = from }
 					-- (0.6: its price on the model, for the floor, see spendOk)
-					pcall(function() best.price = tonumber(md.cost.price) end)
+					pcall(function() c.price = tonumber(md.cost.price) end)
+					if betterVehicle(c, best, reach) then best = c end
 				end
 			end
 		end
@@ -1548,7 +1566,7 @@ end
 
 local function buyBus(E, co, depot)
 	if noBuyWhileWaiting(E, co, "bus") or depotBad(E, depot, "bus") then return false end
-	local bus, year = bestBus(E)
+	local bus, year = bestBus(E, balanceOf(E, co.ent) - FLOOR)
 	if not bus then L(E, "no bus on sale in " .. year); return false end
 	-- (0.6: never under the floor, see spendOk; the price the last purchase measured, or the model's when higher)
 	if not spendOk(E, co, math.max(E.G.AI.busCost or BUS_COST, bus.price or 0), "bus " .. tostring(bus.name)) then return false end
@@ -2918,7 +2936,7 @@ local function roadPath(E, a, b)
 end
 
 -- the best truck on sale this year for a cargo: most capacity for it, then the newest
-local function bestTruck(E, cargo)
+local function bestTruck(E, cargo, reach)
 	local api = E.api
 	local year = currentYear(E)
 	local best
@@ -2941,10 +2959,11 @@ local function bestTruck(E, cargo)
 						end
 					end
 				end)
-				if cap > 0 and (not best or cap > best.seats or (cap == best.seats and from > best.from)) then
-					best = { id = id, name = name, seats = cap, from = from }
+				if cap > 0 then
+					local c = { id = id, name = name, seats = cap, from = from }
 					-- (0.6: its price on the model, for the floor, see spendOk)
-					pcall(function() best.price = tonumber(md.cost.price) end)
+					pcall(function() c.price = tonumber(md.cost.price) end)
+					if betterVehicle(c, best, reach) then best = c end
 				end
 			end
 		end
@@ -2991,7 +3010,7 @@ end
 -- a vehicle more for a line: a truck for its cargo on a freight line, else a bus
 local function buyTruck(E, co, depot, cargo)
 	if noBuyWhileWaiting(E, co, "truck") or depotBad(E, depot, "truck") then return false end
-	local truck, year = bestTruck(E, cargo)
+	local truck, year = bestTruck(E, cargo, balanceOf(E, co.ent) - FLOOR)
 	if not truck then L(E, "no truck for " .. cargoName(E, cargo) .. " on sale in " .. year); return false end
 	-- (0.6: never under the floor, see spendOk)
 	if not spendOk(E, co, math.max(E.G.AI.truckCost or BUS_COST, truck.price or 0), "truck " .. tostring(truck.name)) then return false end
@@ -4988,8 +5007,9 @@ end
 -- side (a single point in the middle, RL.OFFSETS of the distance off the straight line)
 function RL.ways(E, p0, d0, p1, d1, W)
 	local out = {}
-	local okP, way = pcall(RL.plan, E, p0, d0, p1, d1, W)
-	if okP and way then out[#out + 1] = { way = way, what = "way round (" .. #way .. " points)" } end
+	local okP, way, whyP = pcall(RL.plan, E, p0, d0, p1, d1, W)
+	if okP and way then out[#out + 1] = { way = way, what = "way round (" .. #way .. " points)" }
+	else out.planWhy = "no way round: " .. tostring(okP and whyP or way) end
 	local L0 = dist(p0, p1)
 	local nx, ny = -(p1.y - p0.y) / L0, (p1.x - p0.x) / L0
 	for _, f in ipairs(RL.OFFSETS) do
@@ -5036,7 +5056,11 @@ function RL.corridorIn(E, co, from, to, a, place)
 	local why = "no way"
 	local bits = keepBuildings() and withoutBuildings(CTX_ROAD) or CTX_ROAD
 	local ctx = context(E, co.ent, bits)
-	for _, w in ipairs(RL.ways(E, p0, u, p1, back, W)) do
+	-- ((0.9.9) why each way was refused, not only the last one: the logs said "town houses" when the way round had failed
+	-- for another reason. MPFEVER_AIRAILSLICE=0: the last one only, as before)
+	local ways = RL.ways(E, p0, u, p1, back, W)
+	local whys = { ways.planWhy }
+	for _, w in ipairs(ways) do
 		-- ((AITUNNEL) with its tunnels and bridges over the ground first; refused by the dry run, the same way as before)
 		for _, plain in ipairs(RL.tunnelsOn() and { false, true } or { true }) do
 			RL.inTime()
@@ -5063,10 +5087,12 @@ function RL.corridorIn(E, co, from, to, a, place)
 			else
 				why = tostring(refused)
 			end
+			whys[#whys + 1] = (why:sub(1, #w.what) == w.what) and why:sub(1, 120) or (w.what .. ": " .. why:sub(1, 100))
 			-- (nothing of RL.structures in it, or refused before the dry run: the plain one would be the same)
 			if not (sp and structs and structs.tunnels + structs.viaducts > 0) then break end
 		end
 	end
+	if os.getenv("MPFEVER_AIRAILSLICE") ~= "0" and #whys > 0 then return false, table.concat(whys, "; ") end
 	return false, why
 end
 
@@ -5269,7 +5295,7 @@ function RL.project(E, co, lines, money, begin)
 				RL.want[co.id] = nil
 				if not (okW and clearW) then
 					A.railTried = A.railTried or {}; A.railTried[r.from.e] = true
-					L(E, string.format("railway %s %.1f km (industry %d -> %d): no way for it (%s), not saved for", cargoName(E, r.cargo), r.d / 1000, r.from.e, r.to.e, tostring(okW and whyW or clearW):sub(1, 160)))
+					L(E, string.format("railway %s %.1f km (industry %d -> %d): no way for it (%s), not saved for", cargoName(E, r.cargo), r.d / 1000, r.from.e, r.to.e, tostring(okW and whyW or clearW):sub(1, 900)))
 					return false
 				end
 				A.railWayOk[key] = true
@@ -6553,7 +6579,7 @@ local function step(E)
 end
 
 -- (for the dev probes)
-M.f = { townsForLines = townsForLines, areaOf = areaOf, inArea = inArea, isLeft = isLeft, leave = leave, aiCompany = aiCompany, myStops = myStops, myDepots = myDepots, myLines = myLines, myVehicles = myVehicles, bestBus = bestBus,
+M.f = { townsForLines = townsForLines, areaOf = areaOf, inArea = inArea, isLeft = isLeft, leave = leave, aiCompany = aiCompany, myStops = myStops, myDepots = myDepots, myLines = myLines, myVehicles = myVehicles, bestBus = bestBus, betterVehicle = betterVehicle,
 	act = act, build = build, buildStop = buildStop, createLine = createLine, buyBus = buyBus, join = join, context = context,
 	findDepotPlace = findDepotPlace, townsBySize = townsBySize, currentYear = currentYear, garagePlaces = garagePlaces,
 	buildGarage = buildGarage, garagesNear = garagesNear, garageCapture = garageCapture, industries = industries, roadTerminals = roadTerminals,

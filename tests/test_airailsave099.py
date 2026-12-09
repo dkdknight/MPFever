@@ -71,6 +71,23 @@ check(run("""local co = coroutine.create(function() M.f.RL.sliceOn = true; local
 local ok, r = coroutine.resume(co); return r""") is False and run("return M.f.RL.pend[7]") is None, "    and dropped once taken")
 run("M.f.RL.want = {}; M.f.RL.pend = {}")
 
+print("betterVehicle (a vehicle within reach)")
+run("ENV.MPFEVER_AIAFFORD = nil")
+run("""BV = M.f.betterVehicle
+big = { seats = 60, from = 2015, price = 1916100 }
+small = { seats = 30, from = 2000, price = 900000 }
+tiny = { seats = 20, from = 2010, price = 700000 }""")
+check(run("return BV(small, big, 1900000)") is True, "1.9 million to spend: the 30 seats it can pay before the 60 it cannot")
+check(run("return BV(big, small, 5000000)") is True, "5 million: the 60 seats")
+check(run("return BV(small, tiny, 1900000)") is True, "both within reach: the most seats")
+check(run("return BV(tiny, small, 500000)") is True, "none within reach: the cheapest")
+check(run("return BV(big, small, nil)") is True, "no reach given: most seats, as before")
+run("ENV.MPFEVER_AIAFFORD = '0'")
+check(run("return BV(big, small, 1900000)") is True, "MPFEVER_AIAFFORD=0: most seats, as before")
+run("ENV.MPFEVER_AIAFFORD = nil")
+check("bestBus(E, balanceOf(E, co.ent) - FLOOR)" in src and "bestTruck(E, cargo, balanceOf(E, co.ent) - FLOOR)" in src, "buyBus and buyTruck: what the company can spend")
+check(src.count("if betterVehicle(c, best, reach) then best = c end") == 2, "bestBus and bestTruck choose with it")
+
 print("the code")
 rt = src[src.index("function RL.train(E, cargo, wagons)"):src.index("function RL.route(")]
 check("math.min(wagons or RL.WAGONS, RL.WAGONS," in rt, "RL.train: at most the wagons asked, never more than RL.WAGONS")
@@ -91,6 +108,10 @@ check("if not saving and (grow or" in tk, "the tick: no long-term freight line w
 check("A.railWant = nil" in tk, "    what it waits for read anew each look")
 check("(res ~= nil and res > 0) or A.railSaving == true" in tk and "grow, saving, A.railSaving = false, true, true" in tk
       and 'if r ~= "wait" then A.railSaving = nil end' in tk, "    once begun, it goes on through a bad two months until the railway no longer waits")
+cr = src[src.index("function RL.corridorIn("):src.index("function RL.buildTrack(")]
+check("whys[#whys + 1]" in cr and 'table.concat(whys, "; ")' in cr and "ways.planWhy" in cr, "RL.corridorIn: why each way was refused, the way round's search too")
+wy = src[src.index("function RL.ways("):src.index("function RL.box(")]
+check('out.planWhy = "no way round: "' in wy, "RL.ways: why there is no way round kept")
 ci = src[src.index("local function connectIndustry(E, co, ind)"):src.index("local function connectIndustry(E, co, ind)") + 600]
 check("if con == nil or con.frozenEdges == nil then" in ci, "connectIndustry: an industry closed since it was picked is given up, no failed step")
 
