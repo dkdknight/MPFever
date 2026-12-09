@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-0.9.9 - (in progress)
+0.9.9 - 2026-12-09
 
   - AI: the computer companies' railways come within reach. In a soak of 7 years of game (Normal and Hard companies) not
     one railway was built: the Hard company's railway of 2.7 km waited for 15.2 million while its buses spent every million it
