@@ -4436,6 +4436,23 @@ function RL.spline(P, d0, d1)
 		L = L + 3 * h
 	end
 	local S = { spans = spans, L = L }
+	-- ((0.9.9, AIWAYFIX) t along the length: each span its share of t by its length, not 1/n each. RL.trackProposal takes t * L
+	-- for metres (water's width, bridges, pieces of RL.STEP m): on a way round of spans 500 m and 5 km long, a lake 450 m wide
+	-- was measured 180 m and let through, and the pieces of the long span were 150 m. =0: 1/n each, as before)
+	if RL.wayFixOn() and n > 1 and L > 0 then
+		local c, acc = { [0] = 0 }, 0
+		for i = 1, n do acc = acc + math.sqrt((P[i + 1].x - P[i].x) ^ 2 + (P[i + 1].y - P[i].y) ^ 2); c[i] = acc / L end
+		c[n] = 1
+		function S.at(t)
+			local k = 1
+			while k < n and t > c[k] do k = k + 1 end
+			local w = c[k] - c[k - 1]
+			if w <= 0 then w = 1 / n end
+			local x, y, dx, dy = RL.bez(spans[k], (t - c[k - 1]) / w)
+			return x, y, dx / w, dy / w
+		end
+		return S
+	end
 	function S.at(t)
 		local k = math.min(n, math.floor(t * n) + 1)
 		local x, y, dx, dy = RL.bez(spans[k], t * n - (k - 1))
@@ -4537,7 +4554,7 @@ end
 -- bridge) costs RL.CROSS m more, each cell of water RL.WET more, each step along a street RL.ALONG more, each metre of height 20 m more. The way: the
 -- points where it turns (the cells' path pulled straight over open cells), from RL.LEAD m out of each end. nil and why when there is
 -- none within the box.
-function RL.plan(E, p0, d0, p1, d1, W)
+function RL.plan(E, p0, d0, p1, d1, W, houseR)
 	local cell, box = RL.CELL, W.box
 	local nx, ny = math.max(1, math.ceil((box.x1 - box.x0) / cell)), math.max(1, math.ceil((box.y1 - box.y0) / cell))
 	local function key(i, j) return j * nx + i end
@@ -4553,7 +4570,7 @@ function RL.plan(E, p0, d0, p1, d1, W)
 			if (cx - x) ^ 2 + (cy - y) ^ 2 <= (r + cell * 0.5) ^ 2 then closed[key(i, j)] = true end
 		end end
 	end
-	for _, h in ipairs(W.houses) do closeRound(h.x, h.y, 80) end
+	for _, h in ipairs(W.houses) do closeRound(h.x, h.y, houseR or 80) end
 	for _, c in ipairs(W.cons) do
 		-- (not the stations at the two ends)
 		if (c.x - p0.x) ^ 2 + (c.y - p0.y) ^ 2 > 250 * 250 and (c.x - p1.x) ^ 2 + (c.y - p1.y) ^ 2 > 250 * 250 then closeRound(c.x, c.y, c.r) end
@@ -4606,6 +4623,25 @@ function RL.plan(E, p0, d0, p1, d1, W)
 		end
 		return top
 	end
+	-- ((0.9.9) MPFEVER_AIWAYFIX: a cell of water more than RL.DEEP cells from dry ground is closed: the way crossed a lake 429 m
+	-- wide, cheaper than going round at RL.WET a cell, and RL.trackProposal refuses water wider than RL.WATER. =0: as before)
+	local wayFix = RL.wayFixOn()
+	local deepc = {}
+	local function deep(i, j)
+		if not wayFix then return false end
+		local k = key(i, j)
+		if deepc[k] == nil then
+			local d = z(i, j) < wl - 0.1
+			if d then
+				for di = -RL.DEEP, RL.DEEP do for dj = -RL.DEEP, RL.DEEP do
+					local a, b = i + di, j + dj
+					if d and a >= 0 and b >= 0 and a < nx and b < ny and z(a, b) >= wl - 0.1 then d = false end
+				end end
+			end
+			deepc[k] = d
+		end
+		return deepc[k]
+	end
 	local function h(i, j) return math.sqrt((i - gi) ^ 2 + (j - gj) ^ 2) * cell end
 	local sk, gk = key(si, sj), key(gi, gj)
 	cost[sk] = 0
@@ -4623,7 +4659,7 @@ function RL.plan(E, p0, d0, p1, d1, W)
 			if di ~= 0 or dj ~= 0 then
 				local a, b = i + di, j + dj
 				local nk = key(a, b)
-				if a >= 0 and b >= 0 and a < nx and b < ny and not closed[nk] then
+				if a >= 0 and b >= 0 and a < nx and b < ny and not closed[nk] and not deep(a, b) then
 					local step = (di ~= 0 and dj ~= 0) and cell * 1.4142 or cell
 					local c = cost[k] + step + math.abs(math.max(z(a, b), wl) - math.max(z(i, j), wl)) * 20
 					-- (water: on a bridge, dear: a river is crossed where it is narrow, a lake gone round)
@@ -4647,6 +4683,17 @@ function RL.plan(E, p0, d0, p1, d1, W)
 		k = from[k]
 	end
 	path[1], path[#path] = s, g
+	-- ((0.9.9, AIWAYFIX) no cell behind an end of the way (on its station's side): the track turned back on itself there, "a
+	-- curve of 25 m radius")
+	if wayFix and #path > 2 then
+		local kept = { path[1] }
+		for i = 2, #path - 1 do
+			local q = path[i]
+			if (q.x - s.x) * d0.x + (q.y - s.y) * d0.y >= 0 and (q.x - g.x) * d1.x + (q.y - g.y) * d1.y >= 0 then kept[#kept + 1] = q end
+		end
+		kept[#kept + 1] = path[#path]
+		path = kept
+	end
 	-- (made straight: from each point, on to the farthest point of the path seen in a straight line over no closed cell - pulling
 	-- the string - so that the track has long straight runs and few wide curves; then no two points closer than RL.LEG)
 	local function clearLine(a, b)
@@ -4654,7 +4701,7 @@ function RL.plan(E, p0, d0, p1, d1, W)
 		local n = math.max(1, math.ceil(l / (cell / 4)))
 		for q = 1, n - 1 do
 			local i, j = cellOf(a.x + (b.x - a.x) * q / n, a.y + (b.y - a.y) * q / n)
-			if closed[key(i, j)] then return false end
+			if closed[key(i, j)] or deep(i, j) then return false end
 		end
 		return true
 	end
@@ -4685,6 +4732,9 @@ end
 -- When the engine's dry run refuses the track with them, the same way is tried again as before (RL.buildTrack, RL.corridorIn).
 -- Only the host's game plans a computer company's track; the others build it from the shipped proposal. MPFEVER_AITUNNEL=0: as before.
 RL.TUNNEL, RL.VIADUCT, RL.STRUCTMIN, RL.STRUCTEND = 15, 12, 100, 40
+RL.DEEP = 1
+RL.WIDER = { 160, 250 }
+function RL.wayFixOn() return os.getenv("MPFEVER_AIWAYFIX") ~= "0" end
 function RL.tunnelsOn() return os.getenv("MPFEVER_AITUNNEL") ~= "0" end
 
 -- (AITUNNEL) the game's rock tunnel for trains (its index), nil when there is none
@@ -5010,6 +5060,14 @@ function RL.ways(E, p0, d0, p1, d1, W)
 	local okP, way, whyP = pcall(RL.plan, E, p0, d0, p1, d1, W)
 	if okP and way then out[#out + 1] = { way = way, what = "way round (" .. #way .. " points)" }
 	else out.planWhy = "no way round: " .. tostring(okP and whyP or way) end
+	-- ((0.9.9, AIWAYFIX) and the ways round with the houses kept further off (RL.WIDER m): the curve through the way's points
+	-- bulges past them, "town houses in its way" on every route of Test Gameplay)
+	if RL.wayFixOn() and #W.houses > 0 then
+		for _, r in ipairs(RL.WIDER) do
+			local okW, wayW = pcall(RL.plan, E, p0, d0, p1, d1, W, r)
+			if okW and wayW then out[#out + 1] = { way = wayW, what = "way round " .. r .. " m off the houses (" .. #wayW .. " points)" } end
+		end
+	end
 	local L0 = dist(p0, p1)
 	local nx, ny = -(p1.y - p0.y) / L0, (p1.x - p0.x) / L0
 	for _, f in ipairs(RL.OFFSETS) do

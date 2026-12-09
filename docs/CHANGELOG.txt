@@ -16,6 +16,10 @@ MPFever - Changelog
     came 10 minutes late) and only looks at the town houses near the track (a 9 km look held the game 4 s, now 0.2 s).
     A computer company now buys the best bus or truck it can pay: in a late start (2020s) the biggest bus cost 1.9 million and
     the biggest truck 8.3 million, and a new company with 2 million never bought a vehicle (MPFEVER_AIAFFORD=0: as before).
+    A railway's way round a town or a lake is laid more often: its length along the track was measured wrongly when the way
+    had turns (a lake 450 m wide was taken for 180 m, a river of 180 m near an end for over 400 m, pieces 150 m long), it
+    crossed deep water rather than going round, and it turned back at its ends; it now also tries ways that keep 160 and 250 m
+    off the houses ("town houses in its way" on every route of Test Gameplay) (MPFEVER_AIWAYFIX=0: as before).
   - FIX: a computer company's step failed ("attempt to index local 'con'") when an industry it wanted to join to the streets
     had closed since it was picked.
   - FIX (#586, Martas76 and TheFloxiCz): a computer company's buses stood 15 to 45 minutes with "No path" at the player
