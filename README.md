@@ -68,7 +68,8 @@ Players can also join a game already running, and a lost connection reconnects b
 - **One company for everybody** (co-op): shared money, vehicles and lines.
 - **One company per player**: each player has their own money, network, vehicles, lines, loans, contracts and Company window.
   - Each player picks their company's colour in the lobby; the map's icons show who owns what, and a dot of their colour can float over the other companies' vehicles (off by default: tick it in the Settings tab).
-  - What belongs to another company can't be sold, edited or used.
+  - What belongs to another company cannot be sold or changed without permission. With the optional **Rights between companies** setting, a company can grant another the right to use, manage or demolish specific assets; ownership does not change.
+  - **Rights between companies** is off by default. Companies offer and accept rights through the Sharing page or an object's Sharing button, free or for a monthly rent, for a fixed term or until revoked. See [SHARING-MAP](docs/SHARING-MAP.md).
   - Tracks, stations and depots are open to the other companies by default. Each company sets its rules in the Rules tab of the MPFever window: private, open, or with a toll (per passage, per stop, per vehicle). A station's or depot's own setting comes first.
   - An open depot (or one with a toll) also works for the other companies: they buy vehicles there, and it maintains their vehicles within its range and capacity. A toll depot charges its toll at each purchase and once a month for each vehicle of another company it maintains. The host can turn this off in the lobby (« Open depots usable by the other companies »).
   - Several players can run one company together: ask to join another company (its chief accepts), leave yours, or merge two companies.
@@ -275,7 +276,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
   - the translations into 13 languages;
   - the in-game window and the chat.
 - **[Steelworm](https://github.com/Steelworm)**: build timing fixes, the builder lead, in-depth issue analyses.
-- **[ampynjord](https://github.com/ampynjord)**: the relay (mpfever-relay, `relay/`) and hosting through it (PR #334).
+- **[ampynjord](https://github.com/ampynjord)**: the relay and hosting through it (PR #334), rights between companies (PR #544), and fixes for the industry expansion preview and mod installation on a new Steam account (PR #546).
 - **[Juliansgith](https://github.com/Juliansgith)**: several order fixes, the smooth pacing, the signatures, the company rules, the industries' demand fix, the faster industry connection, the faster saves and the Mod Hub folders (MIT).
 - **DubstepDude-hub, Kev1505in (keviK), AMD and hschi**: long sessions sent with the logs of every player, which showed
   that players with different DLCs desynchronise (0.6.9).

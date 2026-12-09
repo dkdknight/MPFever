@@ -97,7 +97,7 @@ def main():
         run("ENV.MPFEVER_WINPAD = '0'")
         check("MPFEVER_WINPAD=0: the content as it is, as before", run("return K.padded('x')") == "x")
         run("ENV.MPFEVER_WINPAD = nil")
-    check("#114: the Session and Hub windows use it", src.count("content = K.padded(content),") == 2)
+    check("#114: the Session, Hub and Sharing windows use it", src.count("content = K.padded(content),") == 3)
     check("#114: the Chat window too", "(U.kit and U.kit.padded or function(c) return c end)(" in src)
 
     print(f"\n{len(fails)} failure(s)" if fails else "\nall passed")
