@@ -734,8 +734,25 @@ local function myVehicles(E, ent)
 	return out
 end
 
+-- (0.9.9) A vehicle within reach: in a late start (Test Leawood, 2020s) the bus with most seats cost 1.9 million and the truck 8.3
+-- million, a new company had 2 million and never bought one in an hour of game. Given what it can spend (reach), a model it can
+-- pay comes before any it cannot; among those, most room then the newest; with none it can pay, the cheapest (it waits the
+-- least). Without reach, or MPFEVER_AIAFFORD=0: most room then the newest, as before
+local function affordOn() return os.getenv("MPFEVER_AIAFFORD") ~= "0" end
+local function betterVehicle(a, b, reach)
+	if not b then return true end
+	if reach and affordOn() then
+		local pa, pb = a.price or 0, b.price or 0
+		local ia, ib = pa <= reach, pb <= reach
+		if ia ~= ib then return ia end
+		if not ia then if pa ~= pb then return pa < pb end end
+	end
+	if a.seats ~= b.seats then return a.seats > b.seats end
+	return a.from > b.from
+end
+
 -- the best bus on sale this year: most seats, then the newest
-local function bestBus(E)
+local function bestBus(E, reach)
 	local api = E.api
 	local year = currentYear(E)
 	local best
@@ -758,10 +775,11 @@ local function bestBus(E)
 						for _, lc in ipairs(comp.loadConfigs) do seats = math.max(seats, lc.cargoEntry.capacity or 0) end
 					end
 				end)
-				if seats > 0 and (not best or seats > best.seats or (seats == best.seats and from > best.from)) then
-					best = { id = id, name = name, seats = seats, from = from }
+				if seats > 0 then
+					local c = { id = id, name = name, seats = seats, from = from }
 					-- (0.6: its price on the model, for the floor, see spendOk)
-					pcall(function() best.price = tonumber(md.cost.price) end)
+					pcall(function() c.price = tonumber(md.cost.price) end)
+					if betterVehicle(c, best, reach) then best = c end
 				end
 			end
 		end
@@ -1548,7 +1566,7 @@ end
 
 local function buyBus(E, co, depot)
 	if noBuyWhileWaiting(E, co, "bus") or depotBad(E, depot, "bus") then return false end
-	local bus, year = bestBus(E)
+	local bus, year = bestBus(E, balanceOf(E, co.ent) - FLOOR)
 	if not bus then L(E, "no bus on sale in " .. year); return false end
 	-- (0.6: never under the floor, see spendOk; the price the last purchase measured, or the model's when higher)
 	if not spendOk(E, co, math.max(E.G.AI.busCost or BUS_COST, bus.price or 0), "bus " .. tostring(bus.name)) then return false end
@@ -1721,6 +1739,15 @@ end
 -- together or it holds plenty of money besides its reserve (freeCash). The tests of 2026-10-29: three companies opened 6 to 10
 -- lines in minutes with their 2 million, ran into debt, sold every vehicle and ended at -1.6 million. Vehicles for its lines
 -- that are full are not held back. MPFEVER_AIGOVERN=0: as before.
+-- (0.9.9) The wait after a new line, for a company rich besides its reserve: the soak of 2026-12-08, the Normal company idle
+-- with 9 million, "its last new line fills (80 day(s) left)" look after look. With RESERVE + M.RICH x freeCash to spare, a
+-- quarter of it (pure). MPFEVER_AIRICHSETTLE=0: the level's wait whatever its money, as before
+M.RICH = 2
+function M.settleOf(spare, reserve, settle, freeCash)
+	if os.getenv("MPFEVER_AIRICHSETTLE") ~= "0" and freeCash > 0 and spare >= reserve + M.RICH * freeCash then return settle / 4 end
+	return settle
+end
+
 local function mayExpand(E, co, lines, money)
 	if os.getenv("MPFEVER_AIGOVERN") == "0" then return true end
 	local A = E.G.AI
@@ -1741,8 +1768,9 @@ local function mayExpand(E, co, lines, money)
 	-- filling or about to be given up, and only while its lines earn together)
 	if not why and #lines >= (LV.bootstrap or 0) then
 		local spare = money - (A.loanCash or 0)
-		if A.lastNewAt and A.lastNewAt <= now and now - A.lastNewAt < (LV.settle or 0) then
-			why = "its last new line fills (" .. math.floor((LV.settle - (now - A.lastNewAt)) / 4000) .. " day(s) left)"
+		local settle = M.settleOf(spare, RESERVE, LV.settle or 0, LV.freeCash or 0)
+		if A.lastNewAt and A.lastNewAt <= now and now - A.lastNewAt < settle then
+			why = "its last new line fills (" .. math.floor((settle - (now - A.lastNewAt)) / 4000) .. " day(s) left)"
 		elseif spare < RESERVE + (LV.freeCash or 0) then
 			local unproven = 0
 			local fleetOn = os.getenv("MPFEVER_AIFLEET") ~= "0"
@@ -2908,7 +2936,7 @@ local function roadPath(E, a, b)
 end
 
 -- the best truck on sale this year for a cargo: most capacity for it, then the newest
-local function bestTruck(E, cargo)
+local function bestTruck(E, cargo, reach)
 	local api = E.api
 	local year = currentYear(E)
 	local best
@@ -2931,10 +2959,11 @@ local function bestTruck(E, cargo)
 						end
 					end
 				end)
-				if cap > 0 and (not best or cap > best.seats or (cap == best.seats and from > best.from)) then
-					best = { id = id, name = name, seats = cap, from = from }
+				if cap > 0 then
+					local c = { id = id, name = name, seats = cap, from = from }
 					-- (0.6: its price on the model, for the floor, see spendOk)
-					pcall(function() best.price = tonumber(md.cost.price) end)
+					pcall(function() c.price = tonumber(md.cost.price) end)
+					if betterVehicle(c, best, reach) then best = c end
 				end
 			end
 		end
@@ -2981,7 +3010,7 @@ end
 -- a vehicle more for a line: a truck for its cargo on a freight line, else a bus
 local function buyTruck(E, co, depot, cargo)
 	if noBuyWhileWaiting(E, co, "truck") or depotBad(E, depot, "truck") then return false end
-	local truck, year = bestTruck(E, cargo)
+	local truck, year = bestTruck(E, cargo, balanceOf(E, co.ent) - FLOOR)
 	if not truck then L(E, "no truck for " .. cargoName(E, cargo) .. " on sale in " .. year); return false end
 	-- (0.6: never under the floor, see spendOk)
 	if not spendOk(E, co, math.max(E.G.AI.truckCost or BUS_COST, truck.price or 0), "truck " .. tostring(truck.name)) then return false end
@@ -3607,6 +3636,8 @@ local function connectIndustry(E, co, ind)
 	local api, R = E.api, E.R
 	local A = E.G.AI
 	local con = api.engine.getComponent(ind.con, api.type.ComponentType.CONSTRUCTION)
+	-- the industry may have closed since it was picked (0.9.9)
+	if con == nil or con.frozenEdges == nil then L(E, "road: industry " .. tostring(ind.e) .. " is gone"); return false end
 	local segmap = api.engine.system.streetSystem.getNode2SegmentMap()
 	-- the free ends of its own streets
 	local ends, seen = {}, {}
@@ -4173,7 +4204,7 @@ end
 
 -- the cheapest locomotive on sale strong enough that needs no catenary, and the wagon that carries the most of a cargo for its price: { loco, wagon, n,
 -- seats, price }, nil when there is none (n: wagons, as many as the station's platforms take after the locomotive)
-function RL.train(E, cargo)
+function RL.train(E, cargo, wagons)
 	local api = E.api
 	local year = currentYear(E)
 	local loco, wagon
@@ -4228,7 +4259,7 @@ function RL.train(E, cargo)
 	end
 	if not (loco and wagon) then return nil, year end
 	local room = (RL.LEN + 1) * 40 - 15 - loco.len
-	local n = math.max(2, math.min(RL.WAGONS, math.floor(room / math.max(6, wagon.len))))
+	local n = math.max(2, math.min(wagons or RL.WAGONS, RL.WAGONS, math.floor(room / math.max(6, wagon.len))))
 	return { loco = loco, wagon = wagon, n = n, seats = n * wagon.cap, price = loco.price + n * wagon.price }, year
 end
 
@@ -4292,6 +4323,30 @@ end
 -- (the price of a railway: two stations of 0.9 million, a depot of 1.9, about 600 a metre of track in 1972 (the first one,
 -- 7.8 km with 8 bridges, cost 4.36 million), its way 1.3 times the distance, the train)
 function RL.need(d, trainPrice) return 2 * 900000 + 2000000 + d * 1.3 * 600 + trainPrice end
+
+-- (0.9.9) A railway's first train, shorter. The A/B soak of 2026-12-08 (Test Gameplay, two companies, Normal and Hard, 7 years
+-- of game at x4, growth governor on and off): not one railway in either run. The Hard company's chemicals railway of 2.7 km
+-- "waits for 15211268 (has 7447511)" look after look: its reserve (four months of its buses' running costs, 3.8 million), two
+-- stations and a depot (3.8), the track (2.1) and a train of RL.WAGONS wagons (5.5), while its buses spent every million it
+-- earned. Its first train now has RL.FIRST wagons (a train more is bought where cargo waits, RL.manage, full length), and while
+-- a railway waits for its money its buses' new lines wait too (RL.saving). MPFEVER_AIRAILFIRST=<n>: that many wagons, =0: as
+-- before (RL.WAGONS)
+RL.FIRST = 3
+function RL.firstWagons()
+	local v = tonumber(os.getenv("MPFEVER_AIRAILFIRST") or "")
+	if v == 0 then return RL.WAGONS end
+	return v or RL.FIRST
+end
+-- Whether the company saves for its railway (pure): its railway waits for its money (want: what it waits for, its reserve
+-- included), its lines earn, and it holds RL.SAVESHARE of it already, or has one under way (built in part: its stations wait for
+-- the rest). Its new lines of buses and trucks then wait, its full lines still get their vehicles. MPFEVER_AIRAILSAVE=0: as before
+-- (a third: the soak of an hour, the Hard company grew to 42 lines and held half of 13 million only in its last minute)
+RL.SAVESHARE = 1 / 3
+function RL.saving(spare, want, earns, underway)
+	if os.getenv("MPFEVER_AIRAILSAVE") == "0" or not earns then return false end
+	if underway then return true end
+	return want ~= nil and want > 0 and spare >= RL.SAVESHARE * want
+end
 
 -- A station of the company near an industry, its tracks along the way to the other end of the railway (axis a): the first
 -- free place on rings around the industry, the side facing the other end first; built. True when asked for, "dear" when
@@ -4381,6 +4436,23 @@ function RL.spline(P, d0, d1)
 		L = L + 3 * h
 	end
 	local S = { spans = spans, L = L }
+	-- ((0.9.9, AIWAYFIX) t along the length: each span its share of t by its length, not 1/n each. RL.trackProposal takes t * L
+	-- for metres (water's width, bridges, pieces of RL.STEP m): on a way round of spans 500 m and 5 km long, a lake 450 m wide
+	-- was measured 180 m and let through, and the pieces of the long span were 150 m. =0: 1/n each, as before)
+	if RL.wayFixOn() and n > 1 and L > 0 then
+		local c, acc = { [0] = 0 }, 0
+		for i = 1, n do acc = acc + math.sqrt((P[i + 1].x - P[i].x) ^ 2 + (P[i + 1].y - P[i].y) ^ 2); c[i] = acc / L end
+		c[n] = 1
+		function S.at(t)
+			local k = 1
+			while k < n and t > c[k] do k = k + 1 end
+			local w = c[k] - c[k - 1]
+			if w <= 0 then w = 1 / n end
+			local x, y, dx, dy = RL.bez(spans[k], (t - c[k - 1]) / w)
+			return x, y, dx / w, dy / w
+		end
+		return S
+	end
 	function S.at(t)
 		local k = math.min(n, math.floor(t * n) + 1)
 		local x, y, dx, dy = RL.bez(spans[k], t * n - (k - 1))
@@ -4482,7 +4554,7 @@ end
 -- bridge) costs RL.CROSS m more, each cell of water RL.WET more, each step along a street RL.ALONG more, each metre of height 20 m more. The way: the
 -- points where it turns (the cells' path pulled straight over open cells), from RL.LEAD m out of each end. nil and why when there is
 -- none within the box.
-function RL.plan(E, p0, d0, p1, d1, W)
+function RL.plan(E, p0, d0, p1, d1, W, houseR)
 	local cell, box = RL.CELL, W.box
 	local nx, ny = math.max(1, math.ceil((box.x1 - box.x0) / cell)), math.max(1, math.ceil((box.y1 - box.y0) / cell))
 	local function key(i, j) return j * nx + i end
@@ -4498,7 +4570,7 @@ function RL.plan(E, p0, d0, p1, d1, W)
 			if (cx - x) ^ 2 + (cy - y) ^ 2 <= (r + cell * 0.5) ^ 2 then closed[key(i, j)] = true end
 		end end
 	end
-	for _, h in ipairs(W.houses) do closeRound(h.x, h.y, 80) end
+	for _, h in ipairs(W.houses) do closeRound(h.x, h.y, houseR or 80) end
 	for _, c in ipairs(W.cons) do
 		-- (not the stations at the two ends)
 		if (c.x - p0.x) ^ 2 + (c.y - p0.y) ^ 2 > 250 * 250 and (c.x - p1.x) ^ 2 + (c.y - p1.y) ^ 2 > 250 * 250 then closeRound(c.x, c.y, c.r) end
@@ -4551,6 +4623,25 @@ function RL.plan(E, p0, d0, p1, d1, W)
 		end
 		return top
 	end
+	-- ((0.9.9) MPFEVER_AIWAYFIX: a cell of water more than RL.DEEP cells from dry ground is closed: the way crossed a lake 429 m
+	-- wide, cheaper than going round at RL.WET a cell, and RL.trackProposal refuses water wider than RL.WATER. =0: as before)
+	local wayFix = RL.wayFixOn()
+	local deepc = {}
+	local function deep(i, j)
+		if not wayFix then return false end
+		local k = key(i, j)
+		if deepc[k] == nil then
+			local d = z(i, j) < wl - 0.1
+			if d then
+				for di = -RL.DEEP, RL.DEEP do for dj = -RL.DEEP, RL.DEEP do
+					local a, b = i + di, j + dj
+					if d and a >= 0 and b >= 0 and a < nx and b < ny and z(a, b) >= wl - 0.1 then d = false end
+				end end
+			end
+			deepc[k] = d
+		end
+		return deepc[k]
+	end
 	local function h(i, j) return math.sqrt((i - gi) ^ 2 + (j - gj) ^ 2) * cell end
 	local sk, gk = key(si, sj), key(gi, gj)
 	cost[sk] = 0
@@ -4568,7 +4659,7 @@ function RL.plan(E, p0, d0, p1, d1, W)
 			if di ~= 0 or dj ~= 0 then
 				local a, b = i + di, j + dj
 				local nk = key(a, b)
-				if a >= 0 and b >= 0 and a < nx and b < ny and not closed[nk] then
+				if a >= 0 and b >= 0 and a < nx and b < ny and not closed[nk] and not deep(a, b) then
 					local step = (di ~= 0 and dj ~= 0) and cell * 1.4142 or cell
 					local c = cost[k] + step + math.abs(math.max(z(a, b), wl) - math.max(z(i, j), wl)) * 20
 					-- (water: on a bridge, dear: a river is crossed where it is narrow, a lake gone round)
@@ -4592,6 +4683,17 @@ function RL.plan(E, p0, d0, p1, d1, W)
 		k = from[k]
 	end
 	path[1], path[#path] = s, g
+	-- ((0.9.9, AIWAYFIX) no cell behind an end of the way (on its station's side): the track turned back on itself there, "a
+	-- curve of 25 m radius")
+	if wayFix and #path > 2 then
+		local kept = { path[1] }
+		for i = 2, #path - 1 do
+			local q = path[i]
+			if (q.x - s.x) * d0.x + (q.y - s.y) * d0.y >= 0 and (q.x - g.x) * d1.x + (q.y - g.y) * d1.y >= 0 then kept[#kept + 1] = q end
+		end
+		kept[#kept + 1] = path[#path]
+		path = kept
+	end
 	-- (made straight: from each point, on to the farthest point of the path seen in a straight line over no closed cell - pulling
 	-- the string - so that the track has long straight runs and few wide curves; then no two points closer than RL.LEG)
 	local function clearLine(a, b)
@@ -4599,7 +4701,7 @@ function RL.plan(E, p0, d0, p1, d1, W)
 		local n = math.max(1, math.ceil(l / (cell / 4)))
 		for q = 1, n - 1 do
 			local i, j = cellOf(a.x + (b.x - a.x) * q / n, a.y + (b.y - a.y) * q / n)
-			if closed[key(i, j)] then return false end
+			if closed[key(i, j)] or deep(i, j) then return false end
 		end
 		return true
 	end
@@ -4630,6 +4732,9 @@ end
 -- When the engine's dry run refuses the track with them, the same way is tried again as before (RL.buildTrack, RL.corridorIn).
 -- Only the host's game plans a computer company's track; the others build it from the shipped proposal. MPFEVER_AITUNNEL=0: as before.
 RL.TUNNEL, RL.VIADUCT, RL.STRUCTMIN, RL.STRUCTEND = 15, 12, 100, 40
+RL.DEEP = 1
+RL.WIDER = { 160, 250 }
+function RL.wayFixOn() return os.getenv("MPFEVER_AIWAYFIX") ~= "0" end
 function RL.tunnelsOn() return os.getenv("MPFEVER_AITUNNEL") ~= "0" end
 
 -- (AITUNNEL) the game's rock tunnel for trains (its index), nil when there is none
@@ -4708,13 +4813,21 @@ function RL.trackProposal(E, co, n0, p0, d0, n1, p1, d1, year, way, W, plain)
 	local poly = {}
 	for i = 0, fine do local x, y = S.at(i / fine); poly[#poly + 1] = { x = x, y = y, t = i / fine } end
 	W = W or { edges = {}, houses = {}, cons = {} }
-	for _, h in ipairs(W.houses) do
+	-- ((0.9.9) only the houses near it, and the frame given back meanwhile (RL.yield): a look of 9 km held the game 4 s)
+	local bx0, by0, bx1, by1 = math.huge, math.huge, -math.huge, -math.huge
+	for _, q in ipairs(poly) do bx0, by0, bx1, by1 = math.min(bx0, q.x), math.min(by0, q.y), math.max(bx1, q.x), math.max(by1, q.y) end
+	local nearOnly = os.getenv("MPFEVER_AIRAILSLICE") ~= "0"
+	for hi, h in ipairs(W.houses) do
+		if nearOnly and hi % 64 == 0 then RL.yield() end
+		if nearOnly and (h.x < bx0 - 45 or h.x > bx1 + 45 or h.y < by0 - 45 or h.y > by1 + 45) then goto nextHouse end
 		for i = 1, #poly, 2 do
 			if (poly[i].x - h.x) ^ 2 + (poly[i].y - h.y) ^ 2 < 45 * 45 then return nil, L0, "town houses in its way" end
 		end
+		::nextHouse::
 	end
 	local crossings = {}
 	for _, w in ipairs(W.edges) do
+		if nearOnly then RL.yield() end
 		local hit
 		-- (not the segments at its two ends: the stations' own tracks it starts from)
 		local own = w.m.node0 == n0 or w.m.node1 == n0 or w.m.node0 == n1 or w.m.node1 == n1
@@ -4944,8 +5057,17 @@ end
 -- side (a single point in the middle, RL.OFFSETS of the distance off the straight line)
 function RL.ways(E, p0, d0, p1, d1, W)
 	local out = {}
-	local okP, way = pcall(RL.plan, E, p0, d0, p1, d1, W)
-	if okP and way then out[#out + 1] = { way = way, what = "way round (" .. #way .. " points)" } end
+	local okP, way, whyP = pcall(RL.plan, E, p0, d0, p1, d1, W)
+	if okP and way then out[#out + 1] = { way = way, what = "way round (" .. #way .. " points)" }
+	else out.planWhy = "no way round: " .. tostring(okP and whyP or way) end
+	-- ((0.9.9, AIWAYFIX) and the ways round with the houses kept further off (RL.WIDER m): the curve through the way's points
+	-- bulges past them, "town houses in its way" on every route of Test Gameplay)
+	if RL.wayFixOn() and #W.houses > 0 then
+		for _, r in ipairs(RL.WIDER) do
+			local okW, wayW = pcall(RL.plan, E, p0, d0, p1, d1, W, r)
+			if okW and wayW then out[#out + 1] = { way = wayW, what = "way round " .. r .. " m off the houses (" .. #wayW .. " points)" } end
+		end
+	end
 	local L0 = dist(p0, p1)
 	local nx, ny = -(p1.y - p0.y) / L0, (p1.x - p0.x) / L0
 	for _, f in ipairs(RL.OFFSETS) do
@@ -4992,7 +5114,11 @@ function RL.corridorIn(E, co, from, to, a, place)
 	local why = "no way"
 	local bits = keepBuildings() and withoutBuildings(CTX_ROAD) or CTX_ROAD
 	local ctx = context(E, co.ent, bits)
-	for _, w in ipairs(RL.ways(E, p0, u, p1, back, W)) do
+	-- ((0.9.9) why each way was refused, not only the last one: the logs said "town houses" when the way round had failed
+	-- for another reason. MPFEVER_AIRAILSLICE=0: the last one only, as before)
+	local ways = RL.ways(E, p0, u, p1, back, W)
+	local whys = { ways.planWhy }
+	for _, w in ipairs(ways) do
 		-- ((AITUNNEL) with its tunnels and bridges over the ground first; refused by the dry run, the same way as before)
 		for _, plain in ipairs(RL.tunnelsOn() and { false, true } or { true }) do
 			RL.inTime()
@@ -5019,10 +5145,12 @@ function RL.corridorIn(E, co, from, to, a, place)
 			else
 				why = tostring(refused)
 			end
+			whys[#whys + 1] = (why:sub(1, #w.what) == w.what) and why:sub(1, 120) or (w.what .. ": " .. why:sub(1, 100))
 			-- (nothing of RL.structures in it, or refused before the dry run: the plain one would be the same)
 			if not (sp and structs and structs.tunnels + structs.viaducts > 0) then break end
 		end
 	end
+	if os.getenv("MPFEVER_AIRAILSLICE") ~= "0" and #whys > 0 then return false, table.concat(whys, "; ") end
 	return false, why
 end
 
@@ -5155,11 +5283,39 @@ end
 
 -- One step of the company's railway. True when it acted (a build, a purchase, a line), "wait" when it waits for money, false when
 -- there is nothing to do (no railway under way, and none to begin: begin = whether it may begin a new one now)
+-- (0.9.9) A railway's plan in slices. The fourth soak of 2026-12-08: the Hard company saved 17 million for its railway, and the
+-- plan of its way (2.7 km of chemicals, then 8.9 km of plastic) "took longer than 2 s, the games waiting meanwhile: left"; the
+-- planner's slices (0.8.7, RL.inTime) were only on for the passenger railway (M.slicingWanted). Now they are on as well while a
+-- company plans or builds a railway of cargo (RL.want, by company): a look that would plan it outside the slices asks for them
+-- and waits for the next look (RL.toSlices). And the way of the railway it waits for is checked once, in slices, before it saves
+-- for it (A.railWayOk): it saved for routes over water and through town houses. MPFEVER_AIRAILSLICE=0: as before
+RL.want = {}
+-- (a look asked for in slices, kept until it is taken, by company: the next look may come at a step that does not plan, which
+-- cleared the wish; the way check of 2026-12-08 came 10 minutes late. Left after a minute of the game's frames)
+RL.pend = {}
+function RL.slicesOn() return os.getenv("MPFEVER_AIRAILSLICE") ~= "0" and os.getenv("MPFEVER_AISLICE") ~= "0" end
+-- (true when the caller must wait for a look in slices; asked for meanwhile)
+function RL.toSlices(co)
+	if not RL.slicesOn() then return false end
+	RL.want[co.id] = true
+	if not RL.sliced() then
+		RL.pend[co.id] = RL.pend[co.id] or (RL.frames or 0)
+		return true
+	end
+	RL.pend[co.id] = nil
+	return false
+end
+
 function RL.project(E, co, lines, money, begin)
 	if not RL.on() then return false end
 	local A = E.G.AI
 	local api = E.api
 	local u, stations = RL.underway(E, co, lines)
+	-- (the slices kept while its railway is under way: its track's plan as well, see RL.toSlices)
+	RL.frames = E.G.frames
+	local pend = RL.pend[co.id]
+	if pend and E.G.frames - pend > 3600 then RL.pend[co.id], pend = nil, nil end
+	RL.want[co.id] = (RL.slicesOn() and (u ~= nil or A.rail ~= nil or pend ~= nil)) or nil
 	if not u then
 		-- (a new railway: only with the money for all of it, see RL.cost)
 		if not begin then return false end
@@ -5169,11 +5325,11 @@ function RL.project(E, co, lines, money, begin)
 		-- (0.8.8: the best route it can pay, else the cheapest, see RL.pick; a train's price by cargo, read once each)
 		do
 			local trains = {}
-			local function trainOf(c) if trains[c] == nil then trains[c] = RL.train(E, c) or false end return trains[c] end
+			local function trainOf(c) if trains[c] == nil then trains[c] = RL.train(E, c, RL.firstWagons()) or false end return trains[c] end
 			r = RL.pick(routes, function(x) local t = trainOf(x.cargo); return t and RL.need(x.d, t.price) or math.huge end,
 				money - (A.loanCash or 0) - RESERVE) or r
 		end
-		local train = RL.train(E, r.cargo)
+		local train = RL.train(E, r.cargo, RL.firstWagons())
 		if not train then
 			A.railTried = A.railTried or {}; A.railTried[r.from.e] = true
 			L(E, "railway: no train for " .. cargoName(E, r.cargo) .. " on sale")
@@ -5182,17 +5338,36 @@ function RL.project(E, co, lines, money, begin)
 		-- (its price, see RL.need)
 		local need = RL.need(r.d, train.price)
 		if money - (A.loanCash or 0) < RESERVE + need then
+			A.railWant = RESERVE + need
 			if E.G.frames - (A.railSaid or -100000) > 3600 then
 				A.railSaid = E.G.frames
 				L(E, string.format("railway %s %.1f km (industry %d -> %d) waits for %d (has %d)", cargoName(E, r.cargo), r.d / 1000, r.from.e, r.to.e, math.floor(RESERVE + need), math.floor(money)))
+			end
+			-- (0.9.9: its way checked once before it saves for it, see RL.toSlices)
+			local key = r.from.e .. ">" .. r.to.e .. ":" .. tostring(r.cargo)
+			A.railWayOk = A.railWayOk or {}
+			if RL.slicesOn() and not A.railWayOk[key] then
+				if RL.toSlices(co) then return "wait" end
+				local a0 = math.atan2(r.to.pos.y - r.from.pos.y, r.to.pos.x - r.from.pos.x)
+				local okW, clearW, whyW = pcall(RL.corridor, E, co, r.from, r.to, a0)
+				RL.want[co.id] = nil
+				if not (okW and clearW) then
+					A.railTried = A.railTried or {}; A.railTried[r.from.e] = true
+					L(E, string.format("railway %s %.1f km (industry %d -> %d): no way for it (%s), not saved for", cargoName(E, r.cargo), r.d / 1000, r.from.e, r.to.e, tostring(okW and whyW or clearW):sub(1, 900)))
+					return false
+				end
+				A.railWayOk[key] = true
+				L(E, string.format("railway %s %.1f km (industry %d -> %d): its way is clear, saved for", cargoName(E, r.cargo), r.d / 1000, r.from.e, r.to.e))
 			end
 			return "wait"
 		end
 		local a = math.atan2(r.to.pos.y - r.from.pos.y, r.to.pos.x - r.from.pos.x)
 		-- (a way first: both stations' places and a track between their ends, see RL.corridor; else the stations would be built
-		-- for nothing)
+		-- for nothing; (0.9.9) planned in slices, see RL.toSlices)
+		if RL.toSlices(co) then return "wait" end
 		local okF, clear, why = pcall(RL.corridor, E, co, r.from, r.to, a)
 		if not (okF and clear) then
+			RL.want[co.id] = nil
 			A.railTried = A.railTried or {}; A.railTried[r.from.e] = true
 			L(E, string.format("railway %s %.1f km (industry %d -> %d): no way for it (%s)", cargoName(E, r.cargo), r.d / 1000, r.from.e, r.to.e, tostring(okF and why or clear):sub(1, 160)))
 			return false
@@ -5372,7 +5547,7 @@ function RL.project(E, co, lines, money, begin)
 		return true
 	end
 	if trains == 0 then
-		local t = RL.train(E, u.cargo)
+		local t = RL.train(E, u.cargo, RL.firstWagons())
 		if not t then return false end
 		if not spendOk(E, co, t.price, "train") then return "wait" end
 		RL.buyTrain(E, co, depot.depot, t, u.cargo, depot.pos)
@@ -5772,7 +5947,7 @@ function RP.project(E, co, lines, money, begin)
 	if not r then A.paxNextAt = E.G.frames + 3600; return false end
 	local pid
 	pcall(function() pid = api.res.cargoTypeRep.getPassengerCargoTypeId() end)
-	local train = type(pid) == "number" and RL.train(E, pid)
+	local train = type(pid) == "number" and RL.train(E, pid, RL.firstWagons())
 	if not train then RP.leave(E, r.key, "no train of coaches on sale"); return false end
 	-- (0.8.8: the best pair it can pay, else the cheapest, see RL.pick)
 	r = RL.pick(routes, function(x) return RL.need(x.d, train.price) end, money - (A.loanCash or 0) - RESERVE) or r
@@ -5957,7 +6132,7 @@ function RP.finish(E, co, sa, sb, money)
 		return true
 	end
 	if trains == 0 then
-		local t = RL.train(E, pid)
+		local t = RL.train(E, pid, RL.firstWagons())
 		if not t then return false end
 		if not spendOk(E, co, t.price, "train") then return "wait" end
 		RL.buyTrain(E, co, depot.depot, t, pid, depot.pos)
@@ -6213,14 +6388,30 @@ local function step(E)
 	end
 	-- (0.5.14: whether it may open something new now, see mayExpand)
 	local grow = mayExpand(E, co, lines, money)
+	local saving = false
 	ph(E, "manage+trucks+mayExpand")
 	-- (0.6.4) its railway: one under way goes on (a station, the track, the depot, the line, the train, each as soon as it has the
 	-- money); a new one only when it may grow and holds plenty besides its reserve (RL.project checks the railway's whole price)
 	if RL.on() then
 		local begin = grow and money - (A.loanCash or 0) >= RESERVE + (LV.freeCash or 0)
+		A.railWant = nil
 		local r = RL.project(E, co, myLines(E, co.ent, true), money, begin)
 		ph(E, "RL.project")
 		if r == true then return end
+		-- (0.9.9) saving for it, see RL.saving: no new line of buses or trucks meanwhile
+		-- (once begun it goes on while the railway waits, whatever two months gave: the third soak of 2026-12-08, its saving
+		-- stopped by a result of -564265 over two months and 16 new lines opened meanwhile. MPFEVER_AIRAILSAVE=0: never)
+		if r ~= "wait" then A.railSaving = nil end
+		if r == "wait" and grow then
+			local res = companyResult(E, lines)
+			if RL.saving(money - (A.loanCash or 0), A.railWant, (res ~= nil and res > 0) or A.railSaving == true, A.rail ~= nil) then
+				grow, saving, A.railSaving = false, true, true
+				if E.G.frames - (A.saveSaid or -100000) > 3600 then
+					A.saveSaid = E.G.frames
+					L(E, string.format("growth waits: saving for a railway (%d of %d)", math.floor(money - (A.loanCash or 0)), math.floor(A.railWant or 0)))
+				end
+			end
+		end
 		-- (and its lines of trains: a train more where cargo piles up, see RL.manage)
 		if RL.manage(E, co, money) == true then return end
 		ph(E, "RL.manage")
@@ -6238,7 +6429,7 @@ local function step(E)
 	-- line is an investment of its own, budgeted (ltBudget, a fifth of its money to spare, at most LT.cap), one at a time, judged on its
 	-- trend over LT.horizonY years, which never holds the growth of the others (mayExpand leaves it out): it no longer waits for that
 	-- growth either, only for its own budget. MPFEVER_AILTALWAYS=0: only while it may grow, as before)
-	if (grow or os.getenv("MPFEVER_AILTALWAYS") ~= "0") and ltProject(E, co, stops, lines, vehicles, money) == true then return end
+	if not saving and (grow or os.getenv("MPFEVER_AILTALWAYS") ~= "0") and ltProject(E, co, stops, lines, vehicles, money) == true then return end
 	-- freight: a route of trucks while the company has fewer freight lines than half its lines (one at first), then the buses.
 	-- (0.5.14: only with plenty of money besides its reserve and its loans, the level's freeCash: a producer of 1972 makes 50 to
 	-- 270 a year until its cargo is carried, and no freight line of the tests of 2026-10-30 paid its truck, 160 000 a year, while
@@ -6446,7 +6637,7 @@ local function step(E)
 end
 
 -- (for the dev probes)
-M.f = { townsForLines = townsForLines, areaOf = areaOf, inArea = inArea, isLeft = isLeft, leave = leave, aiCompany = aiCompany, myStops = myStops, myDepots = myDepots, myLines = myLines, myVehicles = myVehicles, bestBus = bestBus,
+M.f = { townsForLines = townsForLines, areaOf = areaOf, inArea = inArea, isLeft = isLeft, leave = leave, aiCompany = aiCompany, myStops = myStops, myDepots = myDepots, myLines = myLines, myVehicles = myVehicles, bestBus = bestBus, betterVehicle = betterVehicle,
 	act = act, build = build, buildStop = buildStop, createLine = createLine, buyBus = buyBus, join = join, context = context,
 	findDepotPlace = findDepotPlace, townsBySize = townsBySize, currentYear = currentYear, garagePlaces = garagePlaces,
 	buildGarage = buildGarage, garagesNear = garagesNear, garageCapture = garageCapture, industries = industries, roadTerminals = roadTerminals,
@@ -6477,7 +6668,11 @@ function M.slicing(on) RL.sliceOn = on == true; RL.sliceAt = os.clock() end
 -- (the slices only for the plans that need them: the passenger railway, off by default (MPFEVER_AIPAXRAIL). Without it the step
 -- runs in one go as in 0.8.6: in the coroutine, the game's debugPrint took 200 ms a line, see C.fileLogger; test n13pf0 of
 -- 2026-11-13, the step in one go: the longest frame 33 to 60 ms. MPFEVER_AISLICE=1: always, =0: never)
-function M.slicingWanted() local v = os.getenv("MPFEVER_AIPAXRAIL"); return v == "1" or v == "hard" or (v ~= "0" and M.trainsOn == true) end
+function M.slicingWanted()
+	local v = os.getenv("MPFEVER_AIPAXRAIL")
+	-- ((0.9.9) and while a company plans or builds a railway of cargo, see RL.want)
+	return v == "1" or v == "hard" or (v ~= "0" and M.trainsOn == true) or next(RL.want) ~= nil
+end
 -- (0.8.8) the session's game option « Computer companies' passenger trains » (mpfever_feat_ai.lua, "aitrains"), told by the host's
 -- bridge before each step; MPFEVER_AIPAXRAIL (tests) decides over it, see RP.on
 function M.trains(on) M.trainsOn = on == true end
