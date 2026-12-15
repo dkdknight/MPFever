@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-Unreleased
+0.9.10 - (in progress)
 
   - NEW (experimental, server/, docs/DOCKER-SERVER.md): a dedicated server in one Linux Docker container (any x86-64 Docker host): the Windows game under Wine, started through
     Madeira Dock (Valve's own client library: real sign-in and licence check, no Steam desktop, about 280 MB; its sources are in server/dock/,
@@ -59,11 +59,17 @@ Unreleased
     chiefs and team leads (and the managers the chief names), in the Sharing window of each object's action bar. Off by default (the option). Without it a station's and a depot's
     window keep their "Other companies" list (open, private, toll).
   - FIX (found with the option): the simulation never checked who owns what a native build demolishes (only the tools' filter did), so a modified client could demolish another
-    company's depot, station or warehouse. Such a build is refused on every game (the replays and the script path), unless its owner gave that company the right "b", and then it
+    company's depot, station or warehouse. With the option "Rights between companies" on (and only then: with it off nothing is checked, as before), such a build is refused on every
+    game (the replays and the script path), unless its owner gave that company the right "b", and then it
     must only demolish (a rebuild would give the new construction to its builder). The answer is the one for the build's own stamp: a grant starts and ends 10 simulation steps
     after its event and an ended one is remembered for a while (M.has with `at`), so a game whose state is a few steps behind judges as the others; the builder's own game judges
     its build at the click (a held build and one released at once alike) and cancels it. A rent is always charged (no suspension on a balance). The host's session setting "Protect the other companies' constructions"
     (MPFEVER_BUILDGUARD=0) turns the check off; MPFEVER_SHARELOG=1 adds the diagnostic lines. tests/test_feat_share.py, tests/test_shareguard098.py.
+  - NEW (native, with the option): the real bulldozer can pick a construction given with the right "b". The mod writes bull_net.txt (those constructions only, again as soon as a grant changes,
+    nothing while the option is off, the list made again when a depot behind a grant is rebuilt) and the native module hooks the bulldozer's filter and its pick for those entities, on the
+    interface's thread: the other companies' players are added to its owner list for that one call, in a buffer that is never on the stack and put back as the call returns (or at the next call if
+    the engine threw through it). What is built goes through the guard at the click and at every replay. A replay waits for a state that covers its stamp (10 s at most, then it is refused),
+    and the builder's own game cancels a build it cannot judge yet. MPFEVER_NOBULLGRANT=1: off.
   - CHANGE (tests): the autotest scenarios and the diagnostic probes (about 8,800 lines: the H.<scenario> handlers and their helpers) are in mod/mpfever_1/content/mpfever_autotest.lua,
     which the bridge loads only for the message kinds it handles (G.AUTOTEST_KINDS), with the bridge's locals it uses handed over by name: a player's game never parses it, and a message
     the bridge does not know never loads it. tests/test_autotestmodule098.py keeps the hand-over and the list of kinds right; tools/two_games.ps1 runs two games on one PC (docs/TESTING.md)

@@ -57,7 +57,7 @@ shareState = block(bridge, "SIM.shareState = function()")
 shareCovers = block(bridge, "SIM.shareCovers = function(at)")
 shareCheck = block(bridge, "SIM.shareCheck = function(fn, i, e, actor, owner, remove, at)")
 ownerWait = block(bridge, "function G.ownerWait(a)")
-buildGuard = block(bridge, "SIM.buildGuardWhy = function(co, prop, at, bind)")
+buildGuard = block(bridge, "SIM.buildGuardWhy = function(co, prop, at, bind, needCover)")
 ownerSkip = block(bridge, "function G.ownerSkip(a)")
 ownerSelf = block(bridge, "G.ownerSelf = function(copy, at)")
 ownerSelfClick = block(bridge, "G.ownerSelfClick = function(id, at)")
@@ -128,6 +128,23 @@ check("  but not a build that also builds (a rebuild: the right is to demolish)"
 check("no build lists at all: nothing to check", why("{}") is None and why("nil") is None)
 check("the owner itself is never refused", why(DEMOLISH, 10000, 1) is None)
 
+print("the state is only read for a build that touches another company's construction (review of 2026-12-15)")
+run(grant("b", frm=0))
+run("SHARECALLS = 0; local base = SIM.shareState; SIM.shareState = function() SHARECALLS = SHARECALLS + 1; return base() end")
+why(OWN); why(MINE_AND_STREET); why("{ toRemove = {}, toAdd = { {} } }"); why("{}")
+check("its own constructions, streets, nothing to remove: the state is not read at all", run("return SHARECALLS") == 0, str(run("return SHARECALLS")))
+check("a construction of another company in the build: it is read", why(DEMOLISH) is None and run("return SHARECALLS") >= 1)
+run("SIM.shareState = SIM.shareState; ST.opts = { grants = false }; ST.optsText = ''; SHARECALLS = 0")
+check("  with the option off: still no guard", why(DEMOLISH) is None)
+run("ST.opts = { grants = true }")
+check("needCover: a state that does not cover the stamp refuses a demolition of another company's construction, and says why",
+      run("SIM.stGuiAt = 5000; local w, stale = SIM.buildGuardWhy(2, { toRemove = { 701 }, toAdd = {} }, 10000, nil, true); SIM.stGuiAt = 10000; return stale == true and w ~= nil and w:find('not recent enough', 1, true) ~= nil") is True)
+check("  not for its own constructions, nor without the demand, nor on a state that covers the stamp",
+      run("SIM.stGuiAt = 5000; local w = SIM.buildGuardWhy(2, { toRemove = { 702 }, toAdd = {} }, 10000, nil, true); SIM.stGuiAt = 10000; return w") is None
+      and run("SIM.stGuiAt = 5000; local w, stale = SIM.buildGuardWhy(2, { toRemove = { 701 }, toAdd = {} }, 10000, nil); SIM.stGuiAt = 10000; return stale") is None
+      and run("local w, stale = SIM.buildGuardWhy(2, { toRemove = { 701 }, toAdd = {} }, 10000, nil, true); return stale") is None)
+run("SIM.stGuiAt = 10000")
+
 print("judged at the build's stamp")
 run(grant("b", frm=12000))
 check("a build stamped before the grant starts: refused", why(DEMOLISH, 11999) is not None)
@@ -170,7 +187,19 @@ check("a stamp within the margin of the interface's state: judged at once", wait
 check("a stamp the state is too old for: the replay waits", wait(10000 + 2000) is True)
 check("  once the state is recent enough: judged", run("SIM.stGuiAt = 11000; return true") and wait(12000) is False)
 run("SIM.stGuiAt = 10000; G.ownerWaitAt = nil")
-check("  never more than 10 s (then judged, logged)", wait(15000, 110) is True and wait(15000, 800) is False and "desync risk" in str(run("return LOGS[#LOGS]")))
+check("  never more than 10 s (then refused for a demolition of another company's construction, logged)",
+      wait(15000, 110) is True and wait(15000, 800) is False and "is refused" in str(run("return LOGS[#LOGS]")) and "judged on it" not in str(run("return LOGS[#LOGS]")))
+check("  the replay that waited too long is refused on this game, once, and only if it touches another company's construction",
+      run("G.ownerExpired = nil; G.ownerWaitAt = nil; SIM.stGuiAt = 10000; G.frames = 110; ST.feat.share.grants = {}; "
+          "G.ownerWait({ co = 2, uid = 'e1', at = 15000, args = { { toRemove = { 701 }, toAdd = {} } } }); G.frames = 800; "
+          "G.ownerWait({ co = 2, uid = 'e1', at = 15000, args = { { toRemove = { 701 }, toAdd = {} } } }); "
+          "return G.ownerSkip({ co = 2, uid = 'e1', at = 15000, args = { { toRemove = { 701 }, toAdd = {} } } })") is True
+      and run("return G.ownerExpired['e1']") is None
+      and run(grant("b", frm=0) + "; G.ownerExpired = { e2 = true }; "
+              "return G.ownerSkip({ co = 2, uid = 'e2', at = 15000, args = { { toRemove = { 701 }, toAdd = {} } } })") is True
+      and run("G.ownerExpired = { e3 = true }; return G.ownerSkip({ co = 2, uid = 'e3', at = 15000, args = { { toRemove = { 702 }, toAdd = {} } } })") is False
+      and run("SIM.stGuiAt = 14500; G.ownerExpired = nil; return G.ownerSkip({ co = 2, uid = 'e4', at = 15000, args = { { toRemove = { 701 }, toAdd = {} } } })") is False)
+run("SIM.stGuiAt = 10000; G.ownerWaitAt = nil; G.ownerExpired = nil; G.frames = 110")
 check("the simulation's own state never waits", run("SIM.stateObj = { get = function() return ST end }; local r = G.ownerWait({ co = 2, uid = 'x', at = 99999, args = { { toRemove = { 701 } } } }); SIM.stateObj = nil; return r") is False)
 check("a build that removes nothing, or the option off: no wait",
       run("return G.ownerWait({ co = 2, uid = 'y', at = 99999, args = { { toRemove = {} } } })") is False
@@ -230,6 +259,12 @@ check("G.ownerSelfClick: a build without the right is left out: dropped by the D
 check("  with the engine refusing the tool's command (failid): the held build is failed and released",
       click(failid="true") is True and run("return table.concat(NATIVE, ',')") == "failid 7,releaseid 7,nop")
 check("  with the right: nothing is done", click(grant_code=grant("b")) is False and run("return #NATIVE") == 0 and run("return #SAY") == 0)
+check("  a state that does not cover the build's stamp: the build is left out too, with its own message (review of 2026-12-15)",
+      click(grant_code=grant("b") + "; SIM.stGuiAt = 5000") is True and run("return table.concat(NATIVE, ',')") == "dropid 7"
+      and "not up to date enough" in str(run("return SAY[1]")))
+check("  but not a build that only touches its own constructions",
+      click(copy="{ toRemove = { 702 }, toAdd = {} }") is False and run("SIM.stGuiAt = 10000; return #NATIVE") == 0)
+run("SIM.stGuiAt = 10000")
 check("  a copy too old to be this build's: not judged", click(frames=400, grant_code="ST.feat.share.grants = {}") is False and run("return #NATIVE") == 0)
 check("  a build that does not touch another company's construction: nothing", click(copy="{ toRemove = { 702 }, toAdd = {} }") is False)
 cl = bridge[bridge.index("local okL, resL = pcall(G.ownerSelfClick, id,"):][:900]
@@ -252,7 +287,15 @@ bf = nat[nat.index("static bool BullFilterDetour(u64 filter, i32 entity)"):]
 bf = bf[:bf.index("\n}\n") + 3]
 check("the bulldozer's filter lets the other companies' players in for a bull_net entity only, on the interface's thread",
       "InBullNet(entity)" in bf and "GetCurrentThreadId() == g_mainTid" in bf and "g_bullAcceptOrig(filter, entity)" in bf)
-check("  and puts the owner list back after the call", "v[0] = b0; v[1] = e0; v[2] = c0;" in bf and bf.index("bool r = g_bullAcceptOrig") < bf.index("v[0] = b0; v[1] = e0;"))
+pb = nat[nat.index("static void BullPutBack()"):]
+pb = pb[:pb.index("\n}\n") + 3]
+check("  its copy of the list is in static memory, never on the stack (review of 2026-12-15)",
+      "static i32 g_bullList[" in nat and "i32 list[" not in bf and "g_bullList" in bf and "(u64)g_bullList" in bf)
+check("  the engine's three fields are kept and put back as the call returns",
+      "v[0] = g_bullSaved.b0; v[1] = g_bullSaved.e0; v[2] = g_bullSaved.c0;" in pb and bf.index("bool r = g_bullAcceptOrig") < bf.rindex("BullPutBack();"))
+check("  and, should the engine have thrown through the call, before anything else at the next one (interface's thread only)",
+      bf.index("GetCurrentThreadId() == g_mainTid") < bf.index("BullPutBack();") < bf.index("InBullNet(entity)")
+      and "g_bullSaved.v = v;" in bf)
 bp = nat[nat.index("static bool BullPickDetour("):]
 bp = bp[:bp.index("\n}\n") + 3]
 check("the bulldozer's pick gets the other companies' players for a bull_net entity only, on the interface's thread",
@@ -262,6 +305,43 @@ check("  installed with the open tracks, off with MPFEVER_NOBULLGRANT=1", "if (g
 scen = bridge
 if os.path.exists(os.path.join(CONTENT, "mpfever_autotest.lua")):   # (the scenarios' own file, once they leave the bridge)
     scen += read("mpfever_autotest.lua")
+gn = block(bridge, "G.grantsOn = function()") + block(bridge, "G.grantBSig = function(me)") + block(bridge, "G.grantNet = function(me)")
+L4 = lua52.LuaRuntime(unpack_returned_tuples=True)
+L4.execute("""
+LOGS = {}
+function log(s) LOGS[#LOGS + 1] = s end
+EXISTS, CONS = {}, { [701] = { 801 } }
+G = { frames = 100, featSt = { opts = { grants = true }, feat = { share = { grants = { { id = 1, owner = 1, to = 2, kind = 'depot', key = 'K', rights = 'b', state = 'active' } } } } } }
+F = { on = function(o, id) return type(o) == 'table' and o[id] == true end, parse = function(t) return { grants = t:find('grants=1', 1, true) ~= nil } end }
+E = { depotKey = function(e) return 'K' end, isWarehouseFile = function() return false end, stationEntities = function() return {} end }
+C = { feat = function() return F end, eco = function() return E end }
+R = { entitiesWith = function(k)
+        local t = {}
+        if k == 'CONSTRUCTION' then for e in pairs(CONS) do t[#t + 1] = e end table.sort(t) end
+        return t
+      end, sgKey = function() return nil end }
+api = { engine = { getComponent = function(e, c) local d = CONS[e]; if not d then return nil end return { depots = d, fileName = 'x' } end,
+                   entityExists = function(e) return EXISTS[e] ~= false end },
+        type = { ComponentType = { CONSTRUCTION = 1 } } }
+""" + gn)
+def granted():
+    return L4.execute("local ids, sig = G.grantNet({ id = 2 }); return ids and table.concat(ids, ',') or 'nil', sig")
+check("the grants given to this company open the bulldozer's list while the option is on",
+      tuple(granted()) == ("701,801", "1depot") and L4.execute("return G.grantBSig({ id = 2 })") == "1")
+L4.execute("G.featSt.opts = { grants = false }; G.featSt.optsText = ''")
+check("  nothing while the option grants is off, though the savegame keeps the grants (review of 2026-12-15)",
+      tuple(granted()) == ("nil", "") and L4.execute("return G.grantBSig({ id = 2 })") == "")
+L4.execute("G.featSt.opts = nil; G.featSt.optsText = 'grants=1'")
+check("  the option read from the session's text too, as the guard reads it", tuple(granted()) == ("701,801", "1depot"))
+L4.execute("G.featSt.opts = { grants = true }; G.frames = 200; CONS = { [703] = { 803 } }")
+check("  the list is kept for 3 minutes while what it lists stands", tuple(granted()) == ("701,801", "1depot"))
+L4.execute("EXISTS[801] = false; CONS = { [702] = { 802 } }")
+check("  a depot that was rebuilt (a new entity): the cache is dropped, the list made again at once", tuple(granted()) == ("702,802", "1depot"))
+check("the French message of a cancelled build is UTF-8, not twice encoded (review of 2026-12-15)",
+      "\u00c3" not in bridge and "a \u00e9t\u00e9 annul\u00e9e : vous n'avez pas" in bridge)
+for name in sorted(os.listdir(CONTENT)):
+    if name.endswith(".lua"):
+        check("  no double-encoded text in " + name, "\u00c3\u00a9" not in read(name) and "\u00c3\u00a8" not in read(name))
 check("the bulldozer's list is written again as soon as the rights b given to this company change",
       "local bSig = G.grantBSig(c)" in bridge and "or bSig ~= G.grantBSeen) then" in bridge and "G.grantBSig = function(me)" in bridge)
 check("ownertest mode 9 counts a person's steps in seconds", "os.clock() - sinceClock > s.secs" in scen)

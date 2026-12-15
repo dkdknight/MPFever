@@ -1307,13 +1307,14 @@ end
 -- new construction its builder's and take it from its owner). Constructions only: a track or a street segment goes with the build of a
 -- connection to another company's open network, a node or an edge is not a building. bind: the references of a replay's arguments.
 -- Only while the option "grants" is on; MPFEVER_BUILDGUARD=0 (the host's session setting, the same on every game) turns it off.
-SIM.buildGuardWhy = function(co, prop, at, bind)
+-- The cheap look comes first, at the removed constructions' owners: SIM.shareState() reads a whole state, and every scripted removal
+-- asks (the computer companies' builds too), so it is only asked when a construction of another company is in the build (review of
+-- 2026-12-15). needCover (the builder's own game at its click, a replay that waited too long): a build that touches such a construction
+-- is not judged on a state that does not cover its stamp (SIM.shareCovers) but refused, and the second answer says so.
+SIM.buildGuardWhy = function(co, prop, at, bind, needCover)
 	if not (co and R.CO and R.CO.mode == "separate" and type(prop) == "table" and type(prop.toRemove) == "table") then return nil end
 	if os.getenv("MPFEVER_BUILDGUARD") == "0" or os.getenv("MPFEVER_NOOWNERGUARD") == "1" then return nil end
-	-- (the option "grants" off: no guard at all, exactly as before the sharing system)
-	if not SIM.shareState() then return nil end
-	local adds = type(prop.toAdd) == "table" and #prop.toAdd > 0
-	local why = nil
+	local foreign = {}
 	pcall(function()
 		for _, x in ipairs(prop.toRemove) do
 			local ent = x
@@ -1321,16 +1322,27 @@ SIM.buildGuardWhy = function(co, prop, at, bind)
 			local isCon = false
 			if type(ent) == "number" and ent >= 0 then pcall(function() isCon = api.engine.getComponent(ent, api.type.ComponentType.CONSTRUCTION) ~= nil end) end
 			local owner = isCon and CO.idOfEntity(R.CO, R.ownerOf(ent)) or nil
-			if owner and owner ~= co then
-				local c = CO.find(R.CO, owner)
-				local who = "company " .. owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
-				if not SIM.shareCheck("makeWorldBuildProposalCmd", 0, ent, co, owner, true, at) then
-					why = "a construction to demolish belongs to " .. who
-					return
-				elseif adds then
-					why = "the right to demolish a construction of " .. who .. " does not cover building on it"
-					return
-				end
+			if owner and owner ~= co then foreign[#foreign + 1] = { ent = ent, owner = owner } end
+		end
+	end)
+	if #foreign == 0 then return nil end
+	-- (the option "grants" off: no guard at all, exactly as before the sharing system)
+	if not SIM.shareState() then return nil end
+	if needCover and not SIM.shareCovers(at) then
+		return "the state of the rights between companies is not recent enough to judge a demolition of another company's construction", true
+	end
+	local adds = type(prop.toAdd) == "table" and #prop.toAdd > 0
+	local why = nil
+	pcall(function()
+		for _, f in ipairs(foreign) do
+			local c = CO.find(R.CO, f.owner)
+			local who = "company " .. f.owner .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
+			if not SIM.shareCheck("makeWorldBuildProposalCmd", 0, f.ent, co, f.owner, true, at) then
+				why = "a construction to demolish belongs to " .. who
+				return
+			elseif adds then
+				why = "the right to demolish a construction of " .. who .. " does not cover building on it"
+				return
 			end
 		end
 	end)
@@ -11416,16 +11428,23 @@ end
 -- The same answer on every game (the owners and the saved grants are the same); the builder's own game differs from then on, as a
 -- game that cheats does. MPFEVER_BUILDGUARD=0 (the host's session setting, the same on every game) turns it off; MPFEVER_NOOWNERGUARD=1 turns off both owner guards
 -- (sharing system) A native replay that demolishes something waits while the interface's state is too old to judge it at its stamp
--- (SIM.shareCovers): normally never, the state is the one of this frame. Not more than 10 s (then judged on what there is, logged).
+-- (SIM.shareCovers): normally never, the state is the one of this frame. Not more than 10 s: then the replay is refused if it demolishes
+-- a construction of another company (G.ownerSkip, which reads G.ownerExpired), never judged on a state that does not cover its stamp.
 function G.ownerWait(a)
 	if not (a.co and type(a.args) == "table" and type(a.args[1]) == "table" and type(a.args[1].toRemove) == "table" and #a.args[1].toRemove > 0) then return false end
 	if os.getenv("MPFEVER_BUILDGUARD") == "0" or os.getenv("MPFEVER_NOOWNERGUARD") == "1" then return false end
-	if SIM.shareCovers(a.at) or not SIM.shareState() then return false end
-	G.ownerWaitAt = G.ownerWaitAt or {}
 	local k = tostring(a.uid)
+	if SIM.shareCovers(a.at) or not SIM.shareState() then
+		if G.ownerWaitAt then G.ownerWaitAt[k] = nil end
+		return false
+	end
+	G.ownerWaitAt = G.ownerWaitAt or {}
 	G.ownerWaitAt[k] = G.ownerWaitAt[k] or G.frames
 	if G.frames - G.ownerWaitAt[k] > 600 then
-		log("NATIVE REPLAY " .. k .. ": the interface's state (t=" .. tostring(SIM.stGuiAt) .. ") never reached " .. tostring(a.at) .. ": judged on it (desync risk)")
+		G.ownerWaitAt[k] = nil
+		G.ownerExpired = G.ownerExpired or {}
+		G.ownerExpired[k] = true
+		log("NATIVE REPLAY " .. k .. ": the interface's state (t=" .. tostring(SIM.stGuiAt) .. ") never reached " .. tostring(a.at) .. ": a demolition of another company's construction is refused")
 		return false
 	end
 	return true
@@ -11433,7 +11452,10 @@ end
 
 function G.ownerSkip(a)
 	if not (a.co and type(a.args) == "table" and type(a.args[1]) == "table") then return false end
-	local why = SIM.buildGuardWhy(a.co, a.args[1], a.at, G.bind)
+	local k = tostring(a.uid)
+	local expired = G.ownerExpired and G.ownerExpired[k] == true
+	if expired then G.ownerExpired[k] = nil end
+	local why = SIM.buildGuardWhy(a.co, a.args[1], a.at, G.bind, expired)
 	if not why then return false end
 	log("NATIVE REPLAY " .. tostring(a.uid) .. " of company " .. tostring(a.co) .. " refused on every game: " .. why)
 	return true
@@ -11445,14 +11467,14 @@ end
 -- once, BUILDLEAD, alike: G.ownerSelfClick).
 G.ownerSelf = function(copy, at)
 	if not (G.myCo and type(copy) == "table") then return nil end
-	return SIM.buildGuardWhy(G.myCo, copy, at, nil)
+	return SIM.buildGuardWhy(G.myCo, copy, at, nil, true)
 end
 -- true when the build the DLL reports (its id) was left out: the DLL drops it (or the engine refuses the tool's command, as for a held
 -- build left out by G.restale), nothing is announced to the other games, the player is told
 G.ownerSelfClick = function(id, at)
 	local t = G.toolCopy
 	if not (t and type(t.compact) == "table" and G.frames - t.frame <= ((t.at == "prepare" or t.at == "create") and 120 or 5)) then return false end
-	local okO, whyO = pcall(G.ownerSelf, t.compact, at)
+	local okO, whyO, staleO = pcall(G.ownerSelf, t.compact, at)
 	if not (okO and whyO) then return false end
 	if G.failidOn() then
 		nativeCtl("failid " .. id)
@@ -11463,8 +11485,13 @@ G.ownerSelfClick = function(id, at)
 	end
 	G.toolCopy = nil
 	log("native build " .. tostring(id) .. " left out here before it was sent: " .. whyO)
-	G.coSay(C.Tf("Votre construction a Ã©tÃ© annulÃ©e : vous n'avez pas (ou plus) le droit d'intervenir sur la construction d'une autre entreprise.",
-		"Your build was cancelled: you have no right (yet, or any more) to build on another company's construction."))
+	if staleO then
+		G.coSay(C.Tf("Votre construction a été annulée : l'état du partage n'est pas encore assez à jour pour la juger. Refaites-la dans un instant.",
+			"Your build was cancelled: the sharing state is not up to date enough to judge it. Please make it again in a moment."))
+	else
+		G.coSay(C.Tf("Votre construction a été annulée : vous n'avez pas (ou plus) le droit d'intervenir sur la construction d'une autre entreprise.",
+			"Your build was cancelled: you have no right (yet, or any more) to build on another company's construction."))
+	end
 	return true
 end
 
@@ -15377,8 +15404,19 @@ end
 -- constructions of a station, a depot, a warehouse, and the companies that gave their network of tracks and roads. Returns the
 -- entities, a signature of the grants (nil, "" when there is none) and the companies whose network it is. Made again when the
 -- grants change, else every 3 minutes (it reads every construction of the map: on a big map, not every minute).
+-- (sharing system) whether the option "grants" is on in the state this game's interface holds (read as SIM.shareState reads it). The
+-- grants a savegame keeps while it is off open nothing: without the option there is no guard behind the bulldozer (review of 2026-12-15).
+G.grantsOn = function()
+	local st = G.featSt
+	local F = C.feat()
+	if not (F and type(st) == "table") then return false end
+	local o = st.opts
+	if not F.on(o, "grants") and type(st.optsText) == "string" then o = F.parse(st.optsText) end
+	return F.on(o, "grants") and true or false
+end
 -- (sharing system) the active rights "b" given to this company, as a short text: a change makes G.openNet look at once
 G.grantBSig = function(me)
+	if not G.grantsOn() then return "" end
 	local st = G.featSt
 	local s = st and st.feat and st.feat.share
 	if not me or type(s) ~= "table" or type(s.grants) ~= "table" then return "" end
@@ -15390,6 +15428,7 @@ G.grantBSig = function(me)
 	return table.concat(sig, ",")
 end
 G.grantNet = function(me)
+	if not G.grantsOn() then return nil, "", {} end
 	local st = G.featSt
 	local s = st and st.feat and st.feat.share
 	if type(s) ~= "table" or type(s.grants) ~= "table" or #s.grants == 0 then return nil, "", {} end
@@ -15405,7 +15444,16 @@ G.grantNet = function(me)
 	table.sort(sig)
 	local gsig = table.concat(sig, ",")
 	local C0 = G.grantNetCache
-	if C0 and C0.sig == gsig and G.frames - C0.at < 10800 then return C0.ids, gsig, nets end
+	if C0 and C0.sig == gsig and G.frames - C0.at < 10800 then
+		-- (a depot or a station that was rebuilt has a new entity: what the cache lists is no more, the list is made again)
+		local gone = false
+		pcall(function()
+			for _, e in ipairs(C0.ids) do
+				if not api.engine.entityExists(e) then gone = true; return end
+			end
+		end)
+		if not gone then return C0.ids, gsig, nets end
+	end
 	local F = C.feat()
 	local E = C.eco()
 	local ids, seen = {}, {}
