@@ -27638,6 +27638,19 @@
       "ko": "ê±´ì„¤ì´ ì·¨ì†Œë˜ì—ˆìŠµë‹ˆë‹¤. ë‹¤ë¥¸ íšŒì‚¬ì˜ ê±´ì¶•ë¬¼ì— ëŒ€í•œ ê±´ì„¤ ê¶Œí•œì´ (ì•„ì§ ë˜ëŠ” ë” ì´ìƒ) ì—†ìŠµë‹ˆë‹¤.",
       "zh-CN": "æ‚¨çš„å»ºé€ å·²è¢«å–æ¶ˆ:æ‚¨(å°šæœªæˆ–ä¸å†)æœ‰æƒåœ¨å…¶ä»–å…¬å¸çš„å»ºç­‘ä¸Šæ–½å·¥ã€‚",
       "zh-TW": "æ‚¨çš„å»ºé€ å·²è¢«å–æ¶ˆ:æ‚¨(å°šæœªæˆ–ä¸å†)æœ‰æ¬Šåœ¨å…¶ä»–å…¬å¸çš„å»ºç¯‰ä¸Šæ–½å·¥ã€‚"
+    },
+    "Your build was cancelled: the sharing state is not up to date enough to judge it. Please make it again in a moment.": {
+      "de": "Ihr Bau wurde abgebrochen: Der Freigabestatus ist noch nicht aktuell genug, um ihn zu beurteilen. Bitte bauen Sie in einem Moment erneut.",
+      "es": "Su construcción se canceló: el estado de los derechos compartidos aún no está lo bastante actualizado para evaluarla. Vuelva a construirla en un momento.",
+      "it": "La tua costruzione è stata annullata: lo stato della condivisione non è ancora abbastanza aggiornato per valutarla. Riprova tra un momento.",
+      "nl": "Je bouwactie is geannuleerd: de deelstatus is nog niet actueel genoeg om haar te beoordelen. Bouw het over een ogenblik opnieuw.",
+      "pl": "Twoja budowa została anulowana: stan udostępniania nie jest jeszcze wystarczająco aktualny, aby ją ocenić. Zbuduj ją ponownie za chwilę.",
+      "pt-BR": "Sua construção foi cancelada: o estado do compartilhamento ainda não está atualizado o bastante para avaliá-la. Faça-a novamente em instantes.",
+      "ru": "Ваша постройка отменена: состояние совместного доступа ещё недостаточно актуально, чтобы её оценить. Повторите постройку через мгновение.",
+      "ja": "建設はキャンセルされました。共有の状態がまだ新しくないため、判定できません。しばらくしてからもう一度建設してください。",
+      "ko": "건설이 취소되었습니다. 공유 상태가 아직 충분히 최신이 아니라서 판정할 수 없습니다. 잠시 후 다시 건설해 주세요.",
+      "zh-CN": "您的建造已取消：共享状态还不够新，无法判断。请稍后再试一次。",
+      "zh-TW": "您的建造已取消：共用狀態還不夠新，無法判斷。請稍後再試一次。"
     }
   }
 }

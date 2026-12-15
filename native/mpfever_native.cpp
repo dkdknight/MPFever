@@ -6196,25 +6196,39 @@ static bool IsOwnedDetour(void* engine, i32 player, i32 entity)
 // list's players own, so another company's depot or station stayed out of reach even with the right "b" (the maintainer's test with
 // the real bulldozer, 2026-12-08). For an entity of bull_net.txt only, on the interface's thread, the list also holds the other
 // companies' players for that one call (the vector is pointed at a copy, then put back: the sub-filters copy it, nothing keeps it).
+// The copy is in static memory, never on the stack, and the three fields are kept: put back as the call returns, and, should the
+// engine throw through it (no SEH here, the module links without the CRT), before anything else at the next call, so the vector never
+// stays pointing into a dead frame nor holds the other companies' players (review of 2026-12-15). The interface's thread alone.
 // What is then built is judged like any build (the mod's guard at the click and at every replay). MPFEVER_NOBULLGRANT=1: off.
 typedef bool (*BullAcceptF)(u64 filter, i32 entity);
 static BullAcceptF g_bullAcceptOrig = 0;
+static i32 g_bullList[64 + 32];
+struct BullSaved { u64* v; u64 b0, e0, c0; };
+static BullSaved g_bullSaved = { 0, 0, 0, 0 };
+static void BullPutBack()
+{
+    u64* v = g_bullSaved.v;
+    if (!v) return;
+    g_bullSaved.v = 0;
+    if (Writable((void*)v, 24)) { v[0] = g_bullSaved.b0; v[1] = g_bullSaved.e0; v[2] = g_bullSaved.c0; }
+}
 static bool BullFilterDetour(u64 filter, i32 entity)
 {
-    if (!(g_mainTid && (long)GetCurrentThreadId() == g_mainTid && g_bullNetN[g_bullNetCur] > 0 && g_nOthers > 0 && InBullNet(entity))
-        || !Readable((void*)(filter + 0x10), 24))
+    if (!(g_mainTid && (long)GetCurrentThreadId() == g_mainTid)) return g_bullAcceptOrig(filter, entity);
+    BullPutBack();      // (a call that never came back: its list is put back first)
+    if (!(g_bullNetN[g_bullNetCur] > 0 && g_nOthers > 0 && InBullNet(entity)) || !Readable((void*)(filter + 0x10), 24))
         return g_bullAcceptOrig(filter, entity);
     u64* v = (u64*)(filter + 0x10);
     u64 b0 = v[0], e0 = v[1], c0 = v[2];
     if (e0 < b0 || ((e0 - b0) & 3) || (e0 - b0) > 4 * 64 || (b0 && !Readable((void*)b0, (size_t)(e0 - b0)))) return g_bullAcceptOrig(filter, entity);
-    i32 list[64 + 32];
     long k = 0;
-    for (const i32* q = (const i32*)b0; q < (const i32*)e0; q++) list[k++] = *q;
+    for (const i32* q = (const i32*)b0; q < (const i32*)e0; q++) g_bullList[k++] = *q;
     long n = g_nOthers;
-    for (long i = 0; i < n && i < 32; i++) if (g_others[i]) list[k++] = (i32)g_others[i];
-    v[0] = (u64)list; v[1] = (u64)(list + k); v[2] = (u64)(list + k);
+    for (long i = 0; i < n && i < 32; i++) if (g_others[i]) g_bullList[k++] = (i32)g_others[i];
+    g_bullSaved.v = v; g_bullSaved.b0 = b0; g_bullSaved.e0 = e0; g_bullSaved.c0 = c0;
+    v[0] = (u64)g_bullList; v[1] = (u64)(g_bullList + k); v[2] = (u64)(g_bullList + k);
     bool r = g_bullAcceptOrig(filter, entity);
-    v[0] = b0; v[1] = e0; v[2] = c0;
+    BullPutBack();
     _InterlockedIncrement(&g_bullLet);
     return r;
 }
