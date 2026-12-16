@@ -122,7 +122,7 @@ for head, name in [('for _, e in ipairs(R.entitiesWith("INDUSTRY")) do\n\t\tRL.y
 
 check("function M.slicing(on) RL.sliceOn = on == true; RL.sliceAt = os.clock() end" in ai, "M.slicing: the bridge says when the step runs in its coroutine")
 check("local t0 = RL.active()" in ai and "if RL.active() - t0 > RP.PLACE then return fallback end" in ai, "RP.place: its limit on the work's time")
-r = bridge[bridge.index("if G.aiMod and G.aiMod.tick then"):]
+r = bridge[bridge.index("if G.aiMod and G.aiMod.tick and"):]
 r = r[:r.index("\nend\n")]
 check('if G.aiMod.slicing and (sl == "1" or (sl ~= "0" and G.aiMod.slicingWanted and G.aiMod.slicingWanted())) then' in r,
       "the bridge: in slices only while a plan needs it, MPFEVER_AISLICE=1 always, =0 never")

@@ -71,7 +71,7 @@ local function seg(e, n0, n1, x0)
   return { e = e, a = { x = x0, y = 0, z = 0 }, b = { x = x0 + 100, y = 0, z = 0 } }
 end
 SEGS = { seg(501, 11, 12, 0), seg(502, 12, 13, 100) }
-''' + m.group(0) + "\nPLACES = garagePlaces\n")
+''' + "local RL = { ecall = function(f) return pcall(f) end }  -- (0.9.10: the module's own, see RL.ecall)\n" + m.group(0) + "\nPLACES = garagePlaces\n")
     run = L.eval("function(code) return assert(load(code))() end")
     first = "local o = PLACES(E, { ent = 9 }, {}, 900) return o[1] and o[1].seg"
 

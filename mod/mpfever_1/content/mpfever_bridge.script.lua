@@ -1431,6 +1431,24 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	-- companies.mayTouch and mayBuyAtDepot): its vehicles, lines, depots and stations (selling, sending to a line or a depot,
 	-- editing, renaming, recolouring, buying a vehicle in its depot). What belongs to no company (the towns' streets, the
 	-- savegame's objects without an owner) stays everyone's. MPFEVER_NOOWNERGUARD=1 turns it off (on every game).
+	-- ((0.9.10, #610: Tobi and nikzu, 2026-12-14, nikzu's game without its native module) A vehicle bought or a line made names the
+	-- company that pays (makeVehicleBuyCmd's first argument, makeLineCreateCmd's third): nikzu's purchases named Tobi's company and
+	-- were paid from Tobi's money. Refused on every game when that company is another one than the sender's. MPFEVER_PLAYERARG=0:
+	-- not checked, as before)
+	if a.co and R.CO and R.CO.mode == "separate" and type(a.args) == "table" and C.PLAYER_ARG[a.fn] and os.getenv("MPFEVER_NOOWNERGUARD") ~= "1"
+		and os.getenv("MPFEVER_PLAYERARG") ~= "0" then
+		local payer = nil
+		pcall(function()
+			local p = a.args[C.PLAYER_ARG[a.fn]]
+			if type(p) == "number" and p >= 0 then payer = CO.idOfEntity(R.CO, p) end
+		end)
+		if payer and payer ~= a.co then
+			local c = CO.find(R.CO, payer)
+			result.err = "it would be paid by company " .. payer .. ((c and c.name ~= "") and (" (" .. c.name .. ")") or "")
+			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " of company " .. tostring(a.co) .. " refused on every game: " .. result.err)
+			return result
+		end
+	end
 	if a.co and R.CO and R.CO.mode == "separate" and type(a.args) == "table" and C.OWNER_ARGS[a.fn] and os.getenv("MPFEVER_NOOWNERGUARD") ~= "1" then
 		local refused, toll = nil, nil
 		pcall(function()
@@ -1633,8 +1651,12 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	-- one, an update of the old line went to the new one after it was removed, and every game crashed, issue #53)
 	local ckey = createdKey and (createdKey .. tostring(a.uid) .. "@" .. tostring(a.at or ""))
 	local oks, errs
+	local cfgNodes = nil
 	if useCallback then
+		-- ((0.9.10, #599) the node configurations this build adds: in flight until the engine answers, see C.cfgSent)
+		cfgNodes = (isBuild and type(rcfgs) == "table") and C.cfgSent(rcfgs.add) or nil
 		oks, errs = pcall(sendCommand, cmd, function(data, ok, resultEntities)
+			if cfgNodes then C.cfgAnswered(cfgNodes); cfgNodes = nil end
 			result.success = ok
 			if buyMoney then
 				-- (the fee as tollFee: result.toll stays the owner guard's { from, to, fee }, which the pause's end gives to the
@@ -1704,6 +1726,7 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 		end
 	end
 	if not oks then
+		if cfgNodes then C.cfgAnswered(cfgNodes); cfgNodes = nil end
 		result.err = "send: " .. tostring(errs)
 		log("SEND FAILED " .. tostring(a.uid) .. ": " .. tostring(errs))
 		if done then done(result) end
@@ -10671,7 +10694,20 @@ G.restaleMark = function(r)
 	if not G.restaleV2() or r.lead or type(r.copy) ~= "table" then return end
 	-- (a scripted build's copy is its own proposal, made when it was held: frame0)
 	r.copyFrame = r.fn and r.frame0 or G.lastCopyFrame
-	if G.preHasObjects(r.copy) then r.v2skip = "a stop or a signal"; return end
+	if G.preHasObjects(r.copy) then
+		r.v2skip = "a stop or a signal"
+		-- ((0.9.10, #608) what it names fingerprinted all the same: a stale one is left out at its release, see G.restaleSkipWhy)
+		if os.getenv("MPFEVER_RESTALESKIP") ~= "0" then
+			pcall(function()
+				local a2 = { n = 4, [1] = C.copy(r.copy), [2] = { __player = true }, [3] = false, [4] = true }
+				R.translateOut("makeWorldBuildProposalCmd", a2, G.rev or {})
+				local refs = G.preRefsOf(a2)
+				local okS, sig = pcall(G.refSigOf, refs)
+				if okS and #refs > 0 then r.skipRefs, r.skipSig = refs, sig end
+			end)
+		end
+		return
+	end
 	if not G.preHasContent(r.copy) then r.v2skip = "its copy has nothing in it"; return end
 	local args = { n = 4, [1] = C.copy(r.copy), [2] = { __player = true }, [3] = false, [4] = true }
 	local aiCo = G.aiNatCo and G.aiNatCo[r.id] or nil
@@ -10703,6 +10739,20 @@ G.restaleNeed = function(r, at)
 	return nil
 end
 
+-- (0.9.10, #608: Swen's bulldozer on a station and its signalled tracks in a pause, 2026-12-13 20:43, separate companies) A held
+-- build that cannot be replayed from its copy (a stop or a signal, r.v2skip) was applied as the tool computed it even when what it
+-- names had changed since the click: mixer's station replay (mixer#1:24, its modules) replaced the 672 segments the bulldozer's
+-- copy removed, the build named segments that no longer stood, GetComponentDataIndex assertion, the game crashed. Now such a build
+-- is left out on every game when another player's build applied here since the click AND what it names changed (r.skipSig, taken
+-- at the click): as a refused one, the chat asks its player to make it again. MPFEVER_RESTALESKIP=0: applied, as before
+G.restaleSkipWhy = function(r, at)
+	if os.getenv("MPFEVER_RESTALESKIP") == "0" or not r.v2skip or type(r.skipRefs) ~= "table" then return nil end
+	local why = G.restaleWhy(r, at)
+	if not why then return nil end
+	local okS, sig = pcall(G.refSigOf, r.skipRefs)
+	if not okS or sig == r.skipSig then return nil end
+	return why .. "; what it names changed since the click (" .. G.refDiff(r.skipSig, sig) .. ")"
+end
 -- at the release of the held build r: true when it was shipped and queued here as a replay instead (an error leaves the build as
 -- the tool computed it)
 G.restale = function(r, at)
@@ -10734,6 +10784,22 @@ G.restaleBody = function(r, at)
 		else
 			nativeCtl("dropid " .. r.id)
 		end
+	end
+	-- (0.9.10, #608) a build that cannot be replayed and whose ground changed: left out on every game, see G.restaleSkipWhy
+	local function leaveOutEverywhere(whyS, what)
+		leaveOut()
+		local seq = G.pt.of[G.ptKey(G.me, r.id)]
+		send("nat_cancel", { origin = G.me, id = r.id, pseq = seq, samespot = true })
+		if r.paused and seq then G.ptDone(seq) end
+		G.restaled = (G.restaled or 0) + 1
+		log("native build " .. r.id .. " left out on every game (" .. what .. "): " .. whyS)
+		G.sameSpotSay(G.me)
+		if r.cb then G.waits[#G.waits + 1] = { at = G.frames + 1, fn = function() pcall(r.cb, nil, false) end } end
+		return true
+	end
+	if v2 and r.v2skip then
+		local whyK = G.restaleSkipWhy(r, at)
+		if whyK then return leaveOutEverywhere(whyK, "it cannot be replayed: " .. tostring(r.v2skip)) end
 	end
 	-- One company per player: the tool's copy names the savegame's company (the native module gives the build this player's
 	-- company at the tool's command only), so it cannot be replayed. The build is left out on every game instead, as a refused
@@ -24576,6 +24642,8 @@ G.aiEnv = function()
 		stampFor = stampFor, pausedStamp = pausedStamp, gameTime = gameTime, gameSpeed = gameSpeed, deferredSend = deferredSend,
 		replaySend = replaySend, nodePosition = nodePosition, groundZ = groundZ, vec = vec, shortErr = shortErr, nativeCtl = nativeCtl,
 		playerContext = playerContext, withActor = withActor, STEP = STEP, BS = BS, NL = NL, H = H }
+	-- ((0.9.10, #596 #618) a build sent from the step's coroutine is sent out of it, see G.aiOut)
+	env.deferredSend, env.replaySend = G.aiOut(deferredSend), G.aiOut(replaySend)
 	-- (0.8.7, test MPFEVER_AIPROF=1: every call of the game's api and of these functions timed, in G.aiProf and G.aiProfMax)
 	if os.getenv("MPFEVER_AIPROF") == "1" then
 		local function timed(name, f)
@@ -24667,7 +24735,8 @@ G.aiStep = function(st)
 		if not okm then okm, m = pcall(ug_require, "mpfever_1::/mpfever_ai.lua") end
 		if okm and type(m) == "table" then G.aiMod = m else log("AI module not loaded: " .. tostring(m)) end
 	end
-	if G.aiMod and G.aiMod.tick then
+	-- ((0.9.10, #596) a minute without the step after an error came out of it, see G.aiResume)
+	if G.aiMod and G.aiMod.tick and not (G.aiEscAt and (G.frames or 0) - G.aiEscAt < G.AIESC_WAIT) then
 		local okt, errt
 		local c0 = os.clock()
 		-- (test MPFEVER_AIPROF=1: the step's phases and calls timed, see mpfever_ai.lua's ph and G.aiEnv, logged every minute)
@@ -24700,12 +24769,12 @@ G.aiStep = function(st)
 				log("AI step under way left: the session paused, resynchronises or stopped")
 			end
 			if G.aiCo and coroutine.status(G.aiCo) == "suspended" then
-				okt, errt = coroutine.resume(G.aiCo)
+				okt, errt = G.aiResume(G.aiCo)
 			else
 				G.aiCo = coroutine.create(function(env, st0) G.aiMod.slicing(true); local r = G.aiMod.tick(env, st0); G.aiMod.slicing(false); return r end)
-				okt, errt = coroutine.resume(G.aiCo, G.aiEnv(), st)
+				okt, errt = G.aiResume(G.aiCo, G.aiEnv(), st)
 			end
-			if okt and coroutine.status(G.aiCo) == "suspended" then G.aiSlices = (G.aiSlices or 0) + 1 end
+			if okt and G.aiCo and coroutine.status(G.aiCo) == "suspended" then G.aiSlices = (G.aiSlices or 0) + 1 end
 			if not okt then pcall(G.aiMod.slicing, false); G.aiCo = nil end
 		else
 			okt, errt = pcall(G.aiMod.tick, G.aiEnv(), st)
@@ -24731,6 +24800,40 @@ G.aiStep = function(st)
 		end
 		if not okt and G.frames - (G.aiErrAt or -10000) > 600 then G.aiErrAt = G.frames; log("AI step failed: " .. tostring(errt)) end
 	end
+end
+
+-- (0.9.10, #596) The companies' step resumed: an engine call it hands over (mpfever_ai.lua RL.ecall, coroutine.yield("ai pcall",
+-- f)) is made here, out of the coroutine, with pcall, and the step resumed with its answer, in the same frame. An error that still
+-- comes out of the coroutine past its pcalls (the game's « Value is not a string, but a thread », mda20 2026-12-11) is caught here:
+-- the step is left (false, why, logged by the caller) and not run again for G.AIESC_WAIT frames (a minute) instead of at once.
+-- MPFEVER_AIECALL=0: coroutine.resume alone, as in 0.9.9
+G.AIESC_WAIT = 3600
+-- (#618, Benutzer1 2026-12-15: the same error at each bus stop a company built, from the build's sending) f called from the
+-- step's coroutine is handed to G.aiResume and made out of it, its errors given back to the caller as errors
+G.aiOut = function(f)
+	return function(...)
+		local co, main = coroutine.running()
+		if co == nil or main or co ~= G.aiCo or os.getenv("MPFEVER_AIECALL") == "0" then return f(...) end
+		local args = table.pack(...)
+		local r = table.pack(coroutine.yield("ai pcall", function() return f(table.unpack(args, 1, args.n)) end))
+		if not r[1] then error(r[2], 0) end
+		return table.unpack(r, 2, r.n)
+	end
+end
+G.aiResume = function(co, ...)
+	if os.getenv("MPFEVER_AIECALL") == "0" then return coroutine.resume(co, ...) end
+	local r = table.pack(pcall(coroutine.resume, co, ...))
+	local n = 0
+	while r[1] and r[2] and r[3] == "ai pcall" and type(r[4]) == "function" and coroutine.status(co) == "suspended" and n < 4096 do
+		n = n + 1
+		local pr = table.pack(pcall(r[4]))
+		r = table.pack(pcall(coroutine.resume, co, table.unpack(pr, 1, pr.n)))
+	end
+	if not r[1] then
+		G.aiEscAt = G.frames or 0
+		return false, "an error came out of the step: " .. tostring(r[2])
+	end
+	return r[2], r[3]
 end
 
 -- (0.6) The game options (mpfever_feat.lua, docs/FEATURES-0.6.md), the interface's side. The session's options come with the

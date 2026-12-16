@@ -30,7 +30,7 @@ def check(cond, name):
 
 
 common = open(os.path.join(CONTENT, "mpfever_common.lua"), encoding="utf-8").read()
-m = re.search(r"^function C\.cfgGuard\(.*?^end\n", common, re.S | re.M)
+m = re.search(r"^C\.cfgInFlight = .*?^function C\.cfgGuard\(.*?^end\n", common, re.S | re.M)
 check(m is not None, "C.cfgGuard found")
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
 L.execute('''

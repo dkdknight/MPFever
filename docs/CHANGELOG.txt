@@ -3,6 +3,26 @@ MPFever - Changelog
 
 0.9.10 - (in progress)
 
+  - FIX (#596, #618): with the computer companies' passenger trains on, an engine error during a company's step (a dry run that
+    failed, a bus stop it built) came out as « Value is not a string, but a thread », every few seconds, and the company's step
+    never ended. The step's engine calls are now made by the bridge out of its coroutine, and their errors reach the company
+    as refusals (MPFEVER_AIECALL=0: as before).
+  - FIX (#599): two builds of the same junction (a double slip switch's window) applied at the same step, after a
+    resynchronisation's save, crashed the host's game (AddComponent assertion): the second added the node's configuration
+    again. A configuration sent is now known as in flight until the engine applies it (MPFEVER_CFGFLIGHT=0: as before).
+  - FIX (#608): a bulldozer used on a station with signalled tracks while another player changed that station, in a pause,
+    crashed the game (GetComponentDataIndex assertion): the held build named segments the other player's build had replaced.
+    Such a build is now left out on every game, and its player is asked to make it again (MPFEVER_RESTALESKIP=0: as before).
+  - FIX (#610): with one company per player, a player whose game ran without MPFever's native module bought vehicles and made
+    lines with the host's company's money. A purchase or a new line paid by another company is now refused on every game
+    (MPFEVER_PLAYERARG=0: as before).
+  - FIX (#594): a host who opened the lobby, went back to the main menu and loaded the savegame from the game's own page left
+    the lobby open: players who joined waited for a start that never came. The lobby is now closed when the game starts, and
+    the players waiting in it get the game (MPFEVER_LOBBYSTALE=0: as before).
+  - FIX (#609): when the host closed each new connection at once, a player's MPFever reconnected without end (67 times in 5
+    minutes). The reconnections now keep the window of the first drop and stop after 12 such drops, telling the player to
+    join again (MPFEVER_RECONNECTWIN=0: as before).
+
 0.9.9 - 2026-12-09
 
   - AI: the computer companies' railways come within reach. In a soak of 7 years of game (Normal and Hard companies) not

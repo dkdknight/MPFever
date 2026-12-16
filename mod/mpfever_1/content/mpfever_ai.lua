@@ -116,6 +116,18 @@ function RL.inTime()
 	end
 end
 
+-- (0.9.10, #596) An engine call that may fail (makeProposalData), made from the bridge's coroutine: the game's error for it was
+-- read from the main Lua state, where the coroutine itself stands, and came out as « Value is not a string, but a thread »,
+-- past every pcall of the plan, again every few seconds (mda20, 2026-12-11: the plan never learnt its way was refused). Now the
+-- call is handed to the bridge (coroutine.yield("ai pcall", f)), which makes it out of the coroutine with pcall and resumes the
+-- plan with pcall's answer. Out of a coroutine: pcall, as before. MPFEVER_AIECALL=0: pcall inside the coroutine, as in 0.9.9
+RL.ecallOff = os.getenv("MPFEVER_AIECALL") == "0"
+function RL.ecall(f)
+	local co, main = coroutine.running()
+	if RL.ecallOff or co == nil or main or RL.sliceOn ~= true then return pcall(f) end
+	return coroutine.yield("ai pcall", f)
+end
+
 -- (0.8.7) A place where any long look gives the frame back after a slice of work, in the bridge's coroutine only (M.slicing on):
 -- the truck routes' searches (industries x industries x cargos, the towns' buildings) held the host's game 0.4 to 1.6 s at once
 -- (test n13pf of 2026-11-13, MPFEVER_AIPROF). No limit and no error here, the look goes on at the next frame; nothing out of the
@@ -1108,7 +1120,7 @@ local function findDepotPlace(E, co, p)
 			sp.constructionsToAdd = { ce }
 			-- (0.6, dev probes only: the dry run without the buildings gathered, see keepBuildings, a house in the way is a refusal)
 			local bits = keepBuildings() and withoutBuildings(CTX_DEPOT) or CTX_DEPOT
-			local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(sp, context(E, co.ent, bits)) end)
+			local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(sp, context(E, co.ent, bits)) end)
 			if okd and pd and #pd.errorState.messages == 0 and not pd.errorState.critical and not (keepBuildings() and buildingsHit(E, pd) > 0)
 				and not (terr and terr(m.x, m.y)) then
 				return sp, s, pd.costs
@@ -1193,7 +1205,7 @@ local function garagePlaces(E, co, p, maxD)
 				ce.playerEntity = co.ent
 				pcall(function() ce.name = "" end)
 				sp.constructionsToAdd = { ce }
-				local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(sp, context(E, co.ent, CTX_STOP)) end)
+				local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(sp, context(E, co.ent, CTX_STOP)) end)
 				-- (its entrance touches the street it joins: a collision with that segment only is no obstacle, the tool's build
 				-- replaces that segment)
 				local free = level and okd and pd and not pd.errorState.critical
@@ -3686,7 +3698,7 @@ local function connectIndustry(E, co, ind)
 		local pr = pairsList[i]
 		local okp, sp = pcall(roadProposal, E, co, pr.en.node, pr.en.p, pr.node, pr.q, pr.c)
 		if okp and sp then
-			local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
+			local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
 			local why = ""
 			if okd and pd then pcall(function() why = E.C.ser(E.C.marshal(pd.errorState.messages)) end) end
 			local free = okd and pd and #pd.errorState.messages == 0 and not pd.errorState.critical
@@ -4038,7 +4050,7 @@ function RL.dry(E, co, file, params, x, y, a)
 	sp.constructionsToAdd = { ce }
 	local bits = keepBuildings() and withoutBuildings(CTX_DEPOT) or CTX_DEPOT
 	local ctx = context(E, co.ent, bits)
-	local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
+	local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
 	if not (okd and pd) then return false, nil, nil, nil, "dry run failed: " .. tostring(pd), bits end
 	local why, cost = "", nil
 	pcall(function() why = E.C.ser(E.C.marshal(pd.errorState.messages)) .. RL.collides(E, pd) end)
@@ -4138,7 +4150,7 @@ function RL.dryDepot(E, co, back, gap, lat)
 	ssp.nodesToAdd = nodes
 	tsp.streetProposal = ssp
 	tsp.constructionsToAdd = sp.constructionsToAdd
-	local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(tsp, ctx) end)
+	local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(tsp, ctx) end)
 	if not (okd and pd) then return false, sp, ctx, cost, "dry run with its approach failed: " .. tostring(pd), bits, O end
 	local why2 = ""
 	pcall(function() why2 = E.C.ser(E.C.marshal(pd.errorState.messages)) end)
@@ -5139,7 +5151,7 @@ function RL.corridorIn(E, co, from, to, a, place)
 				end
 				ssp.nodesToAdd = nodes
 				sp.streetProposal = ssp
-				local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
+				local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
 				if okd and pd and #pd.errorState.messages == 0 and not pd.errorState.critical then return true end
 				why = w.what .. ": " .. (okd and pd and (E.C.ser(E.C.marshal(pd.errorState.messages)) .. RL.collides(E, pd)) or tostring(pd))
 			else
@@ -5174,7 +5186,7 @@ function RL.buildTrack(E, co, ea, eb, what)
 			elseif not sp then
 				why = tostring(refused)
 			else
-				local okd, pd = pcall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
+				local okd, pd = RL.ecall(function() return api.engine.util.proposal.makeProposalData(sp, ctx) end)
 				if not (okd and pd) then
 					why = "dry run failed: " .. tostring(pd)
 				else

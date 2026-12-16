@@ -26715,6 +26715,45 @@
       "ru": "Снимите игру с паузы, чтобы убрать объекты, построенные во время этой паузы: убранные на паузе, они приводят к вылету игры у других игроков.",
       "zh-CN": "请先恢复游戏，再拆除本次暂停期间建造的部分：在暂停时拆除会导致其他玩家的游戏崩溃。",
       "zh-TW": "請先恢復遊戲，再拆除本次暫停期間建造的部分：在暫停時拆除會導致其他玩家的遊戲當機。"
+    },
+    "The host's game started without the lobby's « Start » button: the lobby is closed, {0} player(s) waiting there get the game.": {
+      "de": "Das Spiel des Hosts wurde ohne die Schaltfläche « Starten » der Lobby gestartet: Die Lobby ist geschlossen, {0} dort wartende(r) Spieler erhält/erhalten das Spiel.",
+      "es": "La partida del anfitrión empezó sin el botón « Iniciar » de la sala: la sala se cierra y {0} jugador(es) que esperaban en ella reciben la partida.",
+      "it": "La partita dell'host è partita senza il pulsante « Avvia » della lobby: la lobby è chiusa, {0} giocatore/i in attesa ricevono la partita.",
+      "nl": "Het spel van de host is gestart zonder de knop « Starten » van de lobby: de lobby is gesloten, {0} wachtende speler(s) krijgen het spel.",
+      "pl": "Gra hosta wystartowała bez przycisku « Start » poczekalni: poczekalnia jest zamknięta, czekający w niej gracze ({0}) otrzymują grę.",
+      "pt-BR": "O jogo do anfitrião começou sem o botão « Iniciar » do lobby: o lobby foi fechado e {0} jogador(es) que esperavam nele recebem o jogo.",
+      "ru": "Игра хоста запущена без кнопки « Начать » в лобби: лобби закрыто, ожидающие в нём игроки ({0}) получают игру.",
+      "ja": "ホストのゲームがロビーの « 開始 » ボタンを使わずに始まりました：ロビーを閉じ、待っていた {0} 人のプレイヤーにゲームを送ります。",
+      "ko": "호스트의 게임이 로비의 « 시작 » 버튼 없이 시작되었습니다: 로비를 닫고, 기다리던 플레이어 {0}명이 게임을 받습니다.",
+      "zh-CN": "主机的游戏未通过大厅的 « 开始 » 按钮启动：大厅已关闭，在其中等待的 {0} 名玩家将收到游戏。",
+      "zh-TW": "主機的遊戲未透過大廳的 « 開始 » 按鈕啟動：大廳已關閉，在其中等待的 {0} 名玩家將收到遊戲。"
+    },
+    "[{0}] the host closes the connection right after each reconnection ({1} times in a row): reconnecting stopped. Please join the game again.": {
+      "de": "[{0}] Der Host schließt die Verbindung direkt nach jeder Wiederverbindung ({1}-mal hintereinander): Wiederverbinden beendet. Bitte tritt dem Spiel erneut bei.",
+      "es": "[{0}] el anfitrión cierra la conexión justo después de cada reconexión ({1} veces seguidas): se dejan de intentar reconexiones. Vuelve a unirte a la partida.",
+      "it": "[{0}] l'host chiude la connessione subito dopo ogni riconnessione ({1} volte di seguito): riconnessione interrotta. Unisciti di nuovo alla partita.",
+      "nl": "[{0}] de host sluit de verbinding direct na elke herverbinding ({1} keer achter elkaar): herverbinden gestopt. Neem opnieuw deel aan het spel.",
+      "pl": "[{0}] host zamyka połączenie zaraz po każdym ponownym połączeniu ({1} razy z rzędu): ponowne łączenie zatrzymane. Dołącz do gry jeszcze raz.",
+      "pt-BR": "[{0}] o anfitrião fecha a conexão logo após cada reconexão ({1} vezes seguidas): reconexão interrompida. Entre no jogo novamente.",
+      "ru": "[{0}] хост закрывает соединение сразу после каждого переподключения ({1} раз подряд): переподключение остановлено. Присоединитесь к игре снова.",
+      "ja": "[{0}] ホストが再接続のたびに直後に接続を閉じています（{1} 回連続）：再接続を停止しました。もう一度ゲームに参加してください。",
+      "ko": "[{0}] 호스트가 재연결할 때마다 바로 연결을 닫습니다({1}번 연속): 재연결을 중단했습니다. 게임에 다시 참가하세요.",
+      "zh-CN": "[{0}] 主机在每次重新连接后立即关闭连接（连续 {1} 次）：已停止重新连接。请重新加入游戏。",
+      "zh-TW": "[{0}] 主機在每次重新連線後立即關閉連線（連續 {1} 次）：已停止重新連線。請重新加入遊戲。"
+    },
+    "Connection to the host lost: the host closes it after each reconnection. Please join the game again.": {
+      "de": "Verbindung zum Host verloren: Der Host schließt sie nach jeder Wiederverbindung. Bitte tritt dem Spiel erneut bei.",
+      "es": "Conexión con el anfitrión perdida: el anfitrión la cierra tras cada reconexión. Vuelve a unirte a la partida.",
+      "it": "Connessione all'host persa: l'host la chiude dopo ogni riconnessione. Unisciti di nuovo alla partita.",
+      "nl": "Verbinding met de host verloren: de host sluit die na elke herverbinding. Neem opnieuw deel aan het spel.",
+      "pl": "Utracono połączenie z hostem: host zamyka je po każdym ponownym połączeniu. Dołącz do gry jeszcze raz.",
+      "pt-BR": "Conexão com o anfitrião perdida: o anfitrião a fecha após cada reconexão. Entre no jogo novamente.",
+      "ru": "Соединение с хостом потеряно: хост закрывает его после каждого переподключения. Присоединитесь к игре снова.",
+      "ja": "ホストとの接続が切れました：再接続のたびにホストが接続を閉じています。もう一度ゲームに参加してください。",
+      "ko": "호스트와의 연결이 끊어졌습니다: 재연결할 때마다 호스트가 연결을 닫습니다. 게임에 다시 참가하세요.",
+      "zh-CN": "与主机的连接已断开：主机在每次重新连接后都会关闭连接。请重新加入游戏。",
+      "zh-TW": "與主機的連線已中斷：主機在每次重新連線後都會關閉連線。請重新加入遊戲。"
     }
   }
 }

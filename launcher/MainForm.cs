@@ -4008,6 +4008,8 @@ namespace MPFever
             var waiting = new List<Msg>();
             // (0.7.4: 1 while a reconnection runs, see Closed)
             int reconnecting = 0;
+            // (0.9.10, #609: the reconnections' window, kept across quick drops, see ReconnectWindow)
+            var rwin = new ReconnectWindow();
             clientCancelled = false;
             leftSession = null;   // (a report describes this session now)
             // a reconnect thread of an earlier session must not wake up in this one (issue #13)
@@ -4334,12 +4336,22 @@ namespace MPFever
                         Log.W(F("[{0}] une reconnexion est déjà en cours", "[{0}] a reconnection is already under way", name));
                         return;
                     }
+                    var window = TimeSpan.FromMinutes(menuMode ? 5 : (SessionLink.Grace + 10) / 60);
+                    DateTime? until = ReconnectWindow.On ? rwin.OnDrop(DateTime.UtcNow, window) : DateTime.UtcNow + window;
+                    if (until == null)
+                    {
+                        Interlocked.Exchange(ref reconnecting, 0);
+                        Log.Warn(F("[{0}] l'hôte ferme la connexion juste après chaque reconnexion ({1} fois de suite) : reconnexion arrêtée. Rejoignez la partie à nouveau.",
+                            "[{0}] the host closes the connection right after each reconnection ({1} times in a row): reconnecting stopped. Please join the game again.", name, rwin.QuickDrops));
+                        if (!clientCancelled && gen == sessionGen) { menuPhase = "error"; menuText = T("Connexion à l'hôte perdue : l'hôte la ferme après chaque reconnexion. Rejoignez la partie à nouveau.", "Connection to the host lost: the host closes it after each reconnection. Please join the game again."); MenuStatus(); ClientStatus("gone", 0); }
+                        return;
+                    }
                     Interlocked.Increment(ref clientJoins);
                     new Thread(() =>
                     {
                         try
                         {
-                            var end = DateTime.UtcNow.AddMinutes(menuMode ? 5 : (SessionLink.Grace + 10) / 60);
+                            var end = until.Value;
                             for (int attempt = 1; DateTime.UtcNow < end && !clientCancelled && gen == sessionGen; attempt++)
                             {
                                 bool claim = CanResume();
@@ -4356,6 +4368,7 @@ namespace MPFever
                                     wire(c);
                                     c.Connect(Targets(), port, name, password, claim, false, TakeoverAllowed());
                                     if (!AddUnlessLeft(c)) return;
+                                    rwin.OnConnected(DateTime.UtcNow);
                                     Log.Ok(F("[{0}] reconnecté à l'hôte", "[{0}] reconnected to the host", name));
                                     if (!claim) { menuPhase = "connected"; menuText = T("Reconnecté. L'hôte renvoie sa partie...", "Reconnected. The host sends its game again..."); MenuStatus(); }
                                     return;
@@ -4904,6 +4917,9 @@ namespace MPFever
             }
         }
 
+        /// <summary>(0.9.10, #594) The session starts while the lobby is open and was never started (no « Start »): it is stale.</summary>
+        internal static bool LobbyStaleAtStart(bool lobbyOpen, bool lobbyStarting, string sw) => lobbyOpen && !lobbyStarting && sw != "0";
+
         void StartSession()
         {
             List<long> times; int n;
@@ -4916,6 +4932,19 @@ namespace MPFever
             if (times.Count > 1 && times.Max() - times.Min() > 10 * Step) { Log.Warn(T("Les jeux ne sont pas au même temps (", "The games are not at the same time (") + string.Join(", ", times) + T(") : chargez exactement la même sauvegarde partout.", "): load exactly the same savegame everywhere.")); return; }
             lock (sessionGate) { started = true; speed = 0; pauseAt = times.Count > 0 ? times.Min() : (long?)null; speedAt = null; }
             Log.W(F("=== Partie démarrée avec {0} jeu(x) au temps {1} : vérification initiale... ===", "=== Game started with {0} game(s) at time {1}: initial check... ===", n, times.FirstOrDefault()));
+            // (0.9.10, #594: roman, 2026-12-10, his lobby opened, then back to the main menu and his savegame loaded from the game's
+            // own page) The host's game started without the lobby's « Start »: the lobby stayed open, ronny joined it six times over
+            // 20 minutes and was told each time that the lobby's savegame would come at the start, which never came. The lobby is
+            // closed now, the session runs as one started from the main menu: the players already in it get the host's game, those
+            // who come later too. MPFEVER_LOBBYSTALE=0: the lobby stays open, as before
+            if (LobbyStaleAtStart(lobbyOpen, lobbyStarting, Environment.GetEnvironmentVariable("MPFEVER_LOBBYSTALE")))
+            {
+                lobbyOpen = false;
+                string[] waiting = relay?.PeerNames() ?? new string[0];
+                Log.W(F("La partie de l'hôte a démarré sans le bouton « Lancer » de la salle d'attente : la salle d'attente est fermée, {0} joueur(s) y attendant reçoivent la partie.",
+                    "The host's game started without the lobby's « Start » button: the lobby is closed, {0} player(s) waiting there get the game.", waiting.Length));
+                foreach (var w in waiting) SetJoinPending(w);
+            }
             BroadcastSession();
             // every game just loaded the same savegame: a part already different now is a local measure
             postResyncHashN = hashN + 1;
@@ -6893,5 +6922,30 @@ namespace MPFever
             if (pubListId != null) { var t = new Thread(PublicGameRemove) { IsBackground = true }; t.Start(); t.Join(2000); }
             base.OnFormClosed(e);
         }
+    }
+
+    /// <summary>(0.9.10, #609: Pascal, 2026-12-14 13:20) A player's reconnections to the host. The host closed each new connection
+    /// 0.45 s after it was made, and each drop started a new reconnection with a new 5-minute window: 67 drops in 5 minutes, and it
+    /// would have gone on for ever. A drop within Quick of a reconnection keeps the window of the first drop, and after MaxQuick such
+    /// drops in a row the player stops reconnecting and is told why. A connection that lived longer starts a new window.
+    /// MPFEVER_RECONNECTWIN=0: a new window at every drop, as before</summary>
+    internal sealed class ReconnectWindow
+    {
+        internal static readonly TimeSpan Quick = TimeSpan.FromSeconds(10);
+        internal const int MaxQuick = 12;
+        internal static bool On => Environment.GetEnvironmentVariable("MPFEVER_RECONNECTWIN") != "0";
+        DateTime? until;
+        DateTime connectedAt;
+        internal int QuickDrops { get; private set; }
+        /// <summary>At a drop: the end of the reconnections' window, or null when the player stops reconnecting.</summary>
+        internal DateTime? OnDrop(DateTime now, TimeSpan window)
+        {
+            bool quick = connectedAt != default(DateTime) && now - connectedAt < Quick;
+            if (quick) QuickDrops++; else { QuickDrops = 0; until = null; }
+            if (QuickDrops >= MaxQuick) return null;
+            if (until == null) until = now + window;
+            return until;
+        }
+        internal void OnConnected(DateTime now) { connectedAt = now; }
     }
 }

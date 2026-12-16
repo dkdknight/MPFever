@@ -1067,10 +1067,44 @@ end
 -- the build removes (a list, completed in place and returned); skip(node), if given: a node the build removes (left as it is);
 -- has(node), if given: this game's node has a configuration (default: the engine's BASE_NODE_CONFIG). Returns the list and the
 -- number of nodes put in. MPFEVER_CFGREPLACE=0: nothing changed, as before
+-- (0.9.10, #599) A node whose configuration a build already sent adds (the engine applies it at its next step) has one for
+-- the next build too: Samu's game, 2026-12-11, a resynchronisation's save, then two double slip switch builds of the same
+-- junction (a node window) pulled into one step by ORDER; both were made before the engine applied the first, neither saw a
+-- configuration, the second added one again: ecs::Engine::AddComponent assertion. Noted when such a build goes to the engine
+-- (C.cfgSent), forgotten at its answer (C.cfgAnswered) or after C.CFGFLIGHT_S s. MPFEVER_CFGFLIGHT=0: the engine's only, as before
+C.cfgInFlight = C.cfgInFlight or {}
+C.CFGFLIGHT_S = 20
+function C.cfgFlying(n)
+	if os.getenv("MPFEVER_CFGFLIGHT") == "0" then return false end
+	local f = C.cfgInFlight[n]
+	return f ~= nil and f.n > 0 and os.clock() - f.t < C.CFGFLIGHT_S
+end
+-- list: the configurations the build adds ({ entity = node, ... }, C.rebuiltCfgs.add); returns the nodes noted
+function C.cfgSent(list)
+	local nodes = {}
+	if os.getenv("MPFEVER_CFGFLIGHT") == "0" then return nodes end
+	for _, cf in ipairs(type(list) == "table" and list or {}) do
+		local e = type(cf) == "table" and cf.entity or nil
+		if type(e) == "number" and e >= 0 then
+			local f = C.cfgInFlight[e]
+			if not f or os.clock() - f.t >= C.CFGFLIGHT_S then f = { n = 0 } end
+			f.n, f.t = f.n + 1, os.clock()
+			C.cfgInFlight[e] = f
+			nodes[#nodes + 1] = e
+		end
+	end
+	return nodes
+end
+function C.cfgAnswered(nodes)
+	for _, e in ipairs(nodes or {}) do
+		local f = C.cfgInFlight[e]
+		if f then f.n = f.n - 1; if f.n <= 0 then C.cfgInFlight[e] = nil end end
+	end
+end
 function C.cfgGuard(add, remove, skip, has)
 	remove = remove or {}
 	if os.getenv("MPFEVER_CFGREPLACE") == "0" then return remove, 0 end
-	has = has or function(n) return api.engine.getComponent(n, api.type.ComponentType.BASE_NODE_CONFIG) ~= nil end
+	has = has or function(n) return C.cfgFlying(n) or api.engine.getComponent(n, api.type.ComponentType.BASE_NODE_CONFIG) ~= nil end
 	local inRemove, n = {}, 0
 	for _, r in ipairs(remove) do inRemove[r] = true end
 	for _, c in ipairs(add or {}) do
@@ -2474,6 +2508,9 @@ C.OWNER_ARGS = {
 	makeVehicleTryToDepartCmd = { 1 }, makeVehicleSetModifiersCmd = { 1 }, makeVehicleBuyCmd = { 2 },
 	makeLineUpdateCmd = { 1 }, makeLineDestroyCmd = { 1 }, makeEntitySetNameCmd = { 1 }, makeEntitySetColorCmd = { 1 },
 }
+
+-- (0.9.10, #610) Companies mode: the argument of a command that names the company that pays (see the bridge's executeAction)
+C.PLAYER_ARG = { makeVehicleBuyCmd = 1, makeLineCreateCmd = 3 }
 
 -- Companies mode: the smallest toll per stop of a station (the rules of the stations are read by mpfever_eco.lua's stationRule
 -- since 0.5.2: open by default, a toll or private by its company's rule or its own setting). C.shareFee is how 0.5.1 read them
