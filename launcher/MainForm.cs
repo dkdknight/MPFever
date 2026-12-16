@@ -278,6 +278,17 @@ namespace MPFever
         readonly Queue<double> hashCostRecent = new Queue<double>();
         readonly Dictionary<int, double> hashCostOf = new Dictionary<int, double>();
         volatile bool hashApart;
+        // (0.9.8) the host's « Check now » in its game's Hub: the next turn of the host's loop asks for a check, see OnMenuRequest
+        volatile bool checkNowAsked;
+
+        /// <summary>(0.9.8) The time an autotest scenario has to end: MPFEVER_SCENARIO_SECONDS when it is a number of seconds from
+        /// 10 to 86400, else the scenario's own default.</summary>
+        internal static int ScenarioSeconds(int fallback)
+        {
+            int s;
+            if (int.TryParse(Environment.GetEnvironmentVariable("MPFEVER_SCENARIO_SECONDS"), out s) && s >= 10 && s <= 86400) return s;
+            return fallback;
+        }
 
         /// <summary>(0.8.17) The interval between two checks: see HashMaxSeconds.</summary>
         internal static double HashInterval(IEnumerable<double> recentCosts, bool apart, string env)
@@ -2290,6 +2301,9 @@ namespace MPFever
                 };
                 // (0.6) the public games: the list's state, the arrivals waiting for the host, the ban list (PublicGames.cs)
                 try { PublicMenuState(ms); } catch (Exception e) { Log.W("public game: " + e.Message); }
+                // ((0.9.8) the addresses with a password kept, and the port an address without one gets, see JoinPasswords)
+                try { ms["pwsaved"] = JoinPasswords.SavedKeys(); ms["joinport"] = JoinPort(ConnCardOn, (int)portBox.Value).ToString(CultureInfo.InvariantCulture); }
+                catch (Exception e) { Log.W("join passwords: " + e.Message); }
                 menuGame.WriteMenuState(ms);
             }
             catch (Exception e) { Log.W("menu_state: " + e.Message); }
@@ -2471,6 +2485,14 @@ namespace MPFever
             if (server != null) { ServerMenuRequest(cmd); return; }
             // (0.6) the public games: the game's name, the host's answer to an arrival, kick, ban (PublicGames.cs)
             if (PublicMenuRequest(cmd, arg)) return;
+            // ((0.9.8) the password kept for an address forgotten, see JoinPasswords)
+            if (cmd == "forgetpw")
+            {
+                int fp = JoinPort(ConnCardOn, (int)portBox.Value);
+                if (JoinPasswords.Forget(arg ?? "", fp)) Log.Dim(F("Mot de passe oublié pour {0}.", "Password forgotten for {0}.", JoinPasswords.Key(arg ?? "", fp)));
+                MenuStatus();
+                return;
+            }
             // the name typed in the MPFever window is kept for next time and shown in the launcher window (the other
             // requests do not send one)
             if (cmd == "host" || cmd == "join")
@@ -2606,7 +2628,8 @@ namespace MPFever
                 menuGame.SetIdentity(name, "client");
                 menuPhase = "connecting"; menuText = F("Connexion à {0}...", "Connecting to {0}...", NetAddr.First(host, port)); MenuStatus();
                 // (option: the password of a dedicated server, typed in the MPFever window)
-                try { StartClient(name, host, port, false, menuGame, string.IsNullOrEmpty(option) ? null : option); }
+                // ((0.9.8) the field left empty: the password kept for this address, see JoinPasswords)
+                try { StartClient(name, host, port, false, menuGame, string.IsNullOrEmpty(option) ? JoinPasswords.Get(host, port) : option); }
                 catch (Exception e)
                 {
                     clients.Clear();
@@ -2699,6 +2722,16 @@ namespace MPFever
             else if (cmd == "invite")
             {
                 if (steamConnect != null) SteamCtl("invite", steamConnect);
+            }
+            else if (cmd == "checknow")
+            {
+                // ((0.9.8, after Dan1el-19's SwiftFever) the host, from its game's Hub: the games are compared at once, not at the next
+                // check (10 s to a minute away on a big world). Only while a session runs and no resynchronisation is under way)
+                if (hostGame != null && started && !resyncing && !detRunning)
+                {
+                    checkNowAsked = true;
+                    Log.Dim(T("Vérification des jeux demandée par l'hôte.", "The host asked for a check of the games."));
+                }
             }
             else if (cmd == "resync")
             {
@@ -3588,7 +3621,9 @@ namespace MPFever
                         AutoLine("scenario " + scenario + " by both games at once");
                         foreach (var r in new[] { "host", "client" })
                             HostSend(Msg.Make(scenario, hostName, "{[\"role\"]=\"" + r + "\",[\"offset\"]=" + (r == "host" ? 0 : 7) + "}"));
-                        WaitUntil(() => { lock (autoDone) return (autoDone.ContainsKey("host") && autoDone.ContainsKey("client")) || ClosedGames() != ""; }, 300);
+                        // (0.9.8) MPFEVER_SCENARIO_SECONDS: how long both games have to end the scenario (a scenario that leaves the games
+                        // open for a person to look at them, see tools\two_games.ps1); 300 s by default, as before
+                        WaitUntil(() => { lock (autoDone) return (autoDone.ContainsKey("host") && autoDone.ContainsKey("client")) || ClosedGames() != ""; }, ScenarioSeconds(300));
                         lock (autoDone) foreach (var r in new[] { "host", "client" }) AutoLine(r + " scenario: " + (autoDone.ContainsKey(r) ? autoDone[r] : "TIMEOUT"));
                         if (ClosedGames() != "") break;
                         Thread.Sleep(5000);
@@ -3597,7 +3632,7 @@ namespace MPFever
                     lock (autoDone) autoDone.Remove(role);
                     AutoLine("scenario " + scenario + " by " + role);
                     HostSend(Msg.Make(scenario, hostName, "{[\"role\"]=\"" + role + "\",[\"offset\"]=" + (role == "host" ? 0 : 7) + (role == "host" ? ",[\"ab\"]=true" : "") + "}"));
-                    bool done = WaitUntil(() => { lock (autoDone) return autoDone.ContainsKey(role) || ClosedGames() != ""; }, 180);
+                    bool done = WaitUntil(() => { lock (autoDone) return autoDone.ContainsKey(role) || ClosedGames() != ""; }, ScenarioSeconds(180));
                     lock (autoDone) AutoLine(role + " scenario: " + (autoDone.ContainsKey(role) ? autoDone[role] : "TIMEOUT"));
                     if (ClosedGames() != "") break;
                     Thread.Sleep(5000);
@@ -4106,6 +4141,10 @@ namespace MPFever
                 {
                     clientCancelled = true;
                     var text = DeniedText(d);
+																				// ((0.9.8) a password refused: the one kept for this address goes, but only when it is the one that was refused (a typo over a
+																				// kept password leaves the kept one: it was never tried), see JoinPasswords)
+																				if (d.TryGetValue("reason", out var why) && Convert.ToString(why, CultureInfo.InvariantCulture) == "password")
+																				try { var kept = JoinPasswords.Get(host, port); if (!string.IsNullOrEmpty(kept) && kept == password) JoinPasswords.Forget(host, port); } catch { }
                     deniedText = text;
                     Log.Err(text);
                     ClientStatus("denied", 0);
@@ -4255,6 +4294,8 @@ namespace MPFever
                             new Thread(() => { try { client.Dispose(); } catch { } }) { IsBackground = true }.Start();
                             return;
                         }
+                        // ((0.9.8) let in: the password that did it is kept for this address, see JoinPasswords)
+                        if (!string.IsNullOrEmpty(password)) { try { JoinPasswords.Remember(host, port, password); } catch (Exception e) { Log.W("join passwords: " + e.Message); } }
                         // the host's game half received before the connection dropped: kept if the host's MPFever is the same run
                         // (a host that restarted numbers its games from 1 again, issue #29), and the host is told what is
                         // missing, so that it sends only that instead of the whole game again (issue #60: a 51 MB game sent
@@ -5098,8 +5139,10 @@ namespace MPFever
                 bool allStopped; lock (clocks) allStopped = clocks.Count > 0 && clocks.Values.Select(c => c.T).Distinct().Count() == 1;
                 bool pausedWork = paused && actsRelayed != actsAtHash && pausedAt.HasValue && MaxClock() >= pausedAt.Value
                     && allStopped && Now - lastActRelayed > 5;
-                if (started && (!paused || pausedWork) && !detRunning && !resyncing && Now - lastHash > (paused ? HashEverySeconds : CurrentHashInterval()))
+                bool askedNow = checkNowAsked;
+                if (started && (!paused || pausedWork || askedNow) && !detRunning && !resyncing && (askedNow || Now - lastHash > (paused ? HashEverySeconds : CurrentHashInterval())))
                 {
+                    checkNowAsked = false;
                     lastHash = Now; actsAtHash = actsRelayed; RequestHash();
                 }
             }

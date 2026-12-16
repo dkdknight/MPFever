@@ -233,7 +233,7 @@ check("window: the autotest's request of the f_public tab taken", OPENED == "f_p
 ''')
 
     # ---- the bridge's autotest scenario (the real H.pubtest and H.wintabs)
-    bridge = read(os.path.join(CONTENT, "mpfever_bridge.script.lua"))
+    bridge = (read(os.path.join(CONTENT, "mpfever_bridge.script.lua")) + "\n" + read(os.path.join(CONTENT, "mpfever_autotest.lua")).replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
     wintabs_src = extract(bridge, r"^H\.wintabs = function\(from, p\)\n.*?^end\n", "H.wintabs")
     pubtest_src = extract(bridge, r"^H\.pubtest = function\(from, p\)\n.*?^end\n", "H.pubtest")
     L.execute(r'''

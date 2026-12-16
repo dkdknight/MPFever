@@ -92,7 +92,7 @@ L.execute("ERR = C.staleNodeConfig({ streetProposal = { nodeConfigsToAdd = { cfg
 check(L.eval("ERR") is None, "a piece that cannot be read: not refused")
 
 print("the bridge")
-bridge = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read().replace("\r\n", "\n")
+bridge = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n")).replace("\r\n", "\n")
 i = bridge.find("local function executeActionOnce(a, sendCommand, useCallback, bind, done)")
 body = bridge[i:bridge.find("\nexecuteAction = function", i)]
 a = body.find("local okm, missing = pcall(missingEntities")

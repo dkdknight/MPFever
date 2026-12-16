@@ -56,7 +56,7 @@ def main():
     i = ai.find("local function buildStop(")
     bs = ai[i:ai.find("\nend\n", i)]
     check("the computer companies' stops keep the look", "C.keepSegmentLook(cc, c, false)" in bs)
-    bridge = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read()
+    bridge = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
     i = bridge.find("H.dstop = function")
     ds = bridge[i:bridge.find("\nend\n", i)]
     check("the dstop scenario too (turned round with MPFEVER_DSTOPREVERSE)", "C.keepSegmentLook(cc, c, rev)" in ds)

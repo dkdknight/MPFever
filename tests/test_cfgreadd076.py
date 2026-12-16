@@ -112,7 +112,7 @@ d = body.find("ssp.nodeConfigsToAdd = C.nodeConfigs(put)")
 check(0 < a < b < c < d, "the other forms give them when they remove configurations (MPFEVER_CFGREADD=0: none, as before)")
 check(body.find("cfgKeep = keep") < b, "  after the list of the configurations removed here")
 
-bridge = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read()
+bridge = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
 k = bridge.find("H.cfgjunction = function(from, p)")
 sc = bridge[k:k + 3000]
 check(k > 0 and "api.engine.util.proposal.replaceSegment(s)" in sc and 'uiRequest("makeWorldBuildProposalCmd"' in sc

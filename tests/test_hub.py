@@ -512,7 +512,7 @@ check("every module's page draws in the Hub without its file", #bad == 0, table.
 
 # ---------------------------------------------------------------- the window scenario: the Hub's pages (the bridge's H.wintabs and
 # the window's U.pollTabReq / U.ackTabReq)
-BRIDGE = read("mpfever_bridge.script.lua")
+BRIDGE = (read("mpfever_bridge.script.lua") + "\n" + read("mpfever_autotest.lua").replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
 L.execute('PREFIX = ""')
 L.execute(extract(UI, r"^U\.pollTabReq = function\(\)\n.*?^end\n", "U.pollTabReq"))
 L.execute(extract(UI, r"^U\.ackTabReq = function\(shown, result, nRows, pages\)\n.*?^end\n", "U.ackTabReq"))

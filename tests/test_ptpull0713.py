@@ -39,6 +39,8 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 BRIDGE = os.path.join(HERE, "..", "mod", "mpfever_1", "content", "mpfever_bridge.script.lua")
 SRC = open(BRIDGE, encoding="utf-8").read().replace("\r\n", "\n")
+# the autotest scenarios live in their own file (a player's game never loads it)
+AUTOTEST = open(os.path.join(HERE, "..", "mod", "mpfever_1", "content", "mpfever_autotest.lua"), encoding="utf-8").read().replace("\r\n", "\n")
 fails = []
 
 
@@ -640,8 +642,8 @@ def case_source():
           "\t\t\tSIM.ptPull(st, param, gameTime())\n" in SIM_EVENTS)
     fin = grab(r"^local function autoFinish\(\)\n.*?^end\n", "autoFinish")
     check("the autotest scenario H.pauseorder (sale in the pause, the colours' witness, a road, the session resumed)",
-          "H.pauseorder = function(from, p)" in SRC and "if AUTO.chain then local f = AUTO.chain; AUTO.chain = nil; return f() end" in fin
-          and "kept vehicle's colour in the pause: " in SRC)
+          "H.pauseorder = function(from, p)" in AUTOTEST and "if AUTO.chain then local f = AUTO.chain; AUTO.chain = nil; return f() end" in fin
+          and "kept vehicle's colour in the pause: " in AUTOTEST)
     bad = re.findall(r"^local\s+(?:function\s+)?(\w*(?:[pP]ull|[lL]edger|pauseorder|epoch)\w*)", SRC, re.M)
     check("no new main-chunk local for it (the 200-local limit, see test_locals.py)", not bad, bad)
 

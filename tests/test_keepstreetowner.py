@@ -98,7 +98,7 @@ end
 
 
 def main():
-    src = open(BRIDGE, encoding="utf-8").read()
+    src = (open(BRIDGE, encoding="utf-8").read() + "\n" + open(BRIDGE.replace("mpfever_bridge.script.lua", "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
     m = re.search(r"^SIM\.keepStreetOwner = function\(phase, param\)\r?\n.*?^end\r?\n", src, re.S | re.M)
     f = re.search(r"^SIM\.keepStreetFlush = function\(\)\r?\n.*?^end\r?\n", src, re.S | re.M)
     if not m or not f:

@@ -89,6 +89,13 @@ MPFever - Changelog
     interface's thread: the other companies' players are added to its owner list for that one call, in a buffer that is never on the stack and put back as the call returns (or at the next call if
     the engine threw through it). What is built goes through the guard at the click and at every replay. A replay waits for a state that covers its stamp (10 s at most, then it is refused),
     and the builder's own game cancels a build it cannot judge yet. MPFEVER_NOBULLGRANT=1: off.
+  - CHANGE (tests): the autotest scenarios and the diagnostic probes (about 8,800 lines: the H.<scenario> handlers and their helpers) are in mod/mpfever_1/content/mpfever_autotest.lua,
+    which the bridge loads only for the message kinds it handles (G.AUTOTEST_KINDS), with the bridge's locals it uses handed over by name: a player's game never parses it, and a message
+    the bridge does not know never loads it. tests/test_autotestmodule098.py keeps the hand-over and the list of kinds right; tools/two_games.ps1 runs two games on one PC (docs/TESTING.md)
+    and stops only what it started, puts back what it changed in the game folder and in the package, and leaves the environment of its window as it was.
+  - NEW (launcher): a join password is kept for each server (mpfever_settings.txt, protected by Windows): the next join to that address uses it when the field is left empty, the Join tab says
+    so and has "Forget"; a refused password is forgotten only when it is the kept one (a typo over a kept password leaves it). MPFEVER_KEEPJOINPW=0: nothing kept. "Check now" in the host's Hub
+    compares the games at once. NetReader.ReadLine decodes a line that arrives whole in the receive buffer without a copy. The players' README.txt and INSTALL.txt are up to date.
 
 0.9.9 - 2026-12-09
 

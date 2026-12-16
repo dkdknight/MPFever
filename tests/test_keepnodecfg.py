@@ -87,7 +87,7 @@ F.execute('os.getenv = function(k) if k == "MPFEVER_STOPTLC" then return "1" end
 cmd, tried = F.eval('C.stopWithNodeConfigs({}, {}, { 58155 }, 44079, function(sp) return sp.streetProposal.nodeConfigsToAdd[1].comp.trafficLightConfig == FAKE_UD and "CMD" or nil end)')
 check(cmd == "CMD" and tried == "full OK", "MPFEVER_STOPTLC=1: the full form first, the engine's phases put as they are")
 
-bridge = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read()
+bridge = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
 i = bridge.find("H.dstop = function")
 ds = bridge[i:bridge.find("\nend\n", i)]
 check("C.stopWithNodeConfigs(sp, ssp, ncr, E," in ds and 'os.getenv("MPFEVER_KEEPNODECFG") ~= "0"' in ds and "stop left out" in ds, "the dstop scenario puts them back (a stop left out when no form is taken)")

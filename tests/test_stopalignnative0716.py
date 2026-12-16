@@ -38,7 +38,7 @@ def check(cond, name, got=""):
         fails.append(name)
 
 
-src = open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read().replace("\r\n", "\n")
+src = (open(os.path.join(CONTENT, "mpfever_bridge.script.lua"), encoding="utf-8").read() + "\n" + open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read().replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n")).replace("\r\n", "\n")
 i = src.index("G.stopTownDiff = function(a, pd)")
 fn = src[i:src.index("\nend\n", i) + 5]
 i2 = src.index("G.stopDryVerdict = function(sp, ctx)")

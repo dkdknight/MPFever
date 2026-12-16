@@ -42,7 +42,7 @@ def read(name):
     return open(os.path.join(CONTENT, name), encoding="utf-8").read().replace("\r\n", "\n")
 
 
-src = read("mpfever_bridge.script.lua")
+src = (read("mpfever_bridge.script.lua") + "\n" + read("mpfever_autotest.lua").replace("\nreturn scenarios\n", "\n").replace("\r\nreturn scenarios\r\n", "\r\n"))
 com = read("mpfever_common.lua")
 ui = read("mpfever_ui.script.lua")
 fails = []
