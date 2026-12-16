@@ -297,6 +297,7 @@ local function lineKey(env, line)
 	end)
 	return "L:" .. nameOf(line) .. "|" .. table.concat(parts, ";")
 end
+E.lineKey = lineKey
 
 local function depotKey(con)
 	local ok, k = pcall(function()
@@ -328,6 +329,8 @@ local function stationEntities(env, sg)
 	end)
 	return out
 end
+
+E.stationEntities = stationEntities
 
 local function depotsOf(env, ent)
 	local out = {}
@@ -978,10 +981,20 @@ function E.stationRule(reg, key, ownerCo)
 	return rule, fee, false
 end
 
+-- whether company co was given the use of a station, a depot or a warehouse (kind "station" | "depot" | "warehouse", its key) by the
+-- sharing system (mpfever_feat_share.lua copies the running grants with the right "u" into reg.useGrants); such an object is open and
+-- free for that company, whatever its rule
+function E.useGranted(reg, kind, key, co)
+	if type(reg) ~= "table" or type(reg.useGrants) ~= "table" or not key or not co then return false end
+	local g = reg.useGrants[tostring(kind) .. "|" .. tostring(key)]
+	return type(g) == "table" and g[tostring(co)] == true
+end
+
 -- what a stop of a vehicle of company lineCo at a station of company ownerCo costs: nil when nothing (its own company's
 -- station, a town's, an open one); a private one its line already stops at costs E.STOP_FEE_DEFAULT (see E.PRIVATE_FEE)
 function E.stopFee(reg, key, ownerCo, lineCo)
 	if not ownerCo or ownerCo == lineCo then return nil end
+	if E.useGranted(reg, "station", key, lineCo) or E.useGranted(reg, "warehouse", key, lineCo) then return nil end
 	local rule, fee = E.stationRule(reg, key, ownerCo)
 	if rule == "toll" then return fee end
 	if rule == "private" and E.PRIVATE_FEE then return E.STOP_FEE_DEFAULT end
@@ -1213,6 +1226,7 @@ end
 -- depot's company (its rule for the depots without a setting of their own, 0.5.2)
 function E.depotUse(reg, env, depot, co, ownerCo)
 	local con = E.depotCon(depot)
+	if E.useGranted(reg, "depot", depotKey(con), co) then return true, 0 end
 	local r = E.depotRule(reg, depotKey(con), ownerCo)
 	if r.rule == "open" then return true, 0 end
 	if r.rule == "toll" then return true, math.max(0, math.floor(tonumber(r.toll) or E.TOLL_DEFAULT)) end

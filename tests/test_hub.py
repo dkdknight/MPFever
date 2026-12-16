@@ -177,7 +177,7 @@ L.execute(TABS)
 L.execute(HUB)
 F = L.execute(read("mpfever_feat.lua"))
 L.globals().F = F
-for mid in ["journal", "stats", "market", "territory", "tenders", "perms", "trade", "stock", "public"]:
+for mid in ["journal", "stats", "market", "territory", "tenders", "perms", "trade", "share", "stock", "public"]:
     L.globals()["SRC_" + mid] = read(f"mpfever_feat_{mid}.lua")
 L.execute(r'''
 F.loader = function(id) local s = _G["SRC_" .. id] if s then return assert(load(s, "=" .. id))() end return nil end
@@ -216,7 +216,7 @@ m = menuText({ mode = "separate", opts = "", players = {} })
 check("menu, with computer companies: the AI page in Competition", m == "game:session,chat,game,settings company:company,rules competition:ai", m)
 m = menuText({ mode = "separate", opts = allOn("separate"), players = {} })
 check("menu, every option on: every page in its group, in order",
-  m == "game:session,chat,game,f_public,settings company:company,rules,f_team,f_trade,f_stock competition:f_stats,f_market,f_tenders,f_territory,f_journal,ai", m)
+  m == "game:session,chat,game,f_public,settings company:company,rules,f_team,f_trade,f_share,f_stock competition:f_stats,f_market,f_tenders,f_territory,f_journal,ai", m)
 U.eco = nil
 m = menuText({ mode = "shared", opts = allOn("shared"), players = {} })
 check("menu, co-op, every co-op option on: the team under My company (the company of everybody), no Company page",

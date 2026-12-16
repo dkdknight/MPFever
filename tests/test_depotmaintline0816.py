@@ -34,8 +34,8 @@ check(m is not None, "U.depotMaintOthers found")
 check("ents = ents, owner = owner }" in src, "U.depotInfo gives the depot's entities and owner")
 check("depotEnts = depot and depot.ents or nil, depotOwner = depot and depot.owner or nil," in src, "  passed to the window")
 check('os.getenv("MPFEVER_DEPOTMAINTLINE") ~= "0"' in src, "MPFEVER_DEPOTMAINTLINE=0: not shown")
-check('"Maintains %d vehicle(s) of other companies."' in src and "if type(mn) == \"number\" and mn > 0 then" in src, "the line, only when some are maintained")
-for k in ("Maintains %d vehicle(s) of other companies.", "Open, a toll of %s per vehicle bought here and per month for each vehicle maintained here"):
+check('"Maintains %s vehicle(s) of other companies."' in src and "if type(mn) == \"number\" and mn > 0 then" in src, "the line, only when some are maintained")
+for k in ("Maintains %s vehicle(s) of other companies.", "Open, a toll of %s per vehicle bought here and per month for each vehicle maintained here"):
     check(k in src and k in lang and len(lang[k]) == 11, "translated in 11 languages: " + k[:40])
 if m:
     L = lupa.LuaRuntime(unpack_returned_tuples=True)

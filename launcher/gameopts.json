@@ -609,6 +609,20 @@
   },
   {
    "desc": [
+    "Le chef d'une entreprise peut donner à une autre, gratuitement ou contre un loyer, le droit d'utiliser, de gérer ou de démolir une ligne, une gare, un dépôt ou un entrepôt. Sans droit donné, rien de ce qui appartient à une autre entreprise ne se touche.",
+    "A company's chief can give another company, free or for a rent, the right to use, manage or demolish a line, a station, a depot or a warehouse. Without a grant, nothing that belongs to another company can be touched."
+   ],
+   "id": "grants",
+   "modes": "separate",
+   "module": "share",
+   "params": {},
+   "title": [
+    "Droits entre entreprises",
+    "Rights between companies"
+   ]
+  },
+  {
+   "desc": [
     "Chaque entreprise a 10 actions, cotées chaque mois à sa valeur ; l'argent d'un achat va à l'entreprise. Au-delà de 50 %, on rachète toute l'entreprise.",
     "Every company has 10 shares, priced every month at its value; the money of a purchase goes to the company. Beyond 50 %, you take the whole company over."
    ],
