@@ -42,6 +42,16 @@ check("*(i32*)(self + 0x118) = -1;" in gb and "if (id < 0) return;" in gb and "g
 check("InstallModuleBuilderGuard();" in nat, "installed at the module's start")
 
 exe = os.path.join(ROOT, "..", "TransportFever3.exe")
+# (0.9.11) the game on this PC may be build 40464 (clang, 2026-12-17), whose code is not that of the signatures checked here:
+# those checks run on a 40425/40444 executable only (MPFEVER_EXE=<path> names one; test_build40464_0911.py checks 40464)
+exe = os.environ.get("MPFEVER_EXE") or exe
+if os.path.isfile(exe):
+    import struct as _st
+    with open(exe, "rb") as _f:
+        _h = _f.read(4096)
+    if _st.unpack_from("<I", _h, _st.unpack_from("<I", _h, 0x3c)[0] + 8)[0] == 0x6b226566:
+        print("(the game here is build 40464, made with clang: its code is not checked by this test)")
+        exe = exe + ".not-40444"
 if not os.path.isfile(exe):
     print("the game's exe is not next to the repository: the signature part skipped")
 else:
