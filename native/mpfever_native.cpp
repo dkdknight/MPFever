@@ -6779,6 +6779,389 @@ static void InstallToolCompany()
     LogLine(b);
 }
 
+// ================================================================ (0.9.11) build 40464 (clang): the separate companies' interface
+// fixes found again (group A2: the tools' company, the money check, the line viewers, the shared station icons, the stop tool's
+// snap, the open tracks, the bulldozer's grants, the module builder's guard). Every place was mapped from build 40444 (GOG copy,
+// where the 40425 signatures still match): the tools by the RTTI of their classes (slot 5 of each vtable is Step, as on 40444) and
+// their constructors (the vtable's store, then the same fields stored in the same order), the others by their assert texts and
+// source paths, their callers and the call graph. The classes' base grew by 0x40 bytes (the tools' fields moved by 0x40; the
+// bulldozer got one more field before its player, the module builder's construction moved to +0x4b0). Clang inlined several of the
+// functions hooked on 40425/40444 (the money check, IsOwnedByOtherPlayer, HasComponent, the snap wrapper): the fix is then made at
+// each inlined copy, or at the copy that is still a function (said where). Each place is compared byte for byte with 40464's
+// before it is touched; a place with other bytes is left as the game has it, and logged.
+static bool At464(u32 rva, const u8* b, int n)
+{
+    const u8* p = (const u8*)(g_base + rva);
+    return Readable(p, (u64)n) && memcmp(p, b, n) == 0;
+}
+// (a vtable is in .rdata: its slots hold the image's absolute addresses)
+static bool Slot464(u32 vt, int slot, u32 fn)
+{
+    const u64* p = (const u64*)(g_base + vt + 8u * (u32)slot);
+    return Readable(p, 8) && *p == (u64)(g_base + fn);
+}
+static bool Calls464(u32 rva, u32 fn)
+{
+    const u8* p = (const u8*)(g_base + rva);
+    return Readable(p, 5) && p[0] == 0xE8 && (u64)(p + 5 + *(const i32*)(p + 1)) == (u64)(g_base + fn);
+}
+
+// A splice whose stolen instructions end in a conditional jump (a rel32 in the game, made again from the stub, which is near the
+// game's code): registers saved, fn, registers back, the plain stolen instructions, "jcc target", "jmp back" (as Splice otherwise)
+static bool SpliceJcc464(u8*& mem, u32 rva, int plain, u8 cc, u32 target, int patchLen, SpliceFn fn)
+{
+    u8* site = (u8*)(g_base + rva);
+    if (patchLen < 5 || patchLen > 16) return false;
+    Asm a{ mem };
+    a.b(0x9C);                                                     // pushfq
+    { const u8 t_[] = { 0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 }; a.bn(t_, (int)sizeof(t_)); }
+    { const u8 t_[] = { 0x48, 0x89, 0xE1, 0x48, 0x89, 0xE3, 0x48, 0x83, 0xE4, 0xF0, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00 }; a.bn(t_, (int)sizeof(t_)); }
+    for (int x = 0; x < 6; x++) { const u8 t_[] = { 0xF3, 0x0F, 0x7F, (u8)(0x44 | (x << 3)), 0x24, (u8)(0x20 + 16 * x) }; a.bn(t_, 6); }
+    a.b(0x48); a.b(0xB8); a.imm64((u64)fn);                        // mov rax,fn
+    a.b(0xFF); a.b(0xD0);                                          // call rax
+    for (int x = 0; x < 6; x++) { const u8 t_[] = { 0xF3, 0x0F, 0x6F, (u8)(0x44 | (x << 3)), 0x24, (u8)(0x20 + 16 * x) }; a.bn(t_, 6); }
+    { const u8 t_[] = { 0x48, 0x89, 0xDC, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5D, 0x5B, 0x5A, 0x59, 0x58, 0x9D }; a.bn(t_, (int)sizeof(t_)); }
+    a.bn(site, plain);                                             // the plain stolen instructions
+    u8* stub = mem;                                                // (mem still holds the stub's start)
+    u8* jt = a.jcc32(cc);                                          // jcc target
+    u8* jb = a.jmp32();                                            // jmp back
+    i64 d1 = (i64)(g_base + target) - (i64)jt, d2 = (i64)(site + patchLen) - (i64)jb, d3 = (i64)stub - (i64)(site + 5);
+    const i64 lim = 0x7FFF0000;
+    if (d1 > lim || d1 < -lim || d2 > lim || d2 < -lim || d3 > lim || d3 < -lim) return false;
+    Asm::at(jt, (u8*)(g_base + target));
+    Asm::at(jb, site + patchLen);
+    mem = (u8*)(((u64)a.p + 15) & ~15ull);
+    DWORD old;
+    if (!VirtualProtect(site, patchLen, PAGE_EXECUTE_READWRITE, &old)) return false;
+    u8 patch[16];
+    patch[0] = 0xE9; *(i32*)(patch + 1) = (i32)(stub - (site + 5));
+    for (int k = 5; k < patchLen; k++) patch[k] = 0x90;
+    memcpy(site, patch, patchLen);
+    VirtualProtect(site, patchLen, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, patchLen);
+    return true;
+}
+
+// ---- the tools' company on 40464 (see InstallToolCompany): the same splice at the start of each tool's Step (rcx = the tool),
+// stealing "push rbp; push r15; push r14" (55 41 57 41 56). The fields, from each constructor's stores (40444 -> 40464):
+// StreetBuilder 0xc0 -> 0x100, TrackModifier 0xa0 -> 0xe0, ConstructionBuilder 0xa0 -> 0xe0, StreetTerminalBuilder 0xa0 -> 0xe0,
+// ModuleBuilder 0xa8 -> 0xe8; Bulldozer: its player 0x28 -> 0x30 (its constructor takes one more argument, stored at 0x28), its
+// owner list 0xa8 -> 0xb0 (handed to its pick, see BullPickDetour), its BulldozerFilter 0xc0 -> 0xc8 (the filter's list stays at
+// +0x10, its vtable 0x5e8b128).
+static void ToolStreetBuilder464(SavedRegs* r) { ToolField(r->rcx, 0x100); }
+static void ToolTrackModifier464(SavedRegs* r) { ToolField(r->rcx, 0xe0); }
+static void ToolConstructionBuilder464(SavedRegs* r) { ToolField(r->rcx, 0xe0); }
+static void ToolStreetTerminalBuilder464(SavedRegs* r) { ToolField(r->rcx, 0xe0); }
+static void ToolModuleBuilder464(SavedRegs* r) { ToolField(r->rcx, 0xe8); }
+static void ToolBulldozer464(SavedRegs* r)
+{
+    u64 self = r->rcx;
+    ToolField(self, 0x30);                 // its own player: the proposals it makes
+    ToolList(self + 0xb0);                 // its owner list: every query it makes
+    if (!Readable((void*)(self + 0xc8), 8)) return;
+    u64 f = *(u64*)(self + 0xc8);          // its BulldozerFilter, when the vtable is the one its constructor puts
+    if (g_bullVtable && f && Readable((void*)f, 0x28) && *(u64*)f == g_base + g_bullVtable) ToolList(f + 0x10);
+}
+
+static void InstallToolCompany464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOTOOLCO", 0, 0) > 0) { Buf b; b.str("tools' company: off (MPFEVER_NOTOOLCO)"); LogLine(b); return; }
+    // (MPFEVER_BULLVT=0 meant "the bulldozer's step by its signature only"; there is no such signature on 40464: bulldozer off)
+    bool bullVt = true;
+    { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_BULLVT", v, 3) == 1 && v[0] == '0') bullVt = false; }
+    u8* mem = AllocNear(0x1000);
+    if (!mem) { Buf b; b.str("tools' company: OFF on 40464 (no memory near the game's code)"); LogLine(b); return; }
+    // each Step's first instructions: the pushes, then its frame ("mov eax,size" before __chkstk, or "sub rsp,size")
+    static const u8 hSB[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0xB8, 0xD8, 0x26, 0x00, 0x00 };
+    static const u8 hTM[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0xB8, 0x08, 0x1F, 0x00, 0x00 };
+    static const u8 hCB[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0xB8, 0xF8, 0x30, 0x00, 0x00 };
+    static const u8 hST[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0xB8, 0x58, 0x11, 0x00, 0x00 };
+    static const u8 hMB[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xF8, 0x0C, 0x00, 0x00 };
+    static const u8 hBD[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xF8, 0x0D, 0x00, 0x00 };
+    // each constructor's store of the player: mov [r15+100h],r9d / mov [r14+0E0h],ecx / mov [r15+0E0h],edx / mov [r15+0E0h],r8d /
+    // mov [r12+0E8h],r8d / mov [r13+30h],r12d
+    static const u8 sSB[] = { 0x45, 0x89, 0x8F, 0x00, 0x01, 0x00, 0x00 };
+    static const u8 sTM[] = { 0x41, 0x89, 0x8E, 0xE0, 0x00, 0x00, 0x00 };
+    static const u8 sCB[] = { 0x41, 0x89, 0x97, 0xE0, 0x00, 0x00, 0x00 };
+    static const u8 sST[] = { 0x45, 0x89, 0x87, 0xE0, 0x00, 0x00, 0x00 };
+    static const u8 sMB[] = { 0x45, 0x89, 0x84, 0x24, 0xE8, 0x00, 0x00, 0x00 };
+    static const u8 sBD[] = { 0x45, 0x89, 0x65, 0x30 };
+    struct Tool { const char* name; u32 vt, step; const u8* head; int headLen; u32 store; const u8* st; int stLen; SpliceFn fn; };
+    static const Tool tools[] = {
+        { "street and track builder", 0x5e95b08, 0x77b820, hSB, (int)sizeof(hSB), 0x774e6f, sSB, (int)sizeof(sSB), ToolStreetBuilder464 },
+        { "track modifiers", 0x5e9af48, 0x7e4b20, hTM, (int)sizeof(hTM), 0x7e1877, sTM, (int)sizeof(sTM), ToolTrackModifier464 },
+        { "construction builder", 0x5e8e128, 0x6eb3c0, hCB, (int)sizeof(hCB), 0x6e1617, sCB, (int)sizeof(sCB), ToolConstructionBuilder464 },
+        { "stop, signal and waypoint builder", 0x5e97a68, 0x7c23b0, hST, (int)sizeof(hST), 0x7bd5bd, sST, (int)sizeof(sST), ToolStreetTerminalBuilder464 },
+        { "module builder", 0x5e91e38, 0x73eb50, hMB, (int)sizeof(hMB), 0x73c9cb, sMB, (int)sizeof(sMB), ToolModuleBuilder464 },
+        { "bulldozer", 0x5e8ab78, 0x664cc0, hBD, (int)sizeof(hBD), 0x661aa8, sBD, (int)sizeof(sBD), ToolBulldozer464 },
+    };
+    // the bulldozer's constructor: "lea rax,[BulldozerFilter vtable]; mov [r15],rax; mov rax,[rbp+258h]; mov [r15+8],rax; (its
+    // list zeroed) vmovups [r15+10h],xmm6; vmovups [r15+1Ah],xmm6; mov [rbx+0C8h],r15", and its owner list "lea rax,[r13+0B0h]"
+    static const u8 bFilt[] = { 0x48, 0x8D, 0x05, 0xBB, 0x93, 0x82, 0x05, 0x49, 0x89, 0x07, 0x48, 0x8B, 0x85, 0x58, 0x02, 0x00, 0x00, 0x49, 0x89, 0x47,
+                                0x08, 0xC4, 0xC1, 0x78, 0x11, 0x77, 0x10, 0xC4, 0xC1, 0x78, 0x11, 0x77, 0x1A, 0x4C, 0x89, 0xBB, 0xC8, 0x00, 0x00, 0x00 };
+    static const u8 bOwner[] = { 0x49, 0x8D, 0x85, 0xB0, 0x00, 0x00, 0x00 };
+    bool filt = At464(0x661d66, bFilt, (int)sizeof(bFilt)) && At464(0x661b03, bOwner, (int)sizeof(bOwner));
+    if (filt) g_bullVtable = 0x5e8b128;
+    Buf b; b.str("tools' company (from TPF3-MP, 40464):");
+    const int nT = (int)(sizeof(tools) / sizeof(tools[0]));
+    for (int i = 0; i < nT; i++) {
+        const Tool& t = tools[i];
+        bool ok = Slot464(t.vt, 5, t.step) && At464(t.step, t.head, t.headLen) && At464(t.store, t.st, t.stLen)
+            && !(i == 5 && (!filt || !bullVt)) && Splice(mem, t.step, 5, t.fn);
+        b.str(" ").str(t.name).str(ok ? " on" : " OFF").str(i + 1 < nT ? "," : "");
+    }
+    if (!bullVt) b.str(" (bulldozer: MPFEVER_BULLVT=0)");
+    LogLine(b);
+}
+
+// ---- the shared stations' icons on 40464 (see InstallHudShare). HudIconManager's octree traversal (its lambda at 0x947450, called
+// by the traversal's binder and by PreparePreemptiveOctreeTraversalFn) now reads the local player into esi ("mov rax,[rbx]; mov
+// esi,[rax+10h]" at 0x9479d0), the entity is r12 ("movsxd r12,[rbp+38h]"), and both ways to the owner comparison end at 0x947ab8
+// with rax = the entity's PlayerOwned: "cmp [rax],esi; je keep (0x947540); jmp skip". For an entity of a shared station, esi takes
+// the owner (esi is loaded again before its next use). The comparison and its je are moved to the stub (SpliceJcc464).
+static void HudShareSplice464(SavedRegs* r)
+{
+    long cur = g_hudShareCur;
+    long n = g_hudShareN[cur];
+    if (n <= 0 || !r->rax) return;
+    i32 o = *(const i32*)r->rax;
+    if (o == (i32)r->rsi || o < 0) return;
+    i32 e = (i32)r->r12;
+    const i32* a = g_hudShare[cur];
+    long lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        long mid = (lo + hi) >> 1;
+        if (a[mid] == e) { r->rsi = (u64)(u32)o; _InterlockedIncrement(&g_hudShareLet); return; }
+        if (a[mid] < e) lo = mid + 1; else hi = mid - 1;
+    }
+}
+
+static void InstallHudShare464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOHUDSHARE", 0, 0) > 0) { Buf b; b.str("shared stations on the map: off (MPFEVER_NOHUDSHARE)"); LogLine(b); return; }
+    // "mov rax,rdx; test rax,rax; je keep; cmp [rax],esi; je keep; jmp skip", the player's and the entity's loads
+    static const u8 cmp[] = { 0x48, 0x89, 0xD0, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0x88, 0xFA, 0xFF, 0xFF, 0x39, 0x30, 0x0F, 0x84, 0x80, 0xFA, 0xFF, 0xFF, 0xE9, 0x9C, 0xFA, 0xFF, 0xFF };
+    static const u8 pl[] = { 0x48, 0x8B, 0x03, 0x8B, 0x70, 0x10, 0x48, 0x8B, 0x10, 0x48, 0x8B, 0x48, 0x08, 0x44, 0x8B, 0xBA, 0x78, 0x08, 0x00, 0x00 };
+    static const u8 ent[] = { 0x4C, 0x63, 0x65, 0x38 };
+    bool shape = At464(0x947aac, cmp, (int)sizeof(cmp)) && At464(0x9479d0, pl, (int)sizeof(pl)) && At464(0x94778c, ent, (int)sizeof(ent));
+    u8* mem = shape ? AllocNear(0x200) : 0;
+    bool ok = mem && SpliceJcc464(mem, 0x947ab8, 2, 0x84, 0x947540, 8, HudShareSplice464);
+    Buf b; b.str("shared stations on the map: ").str(ok ? "icon filter hooked at 947ab8 (40464)" : (shape ? "OFF on 40464 (not spliced)" : "OFF on 40464 (the icon filter has other bytes)"));
+    LogLine(b);
+}
+
+// ---- the stop tool on another company's road, 40464 (see InstallStopSnap). The snap wrapper is inline in the stop tool's helper
+// 0x7bf850 (callers: its Step and its click), which calls CreateFindSnapPointRoadEarlyAbortContext (0x8666a0) itself; the tool's
+// player (its 7th argument, r13d) is the 14th argument there ("mov [rsp+68h],r13d" at 0x7bf94a), handed on as MyFindSnapPointNew's
+// owner filter ([rbp+578h], -1: none). The splice is at "mov [rsp+50h],rax" (0x7bf959, between that store and the call): the
+// argument becomes -1, r13 and the tool's own copy keep its player.
+static void StopSnapAnyOwner464(SavedRegs* r)
+{
+    if (g_nOthers <= 0 && !(g_canon && g_localPlayer && g_canon != g_localPlayer)) return;
+    i32* player = (i32*)(OrigRsp(r) + 0x68);
+    if (*player >= 0) { *player = -1; _InterlockedIncrement(&g_stopSnapLet); }
+}
+static void InstallStopSnap464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOSTOPSNAP", 0, 0) > 0) { Buf b; b.str("stops on other companies' roads: off (MPFEVER_NOSTOPSNAP)"); LogLine(b); return; }
+    // "mov [rsp+68h],r13d; vxorps xmm0,xmm0,xmm0; vmovups [rsp+58h],xmm0; mov [rsp+50h],rax", the player's load
+    // "mov r13d,[rbp+1660h]" and the call of CreateFindSnapPointRoadEarlyAbortContext
+    static const u8 site[] = { 0x44, 0x89, 0x6C, 0x24, 0x68, 0xC5, 0xF8, 0x57, 0xC0, 0xC5, 0xF8, 0x11, 0x44, 0x24, 0x58, 0x48, 0x89, 0x44, 0x24, 0x50 };
+    static const u8 pl[] = { 0x44, 0x8B, 0xAD, 0x60, 0x16, 0x00, 0x00 };
+    bool shape = At464(0x7bf94a, site, (int)sizeof(site)) && At464(0x7bf8a3, pl, (int)sizeof(pl)) && Calls464(0x7bf98a, 0x8666a0);
+    u8* mem = shape ? AllocNear(0x200) : 0;
+    bool ok = mem && Splice(mem, 0x7bf959, 5, StopSnapAnyOwner464);
+    Buf b; b.str("stops on other companies' roads: ").str(ok ? "the stop tool's snap hooked at 7bf959 (40464)" : "OFF on 40464 (the stop tool's snap call has other bytes)");
+    LogLine(b);
+}
+
+// ---- the open tracks on 40464 (see IsOwnedDetour). IsOwnedByOtherPlayer is inline at five of its six 40444 callers' places, and
+// its one copy left (0x872e10) has a RIP-relative load in its first 14 bytes: the comparison "owner == player" is spliced at each
+// of the six places instead. For an entity of open_net.txt, on the interface's thread, rax (the entity's PlayerOwned) is pointed at
+// a copy of the player the comparison reads, so the entity counts as the player's own (rax is not read again after it):
+//   A 0x86861a, B 0x869614 MyFindSnapPointNew (the player [rbp+578h]; the entity r12d, [rbp+3E8h])
+//   C 0x86d1e9 the edge snap 0x86ce80 (the player [rbp+288h], the entity ebx)
+//   D 0x86e537 MyFindNodeSnapPoint (the player [rbp+1D8h], the entity r12d)
+//   E 0x884466 0x884340 (40444's 0x6116c0: a segment's nodes, the player [rsp+2Ch], the entity r13d)
+//   F 0x872eae IsOwnedByOtherPlayer itself, "cmp [rax],ebp; setne al" (the player ebp, the entity edi)
+static i32 g_openSame464 = 0;
+static void OpenLet464(SavedRegs* r, i32 entity, i32 player)
+{
+    if (!(g_mainTid && (long)GetCurrentThreadId() == g_mainTid && g_openNetN[g_openNetCur] > 0 && InOpenNet(entity))) return;
+    g_openSame464 = player;
+    r->rax = (u64)&g_openSame464;
+    _InterlockedIncrement(&g_openLet);
+}
+static void OpenNetA464(SavedRegs* r) { OpenLet464(r, (i32)r->r12, *(const i32*)(r->rbp + 0x578)); }
+static void OpenNetB464(SavedRegs* r) { OpenLet464(r, *(const i32*)(r->rbp + 0x3e8), *(const i32*)(r->rbp + 0x578)); }
+static void OpenNetC464(SavedRegs* r) { OpenLet464(r, (i32)r->rbx, *(const i32*)(r->rbp + 0x288)); }
+static void OpenNetD464(SavedRegs* r) { OpenLet464(r, (i32)r->r12, *(const i32*)(r->rbp + 0x1d8)); }
+static void OpenNetE464(SavedRegs* r) { OpenLet464(r, (i32)r->r13, *(const i32*)(OrigRsp(r) + 0x2c)); }
+static void OpenNetF464(SavedRegs* r) { OpenLet464(r, (i32)r->rdi, (i32)r->rbp); }
+
+static void InstallOpenNet464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOOPENNET", 0, 0) > 0) { Buf b; b.str("open tracks: off (MPFEVER_NOOPENNET)"); LogLine(b); return; }
+    // the comparison and the instruction after it; the load of the entity given to GetComponentDataIndex before it
+    static const u8 cA[] = { 0x8B, 0x8D, 0x78, 0x05, 0x00, 0x00, 0x39, 0x08, 0x0F, 0x85, 0x16, 0xFE, 0xFF, 0xFF };
+    static const u8 cB[] = { 0x8B, 0x8D, 0x78, 0x05, 0x00, 0x00, 0x39, 0x08, 0x74, 0x17 };
+    static const u8 cC[] = { 0x8B, 0x8D, 0x88, 0x02, 0x00, 0x00, 0x39, 0x08, 0x0F, 0x85, 0x09, 0xFF, 0xFF, 0xFF };
+    static const u8 cD[] = { 0x8B, 0x8D, 0xD8, 0x01, 0x00, 0x00, 0x39, 0x08, 0x0F, 0x95, 0xC0 };
+    static const u8 cE[] = { 0x8B, 0x4C, 0x24, 0x2C, 0x39, 0x08, 0x75, 0x59 };
+    static const u8 cF[] = { 0x39, 0x28, 0x0F, 0x95, 0xC0, 0xEB, 0x23 };
+    static const u8 eA[] = { 0x44, 0x89, 0xE2 };                                   // mov edx,r12d
+    static const u8 eB[] = { 0x48, 0x8B, 0x95, 0xE8, 0x03, 0x00, 0x00 };           // mov rdx,[rbp+3E8h]
+    static const u8 eC[] = { 0x89, 0xDA };                                         // mov edx,ebx
+    static const u8 eD[] = { 0x44, 0x89, 0xE2 };                                   // mov edx,r12d
+    static const u8 eE[] = { 0x44, 0x89, 0xEA };                                   // mov edx,r13d
+    static const u8 eF[] = { 0x89, 0xFA };                                         // mov edx,edi
+    struct Site { u32 at; const u8* c; int cn; int steal; u32 entAt; const u8* e; int en; SpliceFn fn; };
+    static const Site sites[] = {
+        { 0x86861a, cA, (int)sizeof(cA), 8, 0x8685c7, eA, (int)sizeof(eA), OpenNetA464 },
+        { 0x869614, cB, (int)sizeof(cB), 8, 0x8695c2, eB, (int)sizeof(eB), OpenNetB464 },
+        { 0x86d1e9, cC, (int)sizeof(cC), 8, 0x86d197, eC, (int)sizeof(eC), OpenNetC464 },
+        { 0x86e537, cD, (int)sizeof(cD), 8, 0x86e0df, eD, (int)sizeof(eD), OpenNetD464 },
+        { 0x884466, cE, (int)sizeof(cE), 6, 0x88441a, eE, (int)sizeof(eE), OpenNetE464 },
+        { 0x872eae, cF, (int)sizeof(cF), 5, 0x872e86, eF, (int)sizeof(eF), OpenNetF464 },
+    };
+    static const u8 plF[] = { 0x89, 0xD5 };                                        // mov ebp,edx (IsOwned's player)
+    const int nS = (int)(sizeof(sites) / sizeof(sites[0]));
+    bool shape = At464(0x872e35, plF, (int)sizeof(plF));
+    for (int i = 0; i < nS && shape; i++) shape = At464(sites[i].at, sites[i].c, sites[i].cn) && At464(sites[i].entAt, sites[i].e, sites[i].en);
+    u8* mem = shape ? AllocNear(0x800) : 0;
+    int done = 0;
+    for (int i = 0; i < nS && mem; i++) if (Splice(mem, sites[i].at, sites[i].steal, sites[i].fn)) done++;
+    Buf b;
+    if (!shape) b.str("open tracks: OFF on 40464 (the builders' owner comparisons have other bytes)");
+    else b.str("open tracks: the builders' owner filter hooked at ").dec(done).str(" of ").dec(nS).str(" places (40464, inline copies)");
+    LogLine(b);
+}
+
+// ---- the bulldozer's grants on 40464 (see BullFilterDetour, BullPickDetour). BulldozerFilter::Accepts is slot 1 of the filter's
+// vtable (0x6955f0: the filter's list still at +0x10); the pick "FilterWithZones" (0x666650, Bulldozer.cpp) is called by the
+// Step with the owner list (+0xb0) as its 5th argument and a pointer to the entity as its 4th, as on 40444. Both start "push rbp,
+// r15, r14, r13, r12, rsi, rdi, rbx; sub rsp,88h" (19 bytes, nothing RIP-relative).
+static void InstallBullGrant464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOBULLGRANT", 0, 0) > 0) { Buf b; b.str("bulldozer on granted constructions: off (MPFEVER_NOBULLGRANT)"); LogLine(b); return; }
+    static const u8 pAcc[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00,
+                               0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0x75, 0xF0 };
+    static const u8 pPick[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00,
+                                0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x45, 0x00, 0xFE };
+    bool ok = Slot464(0x5e8b128, 1, 0x6955f0) && At464(0x6955f0, pAcc, (int)sizeof(pAcc))
+        && InstallDetour(0x6955f0, pAcc, 19, (void*)&BullFilterDetour, (void**)&g_bullAcceptOrig);
+    Buf b; b.str("bulldozer on granted constructions: ").str(ok ? "the filter's test hooked at 6955f0 (40464)" : "OFF on 40464 (the bulldozer's filter has other bytes)");
+    LogLine(b);
+    bool okP = Calls464(0x66550e, 0x666650) && At464(0x666650, pPick, (int)sizeof(pPick))
+        && InstallDetour(0x666650, pPick, 19, (void*)&BullPickDetour, (void**)&g_bullPickOrig);
+    Buf b2; b2.str("bulldozer on granted constructions: ").str(okP ? "its pick hooked at 666650 (40464)" : "its pick OFF on 40464 (other bytes)");
+    LogLine(b2);
+}
+
+// ---- the module builder's guard on 40464 (see InstallModuleBuilderGuard). Its construction is now at +0x4b0 and its game state at
+// +0x100 (the engine at [gs+0x18] as before); the four functions that assert on it (MousePressed 0x73e300, Step 0x73eb50,
+// RecheckCollisions 0x745640, SetModule 0x749f40) each start the check with "mov edx,[rcx+4B0h]" (rcx = the tool), then call
+// EntityExists (0x6c3b50); HasComponent is inline: the component type's index (0x61dc0 on the engine's map at +0x48, with a
+// variable holding Construction's type_info, 0x6f85d30) and the entity's bit in the engine's masks at +0xc0 (16 bytes an entity).
+// The four reads are spliced (6 bytes each): a construction that no longer exists is set to -1 before the game reads it.
+typedef bool (*MbLookup464)(u64 map, const u64* typeVar, i32* index);
+static bool MbHasConstruction464(u64 eng, i32 id)
+{
+    u64 type = g_mbConType;
+    i32 idx = -1;
+    if (!type || !((MbLookup464)(g_base + 0x61dc0))(eng + 0x48, &type, &idx) || idx < 0) return false;
+    if (!Readable((void*)(eng + 0xc0), 8)) return false;
+    u64 bits = *(u64*)(eng + 0xc0);
+    const u64* w = (const u64*)(bits + (u64)(u32)id * 16 + (u64)((u32)idx >> 6) * 8);
+    if (!bits || !Readable(w, 8)) return false;
+    return ((*w >> ((u32)idx & 63)) & 1) != 0;
+}
+static void ModuleBuilderGuard464(SavedRegs* r)
+{
+    u64 self = r->rcx;
+    if (!g_mbExists || !self || !Readable((void*)(self + 0x100), 8) || !Readable((void*)(self + 0x4b0), 4)) return;
+    i32 id = *(i32*)(self + 0x4b0);
+    if (id < 0) return;
+    u64 gs = *(u64*)(self + 0x100);
+    if (!gs || !Readable((void*)(gs + 0x18), 8)) return;
+    u64 eng = *(u64*)(gs + 0x18);
+    if (!eng) return;
+    if (g_mbExists(eng, id) && MbHasConstruction464(eng, id)) return;
+    *(i32*)(self + 0x4b0) = -1;
+    long n = _InterlockedIncrement(&g_mbCleared);
+    if (n <= 12) {
+        Buf b; b.str("module builder: its construction ").dec((long)id).str(" is gone (another player's build removed or replaced it): the tool lets it go instead of the game stopping");
+        LogLine(b);
+    }
+}
+
+static void InstallModuleBuilderGuard464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_MBGUARD", 0, 0) > 0) {
+        char v[4] = {};
+        GetEnvironmentVariableA("MPFEVER_MBGUARD", v, 3);
+        if (v[0] == '0') { Buf b; b.str("module builder guard: off (MPFEVER_MBGUARD=0)"); LogLine(b); return; }
+    }
+    // each site from its read to the call of EntityExists (the game state at +0x100 included)
+    static const u8 s1[] = { 0x8B, 0x91, 0xB0, 0x04, 0x00, 0x00, 0x85, 0xD2, 0x0F, 0x88, 0xED, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x81, 0x00, 0x01, 0x00, 0x00,
+                             0x48, 0x8B, 0x48, 0x18, 0xE8 };
+    static const u8 s2[] = { 0x8B, 0x91, 0xB0, 0x04, 0x00, 0x00, 0x85, 0xD2, 0x48, 0x89, 0x8D, 0xB8, 0x0B, 0x00, 0x00, 0x0F, 0x88, 0x15, 0x01, 0x00, 0x00, 0xC5, 0xFA, 0x11,
+                             0x95, 0x54, 0x0B, 0x00, 0x00, 0x48, 0x8B, 0x87, 0x00, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x48, 0x18, 0xE8 };
+    static const u8 s3[] = { 0x8B, 0x91, 0xB0, 0x04, 0x00, 0x00, 0x85, 0xD2, 0x48, 0x89, 0x8D, 0xA8, 0x03, 0x00, 0x00, 0x0F, 0x88, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x87,
+                             0x00, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x48, 0x18, 0xE8 };
+    static const u8 s4[] = { 0x8B, 0x91, 0xB0, 0x04, 0x00, 0x00, 0x85, 0xD2, 0x0F, 0x88, 0x81, 0x00, 0x00, 0x00, 0x49, 0x8B, 0x86, 0x00, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x48,
+                             0x18, 0xE8 };
+    struct Site { u32 at; const u8* b; int n; };
+    static const Site sites[] = { { 0x73e322, s1, (int)sizeof(s1) }, { 0x73ebd0, s2, (int)sizeof(s2) }, { 0x7456b9, s3, (int)sizeof(s3) }, { 0x749f68, s4, (int)sizeof(s4) } };
+    // EntityExists "push rbp; push rsi; sub rsp,158h; lea rbp,[rsp+80h]", the type index lookup "push r15, r14, r13, r12, rsi, rdi,
+    // rbp, rbx; sub rsp,58h", and MousePressed's "lea r14,[Construction's type_info]"
+    static const u8 pEx[] = { 0x55, 0x56, 0x48, 0x81, 0xEC, 0x58, 0x01, 0x00, 0x00, 0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00 };
+    static const u8 pLk[] = { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58 };
+    static const u8 pTy[] = { 0x4C, 0x8D, 0x35, 0xD3, 0x79, 0x84, 0x06 };
+    static const char tyName[] = ".?AUConstruction@component@ecs@@";
+    const char* miss = 0;
+    for (int i = 0; i < 4 && !miss; i++) {
+        if (!At464(sites[i].at, sites[i].b, sites[i].n)) miss = "a module builder site has other bytes";
+        else if (!Calls464(sites[i].at + sites[i].n - 1, 0x6c3b50)) miss = "a module builder site calls another function";
+    }
+    if (!miss && !(At464(0x6c3b50, pEx, (int)sizeof(pEx)) && At464(0x61dc0, pLk, (int)sizeof(pLk)) && At464(0x73e356, pTy, (int)sizeof(pTy))))
+        miss = "the engine's functions have other bytes";
+    if (!miss && !At464(0x6f85d30 + 16, (const u8*)tyName, (int)sizeof(tyName))) miss = "Construction's type_info not found";
+    if (!miss) { g_mbExists = (MbExistsFn)(g_base + 0x6c3b50); g_mbConType = (u64)(g_base + 0x6f85d30); }
+    u8* mem = miss ? 0 : AllocNear(0x400);
+    if (!miss && !mem) miss = "no memory near the game's code";
+    int done = 0;
+    for (int i = 0; i < 4 && !miss; i++) if (Splice(mem, sites[i].at, 6, ModuleBuilderGuard464)) done++;
+    Buf b;
+    if (miss) b.str("module builder guard: OFF on 40464 (").str(miss).str(")");
+    else b.str("module builder guard: ").dec(done).str(" of 4 reads of its construction checked (40464; a construction removed by another player's build is let go)");
+    LogLine(b);
+}
+
+// ---- the tools' money check and the line viewers on 40464 (see MoneyCheckDetour, LinesDetour). The money check (player_util,
+// 40444's 0xcda0f0, 18 callers) is inline in most of its callers on 40464 (the tools' Steps and clicks read their own player
+// there, which the tools' company above corrects); its copy that is still a function, 0x143cb80 (engine, ctx, player, cost; the
+// same test: ctx+0x40 set, cost <= 0, or the Account's money at +0x40 >= cost), is called by the bulldozer's click (lambda_1) and
+// the module builder's MousePressed: it is hooked as before. The terrain painter's and the asset brush's checks are inline and not
+// covered (they use the savegame's company's money while the game has another one; the builds themselves are judged by the mod).
+// The line viewers' list of a company's lines (40444's 0x7fce30, called by LineViewer::Update and MetroViewer) is 0xbdcf50, the
+// player still its 6th argument.
+static void InstallMoneyLines464()
+{
+    static const u8 pMoney[] = { 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x4C, 0x89, 0xCE, 0x44, 0x89, 0xC3, 0x48, 0x89, 0xD7, 0x49, 0x89, 0xCE };
+    bool m = At464(0x143cb80, pMoney, (int)sizeof(pMoney))
+        && InstallDetour(0x143cb80, pMoney, 16, (void*)&MoneyCheckDetour, (void**)&g_moneyOrig);
+    Buf b; b.str("tools' money check: ").str(m ? "hooked at 143cb80 (40464: the bulldozer's and the module builder's clicks; the other tools' checks are inline, their player is the tool's own)"
+        : "OFF on 40464 (other bytes)");
+    LogLine(b);
+    static const u8 pLines[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00,
+                                 0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0x75, 0x30 };
+    bool l = Calls464(0xbd83ba, 0xbdcf50) && Calls464(0xbed2b3, 0xbdcf50) && At464(0xbdcf50, pLines, (int)sizeof(pLines))
+        && InstallDetour(0xbdcf50, pLines, 19, (void*)&LinesDetour, (void**)&g_linesOrig);
+    Buf b2; b2.str("line viewers: ").str(l ? "the lines' list hooked at bdcf50 (40464)" : "OFF on 40464 (other bytes)");
+    LogLine(b2);
+}
+
 // the order fixes' counters, at most once a minute in native.log: sorts made, of them reordered, refused
 static void LogOrderCounts()
 {
@@ -7725,7 +8108,20 @@ static DWORD WINAPI Init(void*)
 
         // (end of A1)
         // [A2] separate companies: tools, money check, line viewers, HUD, stops, open network, bulldozer
-
+        // (the module builder's guard is no separate companies' fix: on as on 40425; the others need the separate companies' layout,
+        // g_layout, as on 40425. RVA_MONEYCHECK / RVA_LINES stay 0 on 40464: their later generic install is skipped, done here.)
+        InstallModuleBuilderGuard464();
+        if (g_layout) {
+            InstallToolCompany464();
+            InstallHudShare464();
+            InstallStopSnap464();
+            InstallOpenNet464();
+            InstallBullGrant464();
+            InstallMoneyLines464();
+        } else {
+            Buf a2; a2.str("40464: tools' company, money check, line viewers, shared station icons, stop snap, open tracks, bulldozer grants: off (no separate companies' layout on this build: the local-player word is not ported)");
+            LogLine(a2);
+        }
         // (end of A2)
         // [B] determinism: fresh ids, order fixes, decisions, industry demand, families, account clear
 
