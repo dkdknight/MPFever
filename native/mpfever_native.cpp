@@ -212,6 +212,7 @@ struct Site {
 
 #include "sites_gen.h"
 #include "sites20c.h"
+#include "sites20c_464.h"
 enum { RULE_COUNT = 0, RULE_SIM = 1, RULE_UI = 2, RULE_NOTSIM = 3, RULE_SIMTHREAD = 4, RULE_UIOBJ = 0x10 };
 static const int NSITES = (int)(sizeof(SITES20C) / sizeof(SITES20C[0]));
 // the readings hooked: those of build 40420 (sites20c.h), or on a build known by its signatures only, those found again
@@ -902,6 +903,11 @@ typedef u64 (*ReplF)(void*, void*, u64);
 static ReplF g_replOrig = 0;
 static const u8 P_REPL[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x50 };
 static u32 RVA_REPL = 0, RVA_REPL_LOOP = 0;
+// (0.9.11) 40464's Replicate (0x176b60, the world's replication inline: 4253 bytes): push rbp, r15..r12, rsi, rdi, rbx /
+// sub rsp,0A8h (19 bytes, none RIP-relative); RunGameSimLoop calls it at 0x11bdcd (return 0x11bdd2), CGame::StartGameSim at
+// 0x112693 (the load's copy into a fresh state, whose word is -1: its constructor writes -1 at +0x208, as in 40444)
+static const u8 P_REPL_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA8, 0x00, 0x00, 0x00 };
+static const u32 RVA_REPL_464 = 0x176b60, RVA_REPL_LOOP_464 = 0x11bdd2;
 static const u8 P_APPLY[] = { 0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x55, 0x57, 0x41, 0x54 };
 static u32 RVA_LOOP_RET = 0x11eb9b;   // return address of RunGameSimLoop's call of Apply
 static u32 RVA_APPLY = 0x9e1c10;     // "Simulation Thread: Apply Command" (the commands a simulation iteration applies)
@@ -2296,7 +2302,8 @@ extern "C" u64 ReplDetour(void* src, void* dst, u64 flag)
     if (replClear < 0) { char v[4]; replClear = GetEnvironmentVariableA("MPFEVER_NOREPLCLEAR", v, 3) > 0 ? 0 : 1; }
     // (the end of an iteration of a game just loaded comes before any command it applies: the values of the previous game go first)
     if (src && g_localPlayer && !SplitWord()) ReloadedAt(src, *(u32*)((u8*)src + 0x20c), (u32)g_localPlayer);
-    if (replClear && (u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) ClearOthersIn((u8*)src, false);
+    // ((0.9.11) 40464: with the account clear only, see InstallCompanies464)
+    if (replClear && (!g_clang || g_clearSame == 1) && (u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) ClearOthersIn((u8*)src, false);
     WatchAdd((u8*)src); WatchAdd((u8*)dst);
     if (src && dst && (u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) { g_gsWord[0] = (u64)src + 0x20c; g_gsWord[1] = (u64)dst + 0x20c; }
     // (a game being loaded: its first copy goes into a fresh state, before its interface and tools are made and seconds before its
@@ -2324,7 +2331,8 @@ extern "C" u64 ReplDetour(void* src, void* dst, u64 flag)
     // (the platform-decision flags of the state just simulated, into the one about to be)
     if ((u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) DecisionCopy(src, dst);
     // (0.8.18, #150: the systems' entity lists of the copy in the order of the state just simulated)
-    if ((u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) FamCheck(src, dst);
+    // ((0.9.11) on 40464 only once InstallFamSync ran (g_famSync set, ported apart): the lists' layout is 40425's (fam_order.h))
+    if ((!g_clang || g_famSync >= 0) && (u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) FamCheck(src, dst);
     static long n = 0;
     if (n < 80) {
         n++;
@@ -3172,6 +3180,8 @@ static u32 RVA_LUA_MAKESEED_SIG = 0;     // makeseed found by its signature
 static u32 RVA_MONEYCHECK = 0xccfbd0;                                  // the tools' money check (build 40420, see MoneyCheckDetour)
 static u32 RVA_ADDENTITY = 0x2bb8940, RVA_REMOVEENTITY = 0x2bbc700;     // ecs::Engine::AddEntity / RemoveEntity (build 40420)
 // the readings of the local-player word that PatchPlayerReads redirects (build 40420; 0 when not found on another build)
+// ((0.9.11) PatchPlayerReads is not called since 0.3.4: HookWordReads hooks these five with every other reading. On 40464 they
+// stay 0 here; they are lines of sites20c_464.h: 0x4488ab9, 0x44ac6f4, 0x94618c, 0xc8686d, 0x44dd654, see InstallCompanies464)
 static u32 g_playerRva[5] = { 0x24f0a18, 0x24da741, 0x67b955, 0x86917c, 0x24e7d66 };
 
 static int HexVal(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
@@ -6828,6 +6838,7 @@ static void HookWordReads()
     { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_STALEUI", v, 3) == 1 && v[0] == '0') staleUi = false; }
     for (int i = 0; i < g_n20 && i < 64; i++) {
         const Site20c& s = g_s20[i];
+        if (s.dst >= 16) continue;      // ((0.9.11) 40464: a form this stub cannot redo, see HookWordSpecial464)
         u8* site = (u8*)(g_base + s.rva);
         if (memcmp(site, s.bytes, s.len) != 0) continue;
         g_siteRule[i] = g_s20FromSigs ? g_rule20dyn[i] : (u8)RuleOf(s.rva);
@@ -6956,7 +6967,198 @@ static void HookWordReads()
         done++;
     }
     FlushInstructionCache(GetCurrentProcess(), mem, 0x10000);
-    Buf b; b.str("player word: ").dec(done).str(" of ").dec(g_n20).str(" readings hooked").str(g_s20FromSigs ? " (found by their signatures)" : ""); LogLine(b);
+    Buf b; b.str("player word: ").dec(done).str(" of ").dec(g_n20).str(" readings hooked").str(g_clang ? " (40464's table, sites20c_464.h; its other forms apart)" : g_s20FromSigs ? " (found by their signatures)" : ""); LogLine(b);
+}
+
+// ---------------------------------------------------------------- (0.9.11) separate companies on build 40464 (clang)
+// Three readings of the word that the simulation's thread makes (players' 40425/40444 logs: 8.4M, 0.4M and 283M readings) were
+// compiled by clang in forms HookWordReads' stub cannot redo (it does the reading again, then writes the company into the reading's
+// register, r10 and r11 being its own): DataLogger's statistics "cmp edx,[rcx+20Ch]" (the flags are the result), "mov r10d,
+// [rax+20Ch]", and api.engine.util.getPlayer's lua_pushinteger, inline: "vcvtsi2sd xmm0,xmm0,[rax+20Ch]". Their stub keeps the
+// value in a slot of its own and does the instruction's work from it, with HookWordReads' rules (no interface objects):
+//   pushfq / push r10 / push r11 / lea rsp,[rsp-8]          ([rsp] the value, [rsp+8] r11, [rsp+10h] r10, [rsp+18h] the flags)
+//   lea r11,[base+20Ch] / mov r10d,[r11] / mov [rsp],r10    (the word as read)
+//   one of the two states' word: count by thread; by the rule, mov [rsp],r11d (simulation: the build's company, else the canon)
+//   cmp: mov r10,[rsp+10h] / mov r11,[rsp+8] / cmp reg,[rsp] / lea rsp,[rsp+20h]   (the cmp's flags; the saved ones dropped)
+//   r10: mov r11,[rsp+8] / mov r10d,[rsp] / lea rsp,[rsp+18h] / popfq
+//   xmm: mov r10,[rsp+10h] / mov r11,[rsp+8] / vcvtsi2sd xmm,xmm,[rsp] (the reading's own VEX) / lea rsp,[rsp+18h] / popfq
+//   jmp [rip] back after the instruction
+// MPFEVER_WORDX464=0: these three left alone (the simulation reads this machine's company there in separate companies).
+static bool g_wordX464Off = false;
+static bool Word464Shape(const Site20c& s)
+{
+    const u8* q = s.bytes;
+    int form = s.dst & 0xF0, reg = s.dst & 0x0F;
+    if (s.len < 6 || s.len > 8 || s.base >= 8 || s.base == 4) return false;
+    if (q[s.len - 4] != 0x0C || q[s.len - 3] != 0x02 || q[s.len - 2] || q[s.len - 1]) return false;
+    if (form == S20_CMP) return s.len == 6 && reg < 8 && reg != 4 && q[0] == 0x3B && q[1] == (u8)(0x80 | (reg << 3) | s.base);
+    if (form == S20_RX) return s.len == 7 && (reg == 10 || reg == 11) && q[0] == 0x44 && q[1] == 0x8B && q[2] == (u8)(0x80 | ((reg & 7) << 3) | s.base);
+    if (form == S20_XMM) return s.len == 8 && reg < 8 && q[0] == 0xC5 && (q[1] & 0x87) == 0x83 && q[2] == 0x2A && q[3] == (u8)(0x80 | (reg << 3) | s.base);
+    return false;
+}
+static int HookWordSpecial464()
+{
+    int want = 0, done = 0;
+    for (int i = 0; i < g_n20 && i < 64; i++) if (g_s20[i].dst >= 16) want++;
+    if (!want) return 0;
+    { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_WORDX464", v, 3) == 1 && v[0] == '0') g_wordX464Off = true; }
+    if (g_wordX464Off) { Buf b; b.str("player word (40464): ").dec(want).str(" readings of other forms NOT hooked (MPFEVER_WORDX464=0)"); LogLine(b); return 0; }
+    u8* mem = AllocNear(0x1000);
+    if (!mem) { Buf e; e.str("player word (40464): no memory near the game's code, the readings of other forms not hooked"); LogLine(e); return 0; }
+    u8* stubs = mem;
+    static const u8 SET[] = { 0x44, 0x89, 0x1C, 0x24 };                                  // mov [rsp],r11d
+    static const u8 RESTORE[] = { 0x4C, 0x8B, 0x54, 0x24, 0x10, 0x4C, 0x8B, 0x5C, 0x24, 0x08 };   // mov r10,[rsp+10h] / mov r11,[rsp+8]
+    for (int i = 0; i < g_n20 && i < 64; i++) {
+        const Site20c& s = g_s20[i];
+        if (s.dst < 16) continue;
+        u8* site = (u8*)(g_base + s.rva);
+        if (!Word464Shape(s) || memcmp(site, s.bytes, s.len) != 0) { Buf b; b.str("player word (40464): the reading at ").hex(s.rva).str(" has other bytes, left alone"); LogLine(b); continue; }
+        int form = s.dst & 0xF0, reg = s.dst & 0x0F;
+        g_siteRule[i] = (u8)(g_rule20dyn[i] & 0x0F);
+        int rule = g_siteRule[i];
+        Asm a{ stubs };
+        { const u8 t_[] = { 0x9C, 0x41, 0x52, 0x41, 0x53, 0x48, 0x8D, 0x64, 0x24, 0xF8 }; a.bn(t_, (int)sizeof(t_)); }   // pushfq / push r10 / push r11 / lea rsp,[rsp-8]
+        a.b(0x4C); a.b(0x8D); a.b((u8)(0x98 | s.base)); { const u8 t_[] = { 0x0C, 0x02, 0x00, 0x00 }; a.bn(t_, (int)sizeof(t_)); }   // lea r11,[base+20Ch]
+        { const u8 t_[] = { 0x45, 0x8B, 0x13, 0x4C, 0x89, 0x14, 0x24 }; a.bn(t_, (int)sizeof(t_)); }                   // mov r10d,[r11] / mov [rsp],r10
+        a.b(0x49); a.b(0xBA); a.imm64((u64)&g_gsWord);                                     // mov r10,&gsWord
+        { const u8 t_[] = { 0x4D, 0x3B, 0x1A }; a.bn(t_, (int)sizeof(t_)); }                // cmp r11,[r10]
+        u8* jAct = a.jcc32(0x84);                                                          // je ACT
+        { const u8 t_[] = { 0x4D, 0x3B, 0x5A, 0x08 }; a.bn(t_, (int)sizeof(t_)); }          // cmp r11,[r10+8]
+        u8* jOut = a.jcc32(0x85);                                                          // jne DONE (another object's word: as read)
+        Asm::at(jAct, a.p);
+        { const u8 t_[] = { 0x65, 0x44, 0x8B, 0x1C, 0x25, 0x48, 0, 0, 0 }; a.bn(t_, (int)sizeof(t_)); }   // mov r11d,gs:[48h]
+        a.b(0x49); a.b(0xBA); a.imm64((u64)&g_mainTid);                                    // mov r10,&mainTid
+        { const u8 t_[] = { 0x45, 0x3B, 0x1A }; a.bn(t_, (int)sizeof(t_)); }                // cmp r11d,[r10]
+        u8* jMain = a.jcc32(0x84);
+        a.b(0x49); a.b(0xBA); a.imm64((u64)&g_simTid);                                     // mov r10,&simTid
+        { const u8 t_[] = { 0x45, 0x3B, 0x1A }; a.bn(t_, (int)sizeof(t_)); }                // cmp r11d,[r10]
+        u8* jSim = a.jcc32(0x84);
+        u8* ends[3] = {};
+        u8* labels[3] = {};
+        for (int kind = 2; kind >= 0; kind--) {                                            // other, sim, main
+            labels[kind] = a.p;
+            a.b(0x49); a.b(0xBA); a.imm64((u64)&g_siteCount[i][kind]);                     // mov r10,&count
+            { const u8 t_[] = { 0xF0, 0x49, 0xFF, 0x02 }; a.bn(t_, (int)sizeof(t_)); }      // lock inc qword [r10]
+            volatile long* tgt = 0;
+            volatile long* first = 0;
+            if (rule == RULE_SIM && kind != 0) tgt = &g_canon;
+            if (rule == RULE_NOTSIM && kind == 1) tgt = &g_canon;
+            if (rule == RULE_UI && kind == 0) tgt = &g_localPlayer;
+            if (rule == RULE_NOTSIM && kind != 1) tgt = &g_localPlayer;
+            if (rule == RULE_SIMTHREAD && kind == 1) { first = &g_simPlayer; tgt = &g_canon; }   // the build's company, else the canon
+            u8* jSet = 0;
+            if (first) {
+                a.b(0x49); a.b(0xBA); a.imm64((u64)first);                                 // mov r10,&simPlayer
+                { const u8 t_[] = { 0x45, 0x8B, 0x1A, 0x45, 0x85, 0xDB }; a.bn(t_, (int)sizeof(t_)); }   // mov r11d,[r10] / test r11d,r11d
+                jSet = a.jcc32(0x85);                                                      // jne SET
+            }
+            if (tgt) {
+                a.b(0x49); a.b(0xBA); a.imm64((u64)tgt);                                   // mov r10,&target
+                { const u8 t_[] = { 0x45, 0x8B, 0x1A, 0x45, 0x85, 0xDB }; a.bn(t_, (int)sizeof(t_)); }   // mov r11d,[r10] / test r11d,r11d
+                u8* jNone = a.jcc32(0x84);                                                 // je END (unknown: as read)
+                if (jSet) Asm::at(jSet, a.p);
+                a.bn(SET, (int)sizeof(SET));                                               // SET: mov [rsp],r11d
+                Asm::at(jNone, a.p);
+            }
+            ends[kind] = a.jmp32();                                                        // END: jmp DONE
+        }
+        Asm::at(jMain, labels[0]);
+        Asm::at(jSim, labels[1]);
+        Asm::at(jOut, a.p);                                                                // DONE:
+        for (int kind = 0; kind < 3; kind++) Asm::at(ends[kind], a.p);
+        if (form == S20_CMP) {
+            a.bn(RESTORE, (int)sizeof(RESTORE));
+            a.b(0x3B); a.b((u8)(0x04 | (reg << 3))); a.b(0x24);                            // cmp reg,[rsp]
+            { const u8 t_[] = { 0x48, 0x8D, 0x64, 0x24, 0x20 }; a.bn(t_, (int)sizeof(t_)); }   // lea rsp,[rsp+20h]
+        } else {
+            if (form == S20_RX && reg == 10) { const u8 t_[] = { 0x4C, 0x8B, 0x5C, 0x24, 0x08, 0x44, 0x8B, 0x14, 0x24 }; a.bn(t_, (int)sizeof(t_)); }   // mov r11,[rsp+8] / mov r10d,[rsp]
+            else if (form == S20_RX) { const u8 t_[] = { 0x4C, 0x8B, 0x54, 0x24, 0x10, 0x44, 0x8B, 0x1C, 0x24 }; a.bn(t_, (int)sizeof(t_)); }        // mov r10,[rsp+10h] / mov r11d,[rsp]
+            else {
+                a.bn(RESTORE, (int)sizeof(RESTORE));
+                a.b(0xC5); a.b(s.bytes[1]); a.b(0x2A); a.b((u8)(0x04 | (s.bytes[3] & 0x38))); a.b(0x24);   // vcvtsi2sd xmm,xmm,[rsp]
+            }
+            { const u8 t_[] = { 0x48, 0x8D, 0x64, 0x24, 0x18, 0x9D }; a.bn(t_, (int)sizeof(t_)); }   // lea rsp,[rsp+18h] / popfq
+        }
+        { const u8 t_[] = { 0xFF, 0x25, 0, 0, 0, 0 }; a.bn(t_, (int)sizeof(t_)); } a.imm64((u64)(site + s.len));   // jmp [rip] back
+        FlushInstructionCache(GetCurrentProcess(), stubs, (u64)(a.p - stubs));
+        // the site: jmp rel32 to the stub
+        i64 rel = (i64)(stubs - (site + 5));
+        if (rel > 0x7FFFFFFF || rel < -0x7FFFFFFFll) break;
+        DWORD old;
+        if (!VirtualProtect(site, s.len, PAGE_EXECUTE_READWRITE, &old)) continue;
+        u8 patch[8];
+        patch[0] = 0xE9; *(i32*)(patch + 1) = (i32)rel;
+        for (int k = 5; k < s.len; k++) patch[k] = 0x90;
+        memcpy(site, patch, s.len);
+        VirtualProtect(site, s.len, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), site, s.len);
+        stubs = (u8*)(((uptr)a.p + 15) & ~(uptr)15);
+        done++;
+    }
+    Buf b; b.str("player word (40464): ").dec(done).str(" of ").dec(want).str(" readings of other forms hooked (cmp, r10, getPlayer's vcvtsi2sd)"); LogLine(b);
+    return done;
+}
+
+// (0.9.11) [A1] separate companies on 40464: GameState::Replicate hooked (ReplDetour: the two game states' words for the stubs, the
+// load's copy, the interface's word), then the readings of the word (sites20c_464.h) by HookWordReads and HookWordSpecial464.
+// g_layout (the separate companies' places: the interface's features check it) only with Replicate and every reading the
+// simulation makes (sim = 1 in the table). The offsets the module reads stay those of 40425: the word at +0x20c and the world's
+// entity at +0x208 of the game state (Replicate copies both, the constructor writes -1 to both, the iterations read +0x20c and
+// +0x18 for ClearPositions), the build's context player at +0x36c of its payload (the command's move copies 0x358..0x3d0 alike).
+// PatchPlayerReads is not called since 0.3.4 (HookWordReads hooks every reading): its five readings are in the table, playerA =
+// 0x4488ab9 (getPlayer, another form), playerB 0x44ac6f4, playerC 0x94618c, playerD 0xc8686d, playerE 0x44dd654.
+// In ReplDetour on 40464, two things hooking Replicate would start wait for their own ports: the other companies' positions
+// emptied before the loop's copy only with the account clear of 0.8.6 (g_clearSame 1: its old way, every company but this
+// machine's emptied there, made the games' states take other changes, #150; without it this machine shows the others' popups),
+// and the families compared only once InstallFamSync ran (g_famSync set: fam_order.h reads 40425's layout).
+// MPFEVER_WORD464=0: no reading hooked on 40464 (Replicate still is), separate companies' places off.
+static void InstallCompanies464()
+{
+    // (the loop's call of Replicate checked: "call 0x176b60" right before 0x11bdd2, the return address ReplDetour compares)
+    const u8* call = (const u8*)(g_base + RVA_REPL_LOOP_464 - 5);
+    bool callOk = call[0] == 0xE8 && (u32)(RVA_REPL_LOOP_464 + *(const i32*)(call + 1)) == RVA_REPL_464;
+    if (callOk && InstallDetour(RVA_REPL_464, P_REPL_C, sizeof(P_REPL_C), (void*)&ReplDetour, (void**)&g_replOrig)) {
+        RVA_REPL = RVA_REPL_464; RVA_REPL_LOOP = RVA_REPL_LOOP_464;
+        g_replOn = true;
+    }
+    {
+        Buf b; b.str("game-state copy (Replicate, 40464): ");
+        if (g_replOn) b.str("hooked at ").hex(RVA_REPL).str(", the loop's call returns to ").hex(RVA_REPL_LOOP).str(g_clearSame == 1 ? "" : "; the others' positions not emptied before it (until the account clear is ported)");
+        else b.str(callOk ? "NOT hooked (its first bytes differ)" : "NOT hooked (the loop's call is not at 11bdcd)");
+        LogLine(b);
+    }
+    g_layout = false;
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_WORD464", v, 3) == 1 && v[0] == '0') { Buf b; b.str("separate companies (40464): the readings of the player word NOT hooked (MPFEVER_WORD464=0), their places off"); LogLine(b); return; }
+    if (!g_replOn) { Buf b; b.str("separate companies (40464): OFF, the readings of the player word not hooked (no game-state copy to know the two states' words)"); LogLine(b); return; }
+    int n = 0;
+    for (const Site20c464& t : SITES20C_464) {
+        if (n >= 64) break;     // (g_siteCount, g_siteRule)
+        Site20c& s = g_s20dyn[n];
+        s.rva = t.rva; s.len = t.len; memcpy(s.bytes, t.bytes, sizeof(s.bytes)); s.dst = t.dst; s.base = t.base;
+        g_rule20dyn[n] = t.rule;
+        n++;
+    }
+    g_s20 = g_s20dyn; g_n20 = n; g_s20FromSigs = true;     // (the rules from g_rule20dyn, not 40420's RuleOf)
+    g_layout = true;                                       // (HookWordReads works only with it)
+    HookWordReads();
+    HookWordSpecial464();
+    // every reading of the simulation hooked? (its first byte the jump to its stub; one of another form excused when switched off)
+    int simAll = 0, simDone = 0;
+    Buf miss;
+    for (int i = 0; i < n; i++) {
+        if (!SITES20C_464[i].sim) continue;
+        if (g_s20[i].dst >= 16 && g_wordX464Off) continue;
+        simAll++;
+        const u8* p = (const u8*)(g_base + g_s20[i].rva);
+        if (p[0] == 0xE9 && memcmp(p, g_s20[i].bytes, g_s20[i].len) != 0) simDone++;
+        else if (miss.n < 200) miss.str(" ").hex(g_s20[i].rva);
+    }
+    g_layout = simDone == simAll;
+    Buf b; b.str("separate companies (40464): ").dec(simDone).str(" of ").dec(simAll).str(" readings of the simulation hooked");
+    if (g_layout) b.str(", their places on");
+    else { b.str(", their places OFF (not hooked:"); for (int k = 0; k < miss.n && b.n < 900; k++) b.s[b.n++] = miss.s[k]; b.str(")"); }
+    LogLine(b);
 }
 
 // ---------------------------------------------------------------- smooth pacing: the batch interval (ported from TPF3-MP, MIT)
@@ -7722,7 +7924,7 @@ static DWORD WINAPI Init(void*)
     if (g_clang) {
         { Buf c; c.str("40464 (clang): the fixes below that were not ported say so (or are silent): off"); LogLine(c); }
         // [A1] separate companies: the local-player word (Replicate, its readings, the player reads)
-
+        InstallCompanies464();
         // (end of A1)
         // [A2] separate companies: tools, money check, line viewers, HUD, stops, open network, bulldozer
 
