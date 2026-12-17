@@ -213,6 +213,7 @@ with its cause and the test that now guards it.
 | With one company per player, **a purchase or a new line is paid by its sender's company only**: one naming another company as its payer is refused on every game (#610). | 0.9.10 | bridge executeAction, C.PLAYER_ARG (MPFEVER_PLAYERARG) | test_playerarg0910.py |
 | A **lobby whose game started without « Start »** (the host's game loaded from its own page) is closed when the session starts, and the players waiting in it get the game (#594). | 0.9.10 | MainForm StartSession, LobbyStaleAtStart (MPFEVER_LOBBYSTALE) | test_launcher0910.py |
 | A player's **reconnections keep the window of their first drop** across connections the host closes at once, and stop after 12 such drops with a message (#609). | 0.9.10 | MainForm ReconnectWindow, client.Closed (MPFEVER_RECONNECTWIN) | test_launcher0910.py |
+| On **game build 40464** (clang, 2026-12-17) the native module finds its places again: builds held until their step (Add, Apply, the iterations at their call site, 12 tool sites), command kinds +1 from 22 (a build is 53), Lua hash seed, game scripts' pool of one worker, main menu page and pause card (lua_load). The other fixes are off on 40464 until each is ported. | 0.9.11 | mpfever_native.cpp BUILDS 6b226566, g_clang, CmdMove, InstallPreIterSite, PatchLuaSeed, PatchScriptPool (MPFEVER_CLANG464) | test_build40464_0911.py |
 
 ## Regressions found
 

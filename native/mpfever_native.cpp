@@ -7738,32 +7738,32 @@ static DWORD WINAPI Init(void*)
         // (end of D)
     }
     else {
-        InstallSmoothPacing();
-        InstallNativeStop();
-        InstallDriftDiag();
-        InstallStepSnap();
-        HookWordReads();
-        // (found by their own signatures, on any build where those match exactly once)
-        InstallOrderFixes();
-        InstallIndustryDemand();
-        InstallDecisionSync();
-        InstallFreshIds();
-        PatchSaveCleanup();
-        InstallNoGameAutosave();
-        InstallAirCache();
-        InstallAnimCache();
-        InstallFamSync();
-        InstallModuleBuilderGuard();
-        if (g_layout) InstallToolCompany();
-        if (g_layout) InstallHudShare();
-        if (g_layout) InstallStopSnap();
-        if (g_layout) InstallOpenNet();
-        if (g_layout) InstallBullGrant();
-        InstallVehicleWear();
-        InstallSharedMaint();
-        InstallFastSpan();
-        InstallFastSave();
-    }
+    InstallSmoothPacing();
+    InstallNativeStop();
+    InstallDriftDiag();
+    InstallStepSnap();
+    HookWordReads();
+    // (found by their own signatures, on any build where those match exactly once)
+    InstallOrderFixes();
+    InstallIndustryDemand();
+    InstallDecisionSync();
+    InstallFreshIds();
+    PatchSaveCleanup();
+    InstallNoGameAutosave();
+    InstallAirCache();
+    InstallAnimCache();
+    InstallFamSync();
+    InstallModuleBuilderGuard();
+    if (g_layout) InstallToolCompany();
+    if (g_layout) InstallHudShare();
+    if (g_layout) InstallStopSnap();
+    if (g_layout) InstallOpenNet();
+    if (g_layout) InstallBullGrant();
+    InstallVehicleWear();
+    InstallSharedMaint();
+    InstallFastSpan();
+    InstallFastSave();
+    }   // (the calls above stay at the indentation of 0.9.10: the tests read their order)
     // (0.8.16) the list of the fixes in place, for the host's comparison (see g_fx)
     // (first line: the release this module comes from, see MPF_VERSION; then the fixes)
     { Buf f; f.str("version=").str(MPF_VERSION); f.s[f.n++] = (char)10; for (int i = 0; i < g_fx.n && f.n < 1000; i++) f.s[f.n++] = g_fx.s[i]; WriteSessionFile("native_fx.txt", f.s, f.n); }

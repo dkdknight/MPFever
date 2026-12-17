@@ -37,15 +37,15 @@ def check(cond, name, got=""):
 nat = open(NATIVE, encoding="utf-8").read().replace("\r\n", "\n")
 ab = nat[nat.index("static u64 ApplyBody(void* a, void* b, bool inLoop)\n{"):]
 ab = ab[:ab.index("\n}\n")]
-ref = ab[ab.index("if (kind == 52 && g_failPayN > 0) {"):]
-check(ab.index("if (kind == 52 && g_failPayN > 0) {") < ab.index("TerrainCapture(pay)") < ab.index("g_applyOrig(a, b)"),
+ref = ab[ab.index("if (kind == g_kindBuild && g_failPayN > 0) {"):]
+check(ab.index("if (kind == g_kindBuild && g_failPayN > 0) {") < ab.index("TerrainCapture(pay)") < ab.index("g_applyOrig(a, b)"),
       "ApplyBody: the refusal before anything else is done with the build (terrain capture, the company of the build, the engine)")
 check("if (f.pay != pay) continue;" in ref and "((u8*)b)[0x30] = 0;" in ref[:900] and "return 0;" in ref[:1100],
       "  that payload only: its success byte 0, nothing dispatched (the engine's own 'invalid entity' path)")
 check("if (now - f.at > 60000) { f.pay = 0;" in ref and "f.pay = 0; _InterlockedDecrement(&g_failPayN);" in ref, "  matched once, within 60 s")
 fo = nat[nat.index("static void FailOne()"):]
 fo = fo[:fo.index("\n}\n")]
-check("u8* pay = *(u8**)h->cmd;" in fo and "*(u8*)(pay + 0x9b8) == 52" in fo and fo.rstrip().endswith("ReleaseOne();"),
+check("u8* pay = *(u8**)h->cmd;" in fo and "*(u8*)(pay + 0x9b8) == g_kindBuild" in fo and fo.rstrip().endswith("ReleaseOne();"),
       "FailOne: the held command's payload noted (a build), then given to the engine like a released one (the tool gets its answer)")
 check(nat.count("else if (g_nFailIds > 0 && IsFailed(g_held[g_heldHead % 64]->id)) FailOne(); else ReleaseOne();") == 2,
       "  in both release loops (the mod silent, and by id)")
