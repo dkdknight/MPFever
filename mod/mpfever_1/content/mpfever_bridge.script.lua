@@ -14306,7 +14306,12 @@ local function deadEnds()
 		if k == 1 then
 			local e = segs[1]
 			local c = api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE)
-			if c and c.type == 0 and c.roadTemplate and c.roadTemplate ~= "" then
+			-- (0.9.11, autotest c464b of 2026-12-17: the dead end chosen was a construction's own street (3971), the engine's removal
+			-- proposal of that segment alone crashed the game on its own assertion AreAllNodesEmpty, MPFever or not, see the NOTE of
+			-- 0.7.x) a construction's segment is no dead end for the scenarios. MPFEVER_DEADENDCON=1: kept, as before
+			local okC, con = pcall(function() return api.engine.system.streetConnectorSystem.getConstructionEntityForEdge(e) end)
+			local ofCon = okC and type(con) == "number" and con >= 0 and os.getenv("MPFEVER_DEADENDCON") ~= "1"
+			if c and c.type == 0 and c.roadTemplate and c.roadTemplate ~= "" and not ofCon then
 				list[#list + 1] = n
 				edgeOf[n] = { e = e, other = (c.node0 == n) and c.node1 or c.node0, c = c }
 			end

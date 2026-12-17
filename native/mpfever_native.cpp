@@ -385,7 +385,7 @@ static const BuildAddrs BUILDS[] = {
     // (0.9.11) 40464 (clang): no Command move constructor left (made inline everywhere: CmdMove does it), preIter = the call site
     // of ClearPositions in RunGameSimLoop (the pre-iteration function is inline too, see InstallPreIterSite); Swap and Sync (the
     // timing probe only) not found again
-    { 0x6b226566, 0xebd7f0, 0, 0xebca70, 0x549edd0, 0xec3010, 0, 0, 0x11bf2c, 0, 0, 0x11bf8b, UI_SITES_40464, (int)(sizeof(UI_SITES_40464) / sizeof(UI_SITES_40464[0])) },   // 40464
+    { 0x6b226566, 0xebd7f0, 0, 0xebca70, 0x549edd0, 0xec3010, 0, 0, 0x11bf2c, 0x5431cd0, 0x1018a39, 0x11bf8b, UI_SITES_40464, (int)(sizeof(UI_SITES_40464) / sizeof(UI_SITES_40464[0])) },   // 40464
 };
 // (0.9.11) the game made with clang (build 40464 and, by its stamp, nothing else yet): other function prologues, other places
 static bool g_clang = false;
@@ -7923,6 +7923,22 @@ static void SetupSimPools()
 // the simulation systems, the renderer and the loaders keep every core.
 static void PatchScriptPool(uptr base)
 {
+    if (g_clang) {
+        // (0.9.11) 40464: "call hardware_concurrency / cmp eax,7 / jg (shared pool) / mov byte [rbp-9],0 / mov [rbp-18h],1 / call
+        // hardware_concurrency / (threads/2, at least 1)": the jump and the second call are taken out, as on 40425
+        static const u8 c464[] = { 0x83, 0xF8, 0x07, 0x7F, 0x41, 0xC6, 0x45, 0xF7, 0x00, 0xC7, 0x45, 0xE8, 0x01, 0x00, 0x00, 0x00, 0xE8 };
+        u8* q = g_knownPool ? (u8*)(base + g_knownPool) : 0;
+        if (!q || memcmp(q, c464, sizeof(c464)) != 0) return;
+        DWORD pr;
+        VirtualProtect(q, 32, PAGE_EXECUTE_READWRITE, &pr);
+        q[3] = 0x90; q[4] = 0x90;                                            // never the shared pool
+        u8* c = q + 16;                                                      // threads/2 -> 0, so 1 worker
+        c[0] = 0x31; c[1] = 0xC0; c[2] = 0x0F; c[3] = 0x1F; c[4] = 0x00;
+        VirtualProtect(q, 32, pr, &pr);
+        FlushInstructionCache(GetCurrentProcess(), q, 32);
+        g_scriptPoolPatched = true;
+        return;
+    }
     static const u8 expect[] = { 0x83, 0xF8, 0x08, 0x0F, 0x8D, 0x25, 0x01, 0x00, 0x00,     // cmp eax,8 / jge (shared pool)
                                  0xC7, 0x44, 0x24, 0x20, 0x01, 0x00, 0x00, 0x00,           // mov [rsp+20h],1
                                  0xE8 };                                                   // call hardware_concurrency
@@ -8023,6 +8039,22 @@ static void PatchLuaSeed(uptr base)
 {
     char v[4] = {};
     if (GetEnvironmentVariableA("MPFEVER_LUASEED", v, 3) > 0 && v[0] == '0') return;
+    if (g_clang) {
+        // (0.9.11) 40464: makeseed is inline in lua_newstate (0x57404b0), its hash of the addresses unrolled; its last three
+        // instructions and the store "movzx ecx,bh / add ecx,edx / xor ecx,eax / mov [rbx+120h],ecx" (g->seed) become
+        // "mov ecx,'MPFV' / mov [rbx+120h],ecx" (the same seed as before; eax and edx are not read after it)
+        static const u8 s464[] = { 0x0F, 0xB6, 0xCF, 0x01, 0xD1, 0x31, 0xC1, 0x89, 0x8B, 0x20, 0x01, 0x00, 0x00, 0x48, 0x89, 0xD8 };
+        u8* q = (u8*)(base + 0x57406ff);
+        if (memcmp(q, s464, sizeof(s464)) != 0) return;
+        const u8 c[] = { 0xB9, 0x56, 0x46, 0x50, 0x4D, 0x89, 0x8B, 0x20, 0x01, 0x00, 0x00, 0x90, 0x90 };
+        DWORD pr;
+        if (!VirtualProtect(q, sizeof(c), PAGE_EXECUTE_READWRITE, &pr)) return;
+        memcpy(q, c, sizeof(c));
+        VirtualProtect(q, sizeof(c), pr, &pr);
+        FlushInstructionCache(GetCurrentProcess(), q, sizeof(c));
+        g_luaSeedFixed = true;
+        return;
+    }
     u8* f = (u8*)(base + RVA_LUA_MAKESEED);
     if (memcmp(f, P_LUA_MAKESEED, sizeof(P_LUA_MAKESEED)) != 0) {
         // another build: found by its signature (the same code, but for the distance to the security cookie at +9)
@@ -8057,8 +8089,14 @@ extern "C" BOOL WINAPI DllMain(HMODULE inst, DWORD reason, void*)
             PatchLuaSeed(g_base);
             SetupHeadlessImports();
             SetupHideDlc();
+            if (g_clang) {
+                // (0.9.11) 40464's lua_load: "push rsi / sub rsp,60h / mov rsi,rcx / mov rax,[rsp+90h]" (its 5th argument)
+                static const u8 P_LUA_LOAD_C[] = { 0x56, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00 };
+                if (g_knownLua) { RVA_LUA_LOAD = g_knownLua; InstallDetour(RVA_LUA_LOAD, P_LUA_LOAD_C, sizeof(P_LUA_LOAD_C), (void*)&LuaLoadDetour, (void**)&g_luaLoadOrig); }
+            } else {
             u8* ll = FindUnique(g_base, P_LUA_LOAD, (int)sizeof(P_LUA_LOAD), g_knownLua);
             if (ll) { RVA_LUA_LOAD = (u32)((uptr)ll - g_base); InstallDetour(RVA_LUA_LOAD, P_LUA_LOAD, sizeof(P_LUA_LOAD), (void*)&LuaLoadDetour, (void**)&g_luaLoadOrig); }
+            }
         }
         HANDLE t = CreateThread(0, 0, Init, 0, 0, 0);
         if (t) CloseHandle(t);
