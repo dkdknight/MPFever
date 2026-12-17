@@ -355,6 +355,20 @@ static const u32 UI_SITES_40420[] = {
     0x5bf08d,   // UI::TrackModifier::Build
     0x28a3024, 0x28a3871,   // entity window builtins
 };
+// (0.9.11) build 40464 of 2026-12-17 (Steam stamp 6b226566): the game is now made with another compiler (clang), every function
+// has another code; the same tools found again by their source files (the Actions/*.cpp names they hold) and by the call graph
+// (Add's 43 callers, as on 40444)
+static const u32 UI_SITES_40464[] = {
+    0x669c11,   // UI::Bulldozer::Apply
+    0x6ea94a,   // UI::ConstructionBuilder::MousePressed
+    0x718585,   // tool (unnamed on 40420; next to CrosswalkModifier.cpp)
+    0x733b54, 0x734005, 0x73433d,   // UI::LaneModifier::Apply
+    0x73e76a,   // UI::ModuleBuilder::MousePressed
+    0x7948c9,   // UI::StreetBuilder::UpdateEngine
+    0x7bf3de,   // UI::StreetTerminalBuilder (stops, signals, waypoints)
+    0x7fb239,   // UI::TrackModifier::Build
+    0x4a45d81, 0x4a3e85b,   // entity window builtins (signal, railroad crossing)
+};
 static const u32* UI_ADD_SITES = UI_SITES_40408;
 static int UI_ADD_N = (int)(sizeof(UI_SITES_40408) / sizeof(UI_SITES_40408[0]));
 
@@ -368,7 +382,16 @@ struct BuildAddrs {
 static const BuildAddrs BUILDS[] = {
     { 0x6ab69fe5, 0x9d29c0, 0x9cedb0, 0x9ceff0, 0x30393d0, 0x9e1c10, 0x9d2d20, 0x11f650, 0x157860, 0x2fbdf70, 0xaaec2c, 0x11eb9b, UI_SITES_40408, (int)(sizeof(UI_SITES_40408) / sizeof(UI_SITES_40408[0])) },   // 40408
     { 0x6ac50427, 0x9d4040, 0x9d0430, 0x9d0670, 0x3040c90, 0x9e33b0, 0x9d43a0, 0x11f690, 0x1578a0, 0x2fc58c0, 0xab00fc, 0x11ebdb, UI_SITES_40420, (int)(sizeof(UI_SITES_40420) / sizeof(UI_SITES_40420[0])) },   // 40420
+    // (0.9.11) 40464 (clang): no Command move constructor left (made inline everywhere: CmdMove does it), preIter = the call site
+    // of ClearPositions in RunGameSimLoop (the pre-iteration function is inline too, see InstallPreIterSite); Swap and Sync (the
+    // timing probe only) not found again
+    { 0x6b226566, 0xebd7f0, 0, 0xebca70, 0x549edd0, 0xec3010, 0, 0, 0x11bf2c, 0, 0, 0x11bf8b, UI_SITES_40464, (int)(sizeof(UI_SITES_40464) / sizeof(UI_SITES_40464[0])) },   // 40464
 };
+// (0.9.11) the game made with clang (build 40464 and, by its stamp, nothing else yet): other function prologues, other places
+static bool g_clang = false;
+// the command kinds (the byte at +0x9b8 of a command's payload) MPFever reads: 40464 has one more kind, inserted before
+// JournalBookAsset, so every kind from 22 on is one higher (WorldBuildProposal 52 -> 53, ScriptingSendEvent 27 -> 28)
+static u32 g_kindBuild = 52, g_kindScript = 27;
 static bool SelectBuild(u32 stamp);
 static u32 g_knownLua = 0, g_knownPool = 0;
 // (0.8.9) the game's build stamp (its exe's TimeDateStamp), for the readings measured on one build only
@@ -939,6 +962,16 @@ extern "C" u64 SwapDetour(void* a, void* b)
 
 typedef void (*Dtor0)(void*);
 typedef void* (*MoveCtor0)(void*, void*);
+// (0.9.11) a Command (0x38 bytes: payload, entities vector, shared state, flag) moved from src to dst, src left empty: the engine's
+// move constructor where it has one, else the same moves made here (40464 has it inline everywhere, see Add's own copy of it)
+static void* CmdMove(void* dst, void* src)
+{
+    if (RVA_CMD_MOVE) return ((MoveCtor0)(g_base + RVA_CMD_MOVE))(dst, src);
+    u64* d = (u64*)dst; u64* s = (u64*)src;
+    for (int i = 0; i < 6; i++) { d[i] = s[i]; s[i] = 0; }
+    ((u8*)dst)[0x30] = ((u8*)src)[0x30];
+    return dst;
+}
 static volatile long g_gateMs = 0;
 // Injection spike (MPFEVER_DEFER_ITERS=K): every command the simulation thread is about to apply is moved aside and
 // applied again, in order, at the start of the iteration K iterations later (RunGameSimLoop calls 0x157860 once per
@@ -1756,7 +1789,7 @@ static void TerrainLoadIn(long id)
 static void TerrainInject(void* cmd)
 {
     u8* pay = cmd ? *(u8**)cmd : 0;
-    if (!pay || !Readable(pay, 0x9c0) || *(u8*)(pay + 0x9b8) != 52) return;
+    if (!pay || !Readable(pay, 0x9c0) || *(u8*)(pay + 0x9b8) != g_kindBuild) return;
     GridHit hits[8];
     int n = FindGrids(pay, hits, 8);
     for (int i = 0; i < n; i++) {
@@ -1782,7 +1815,7 @@ static void TerrainInject(void* cmd)
 static void TerrainPattern(void* cmd)
 {
     u8* pay = cmd ? *(u8**)cmd : 0;
-    if (!pay || !Readable(pay, 0x9c0) || *(u8*)(pay + 0x9b8) != 52) return;
+    if (!pay || !Readable(pay, 0x9c0) || *(u8*)(pay + 0x9b8) != g_kindBuild) return;
     GridHit hits[8];
     int n = FindGrids(pay, hits, 8);
     for (int i = 0; i < n; i++) {
@@ -2356,7 +2389,7 @@ static u64 ApplyBody(void* a, void* b, bool inLoop)
     ApplyLocalPlayer("apply");
     u8* pay = *(u8**)b;
     u32 kind = pay ? *(u8*)(pay + 0x9b8) : 255;
-    if (kind == 52 && g_failPayN > 0) {
+    if (kind == g_kindBuild && g_failPayN > 0) {
         u64 now = GetTickCount64();
         for (int i = 0; i < 16; i++) {
             FailPay& f = g_failPay[i];
@@ -2372,12 +2405,12 @@ static u64 ApplyBody(void* a, void* b, bool inLoop)
     }
     if (kind < 128) { if (inLoop) g_kcLoop[kind]++; else g_kcDir[kind]++; }
     AuditFlush(false);
-    if (kind == 52) TerrainCapture(pay);
+    if (kind == g_kindBuild) TerrainCapture(pay);
     if (inLoop && BatchLog()) { Buf l; l.str("bl apply kind ").dec(kind).str(" step ").dec(g_batchStep).str(" iter ").dec(g_iter).str(" batch ").dec(g_batchN); LogLine(l); }
     long ctxPlayer = 0;
     static int noCtx = -1;      // diagnostic MPFEVER_NOCTXPLAYER: the simulation reads the savegame's company during builds too
     if (noCtx < 0) noCtx = GetEnvironmentVariableA("MPFEVER_NOCTXPLAYER", 0, 0) > 0 ? 1 : 0;
-    if (kind == 52 && !noCtx && g_canon && (long)GetCurrentThreadId() == g_simTid) {
+    if (kind == g_kindBuild && !noCtx && g_canon && (long)GetCurrentThreadId() == g_simTid) {
         long cp = *(long*)(pay + 0x36c);
         bool known = cp == g_canon || cp == g_localPlayer;
         for (long i = 0; i < g_nOthers && i < 32; i++) if (cp == g_others[i]) known = true;
@@ -2403,7 +2436,7 @@ static u64 ApplyBody(void* a, void* b, bool inLoop)
     if (inLoop && g_deferIters > 0 && NowUs() > g_deferAfterUs && g_defTail - g_defHead < 250) {
         void* buf = HeapAlloc(GetProcessHeap(), 8, 0x40);
         if (buf) {
-            ((MoveCtor0)(g_base + RVA_CMD_MOVE))(buf, b);
+            CmdMove(buf, b);
             Deferred& d = g_def[g_defTail % 256];
             d.cmd = buf; d.queued = g_iter; d.due = g_iter + g_deferIters; d.exact = false;
             g_defTail++;
@@ -2439,7 +2472,7 @@ static void FailOne()
     Held* h = g_held[g_heldHead % 64];
     u8* pay = *(u8**)h->cmd;
     bool noted = false;
-    if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) {
+    if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) {
         for (int i = 0; i < 16 && !noted; i++) {
             if (g_failPay[i].pay) continue;
             g_failPay[i].at = GetTickCount64(); g_failPay[i].id = h->id; g_failPay[i].pay = pay;
@@ -2532,7 +2565,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
     { static long once = 0; if (_InterlockedIncrement(&once) == 1) { Buf t; t.str("commands added from thread ").dec(GetCurrentThreadId()); LogLine(t); } }
     u32 caller = (u32)((uptr)_ReturnAddress() - g_base);
     if (g_timing) TimingLine("add", caller, g_released);
-    if (BatchLog()) { u8* pay = cmd ? *(u8**)cmd : 0; u32 k = pay && Readable(pay + 0x9b8, 1) ? *(u8*)(pay + 0x9b8) : 255; if (k != 27) { Buf l; l.str("bl add kind ").dec(k).str(" from ").hex(caller).str(" batch ").dec(g_batchN).str(" us ").dec(NowUs()); LogLine(l); } }
+    if (BatchLog()) { u8* pay = cmd ? *(u8**)cmd : 0; u32 k = pay && Readable(pay + 0x9b8, 1) ? *(u8*)(pay + 0x9b8) : 255; if (k != g_kindScript) { Buf l; l.str("bl add kind ").dec(k).str(" from ").hex(caller).str(" batch ").dec(g_batchN).str(" us ").dec(NowUs()); LogLine(l); } }
     if (!g_inRelease) ReadControl();
     if (g_tin.ready) TerrainInject(cmd);
     else if (g_tPattern > 0) TerrainPattern(cmd);
@@ -2540,7 +2573,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
         static long pd = -1;
         if (pd < 0) pd = GetEnvironmentVariableA("MPFEVER_PAYDUMP", 0, 0) > 0 ? 1 : 0;
         u8* pay = cmd ? *(u8**)cmd : 0;
-        if (pd && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) {
+        if (pd && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) {
             Buf b; b.str("payload of a build from ").hex(caller).str(":");
             for (int o = 0; o + 24 <= 0x9c0; o += 8) {
                 u64 vb = *(u64*)(pay + o), ve = *(u64*)(pay + o + 8), vc = *(u64*)(pay + o + 16);
@@ -2553,7 +2586,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
     }
     {   // which Context flags the tools build with (found by comparing commands that differ by one flag): logged once per caller and set of flags
         u8* pay = cmd ? *(u8**)cmd : 0;
-        if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) {
+        if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) {
             u32 bits = (pay[0x358] ? 1u : 0) | (pay[0x360] ? 2u : 0) | (pay[0x362] ? 4u : 0) | (pay[0x3d1] ? 8u : 0) | (pay[0x3d2] ? 16u : 0);
             u64 key = ((u64)caller << 8) | bits;
             static u64 seen[64];
@@ -2579,7 +2612,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
         static int refundOn = -1;
         if (refundOn < 0) { char v[4]; refundOn = (GetEnvironmentVariableA("MPFEVER_REFUNDTIMEOUT", v, 3) > 0 && v[0] == '0') ? 0 : 1; }
         u8* pay = cmd ? *(u8**)cmd : 0;
-        if (refundOn && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) {
+        if (refundOn && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) {
             float* to = (float*)(pay + 0x364);
             u64 nRefund = *(u64*)(pay + 0x380);
             if (IsUiSite(caller)) {
@@ -2602,17 +2635,17 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
         static int replaceFree = -1;
         if (replaceFree < 0) { char v[16] = {}; DWORD n = GetEnvironmentVariableA("MPFEVER_REPLACEFREE", v, sizeof(v)); replaceFree = (n == 1 && v[0] == '0') ? 0 : 1; }
         u8* pay = cmd ? *(u8**)cmd : 0;
-        if (replaceFree && !IsUiSite(caller) && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52 && pay[0x9b0] && pay[0x3d2]) {
+        if (replaceFree && !IsUiSite(caller) && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild && pay[0x9b0] && pay[0x3d2]) {
             *(float*)(pay + 0x368) = 1.0f;
             pay[0x9b0] = 0;
             static long shownF = 0;
             if (shownF++ < 20) { Buf b; b.str("replaced segment free (refund factor 1.0) on a marked stop or signal build (doDust)"); LogLine(b); }
         }
     }
-    if (g_dumpOn) { u8* pay = cmd ? *(u8**)cmd : 0; if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) { char t[16]; Buf tb; tb.str("c").hex(caller); for (int i = 0; i < tb.n && i < 15; i++) t[i] = tb.s[i]; t[tb.n < 15 ? tb.n : 15] = 0; DumpPayload(pay, t); } }
+    if (g_dumpOn) { u8* pay = cmd ? *(u8**)cmd : 0; if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) { char t[16]; Buf tb; tb.str("c").hex(caller); for (int i = 0; i < tb.n && i < 15; i++) t[i] = tb.s[i]; t[tb.n < 15 ? tb.n : 15] = 0; DumpPayload(pay, t); } }
     if (IsUiSite(caller)) {
         u8* pay = cmd ? *(u8**)cmd : 0;
-        if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) {
+        if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) {
             u32 ctxBefore = *(u32*)(pay + 0x36c);
             int nv = 0, n = 0;
             bool fix = g_canon && g_localPlayer && g_canon != g_localPlayer;
@@ -2649,7 +2682,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                 h->list = list;
                 h->site = caller;
                 h->id = ++g_nextId;
-                ((MoveCtor)(g_base + RVA_CMD_MOVE))(h->cmd, cmd);
+                CmdMove(h->cmd, cmd);
                 MoveFunction(h->done, (u8*)done);
                 memcpy(h->progress, progress, 0x10);
                 memset(progress, 0, 0x10);
@@ -2661,7 +2694,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                 u32 cbits = 0;
                 {
                     u8* pay = *(u8**)h->cmd;
-                    if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52)
+                    if (pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild)
                         cbits = (pay[0x358] ? 1u : 0) | (pay[0x360] ? 2u : 0) | (pay[0x362] ? 4u : 0) | (pay[0x3d1] ? 8u : 0) | 32u;
                 }
                 Buf b; b.str("deferred build ").dec(h->id).str(" from tool site ").hex(caller).str(" context ").dec(cbits); LogLine(b);
@@ -2681,7 +2714,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                     // instruction. MPFEVER_EO40444=0: 40425 only, as before.
                     static int eo44 = -1;
                     if (eo44 < 0) { char v[4] = {}; eo44 = (GetEnvironmentVariableA("MPFEVER_EO40444", v, 3) == 1 && v[0] == '0') ? 0 : 1; }
-                    if (eoOn && (g_buildStamp == 0x6ad9ce10u || (eo44 && g_buildStamp == 0x6af6fd97u)) && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == 52) {
+                    if (eoOn && (g_buildStamp == 0x6ad9ce10u || (eo44 && g_buildStamp == 0x6af6fd97u)) && pay && Readable(pay, 0x9c0) && *(u8*)(pay + 0x9b8) == g_kindBuild) {
                         u64 eb = *(const u64*)(pay + 0x128), ee = *(const u64*)(pay + 0x130);
                         if (eb > 0x10000 && ee > eb && (ee - eb) % 0x1a0 == 0 && (ee - eb) / 0x1a0 <= 16 && Readable((void*)eb, (u32)(ee - eb))) {
                             u32 n = (u32)((ee - eb) / 0x1a0);
@@ -2743,6 +2776,43 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
         }
     }
     return g_addOrig(list, out, cmd, done, progress);
+}
+
+// (0.9.11) 40464's prologues of Add and Apply (push rbp, r15..r12, rsi, rdi, rbx, then sub rsp)
+static const u8 P_ADD_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA8, 0x04, 0x00, 0x00 };
+static const u8 P_APPLY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78 };
+// (0.9.11) 40464 has no pre-iteration function: RunGameSimLoop does its work inline before it walks the command vector,
+//   mov rax,[rax+8] / mov edx,[rax+20Ch] / mov rcx,[rax+18h] / call ClearPositions      (rax: what 40425's 0x157860 got)
+// Those 19 bytes become "mov rcx,rax / mov rax,PreIterDetour / call rax", and PreIterDetour's original is a thunk doing the same
+// three moves and jumping to ClearPositions: the iterations are seen as on 40425, the game state at [rcx+8] as before.
+static bool InstallPreIterSite()
+{
+    static const u8 site[] = { 0x48, 0x8B, 0x40, 0x08, 0x8B, 0x90, 0x0C, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x48, 0x18, 0xE8 };
+    u8* at = (u8*)(g_base + RVA_PREITER);
+    Buf b;
+    if (!RVA_PREITER || memcmp(at, site, sizeof(site)) != 0) { b.str("iterations: the call site at ").hex(RVA_PREITER).str(" has other bytes, not hooked"); LogLine(b); return false; }
+    uptr clear = (uptr)(at + 19 + *(int*)(at + 15));
+    u8* th = (u8*)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!th) return false;
+    static const u8 moves[] = { 0x48, 0x8B, 0x41, 0x08, 0x8B, 0x90, 0x0C, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x48, 0x18 };
+    memcpy(th, moves, sizeof(moves));
+    WriteAbsJump(th + sizeof(moves), clear);
+    FlushInstructionCache(GetCurrentProcess(), th, 64);
+    g_preIterOrig = (PreIterF)th;
+    g_clearPos = (ClearPosF)clear;
+    u8 patch[19];
+    patch[0] = 0x48; patch[1] = 0x89; patch[2] = 0xC1;                                   // mov rcx,rax
+    patch[3] = 0x48; patch[4] = 0xB8; *(u64*)(patch + 5) = (u64)&PreIterDetour;         // mov rax,PreIterDetour
+    patch[13] = 0xFF; patch[14] = 0xD0;                                                 // call rax
+    for (int k = 15; k < 19; k++) patch[k] = 0x90;
+    DWORD old;
+    if (!VirtualProtect(at, sizeof(patch), PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(at, patch, sizeof(patch));
+    VirtualProtect(at, sizeof(patch), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, sizeof(patch));
+    b.str("iterations hooked at the call site ").hex(RVA_PREITER).str(", ClearPositions at ").hex((u64)clear - g_base);
+    LogLine(b);
+    return true;
 }
 
 static bool InstallDetour(u32 rva, const u8* expect, int steal, void* detour, void** origOut)
@@ -3299,6 +3369,17 @@ static bool SelectBuild(u32 stamp)
         RVA_REPL_LOOP = (stamp == 0x6ac50427) ? 0x11ea9f : 0;      // return address of the simulation loop's call
         UI_ADD_SITES = b.sites; UI_ADD_N = b.nSites;
         g_knownLua = b.lua; g_knownPool = b.pool;
+        if (stamp == 0x6b226566) {
+            // (0.9.11) 40464, made with clang: none of the places of 40420 below exists there (left at 0: off), the command kinds
+            // from 22 on are one higher. MPFEVER_CLANG464=0: hooks off on 40464, as in 0.9.10.
+            char v[4] = {};
+            if (GetEnvironmentVariableA("MPFEVER_CLANG464", v, 3) == 1 && v[0] == '0') { result = false; return false; }
+            g_clang = true;
+            g_kindBuild = 53; g_kindScript = 28;
+            g_n20 = 0;
+            for (int i = 0; i < 5; i++) g_playerRva[i] = 0;
+            RVA_ADDENTITY = 0; RVA_REMOVEENTITY = 0; RVA_MONEYCHECK = 0; RVA_LINES = 0;
+        }
         result = true;
         return true;
     }
@@ -7616,9 +7697,16 @@ static DWORD WINAPI Init(void*)
         Buf w; w.str(g_bySig ? "unknown game build, its places not all found by their signatures: hooks off" : "unknown game build: hooks off"); LogLine(w);
         return 0;
     }
+    if (g_clang) {
+        // (0.9.11) 40464: other prologues (clang's pushes, then sub rsp), none of them RIP-relative
+        InstallDetour(RVA_ADD, P_ADD_C, sizeof(P_ADD_C), (void*)&AddDetour, (void**)&g_addOrig);
+        InstallDetour(RVA_APPLY, P_APPLY_C, sizeof(P_APPLY_C), (void*)&ApplyDetour, (void**)&g_applyOrig);
+        g_preIterOn = InstallPreIterSite();
+    } else {
     InstallDetour(RVA_ADD, P_ADD, sizeof(P_ADD), (void*)&AddDetour, (void**)&g_addOrig);
     InstallDetour(RVA_APPLY, P_APPLY, sizeof(P_APPLY), (void*)&ApplyDetour, (void**)&g_applyOrig);
-    {
+    }
+    if (!g_clang) {
         // the pre-iteration function ends in a jump to the engine's ClearPositions(world, player): found from that jump
         u8* tp = (u8*)(g_base + RVA_PREITER);
         if (memcmp(tp, P_PREITER, sizeof(P_PREITER)) == 0 && tp[sizeof(P_PREITER)] == 0xE9) {
@@ -7629,31 +7717,36 @@ static DWORD WINAPI Init(void*)
         if (InstallDetour(RVA_PREITER, P_PREITER, sizeof(P_PREITER), (void*)&PreIterDetour, (void**)&g_preIterOrig)) g_preIterOn = true;
         if (RVA_REPL) g_replOn = InstallDetour(RVA_REPL, P_REPL, sizeof(P_REPL), (void*)&ReplDetour, (void**)&g_replOrig);
     }
-    InstallSmoothPacing();
-    InstallNativeStop();
-    InstallDriftDiag();
-    InstallStepSnap();
-    HookWordReads();
-    // (found by their own signatures, on any build where those match exactly once)
-    InstallOrderFixes();
-    InstallIndustryDemand();
-    InstallDecisionSync();
-    InstallFreshIds();
-    PatchSaveCleanup();
-    InstallNoGameAutosave();
-    InstallAirCache();
-    InstallAnimCache();
-    InstallFamSync();
-    InstallModuleBuilderGuard();
-    if (g_layout) InstallToolCompany();
-    if (g_layout) InstallHudShare();
-    if (g_layout) InstallStopSnap();
-    if (g_layout) InstallOpenNet();
-    if (g_layout) InstallBullGrant();
-    InstallVehicleWear();
-    InstallSharedMaint();
-    InstallFastSpan();
-    InstallFastSave();
+    // (0.9.11) on 40464 (clang) none of these was found again yet: their signatures are 40425's code, which could match the
+    // wrong place once in another compiler's code. Each comes back when it is ported (see build 40464 in docs/REGRESSIONS.md).
+    if (g_clang) { Buf c; c.str("40464 (clang): pacing, stops, diagnostics, order fixes, fresh ids, autosave, aircraft/animal caches, wear, maintenance, fast save: not ported yet, off"); LogLine(c); }
+    else {
+        InstallSmoothPacing();
+        InstallNativeStop();
+        InstallDriftDiag();
+        InstallStepSnap();
+        HookWordReads();
+        // (found by their own signatures, on any build where those match exactly once)
+        InstallOrderFixes();
+        InstallIndustryDemand();
+        InstallDecisionSync();
+        InstallFreshIds();
+        PatchSaveCleanup();
+        InstallNoGameAutosave();
+        InstallAirCache();
+        InstallAnimCache();
+        InstallFamSync();
+        InstallModuleBuilderGuard();
+        if (g_layout) InstallToolCompany();
+        if (g_layout) InstallHudShare();
+        if (g_layout) InstallStopSnap();
+        if (g_layout) InstallOpenNet();
+        if (g_layout) InstallBullGrant();
+        InstallVehicleWear();
+        InstallSharedMaint();
+        InstallFastSpan();
+        InstallFastSave();
+    }
     // (0.8.16) the list of the fixes in place, for the host's comparison (see g_fx)
     // (first line: the release this module comes from, see MPF_VERSION; then the fixes)
     { Buf f; f.str("version=").str(MPF_VERSION); f.s[f.n++] = (char)10; for (int i = 0; i < g_fx.n && f.n < 1000; i++) f.s[f.n++] = g_fx.s[i]; WriteSessionFile("native_fx.txt", f.s, f.n); }
