@@ -4394,6 +4394,61 @@ static bool Splice(u8*& mem, u32 rva, int steal, SpliceFn fn)
     return true;
 }
 
+// (0.9.11, build 40464 made with clang, group B) the bytes expected at a place of 40464: "48 8B ?? ..." (?? any byte), compared
+// where they must be, never searched (a 40425 signature could match another place of clang's code)
+static bool B464Is(u32 rva, const char* sig)
+{
+    if (!rva) return false;
+    const u8* p = (const u8*)(g_base + rva);
+    if ((uptr)p < g_textStart || (uptr)p >= g_textEnd) return false;
+    int k = 0;
+    for (const char* q = sig; *q; ) {
+        while (*q == ' ') q++;
+        if (!*q) break;
+        if ((uptr)(p + k) >= g_textEnd) return false;
+        if (q[0] != '?' && p[k] != (u8)(HexVal(q[0]) * 16 + HexVal(q[1]))) return false;
+        k++; q += 2;
+    }
+    return k > 0;
+}
+// (40464) the call (E8) or jump (E9) at rva goes to target
+static bool B464Call(u32 rva, u32 target)
+{
+    const u8* p = (const u8*)(g_base + rva);
+    if (!rva || !target || (p[0] != 0xE8 && p[0] != 0xE9)) return false;
+    return (u64)(p + 5 + *(const i32*)(p + 1)) == g_base + target;
+}
+// (40464) Splice with the stolen bytes cut in two: the first `pre` bytes run BEFORE fn (it sees what they computed and may
+// change it), the rest after it (a test whose flags must follow fn's change of a register). pre = 0: Splice itself
+static bool SpliceSplit(u8*& mem, u32 rva, int steal, int pre, SpliceFn fn)
+{
+    u8* site = (u8*)(g_base + rva);
+    if (steal < 5 || steal > 16 || pre < 0 || pre > steal) return false;
+    Asm a{ mem };
+    a.bn(site, pre);                                               // the first stolen instructions
+    a.b(0x9C);                                                     // pushfq
+    { const u8 t_[] = { 0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 }; a.bn(t_, (int)sizeof(t_)); }
+    { const u8 t_[] = { 0x48, 0x89, 0xE1, 0x48, 0x89, 0xE3, 0x48, 0x83, 0xE4, 0xF0, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00 }; a.bn(t_, (int)sizeof(t_)); }
+    for (int x = 0; x < 6; x++) { const u8 t_[] = { 0xF3, 0x0F, 0x7F, (u8)(0x44 | (x << 3)), 0x24, (u8)(0x20 + 16 * x) }; a.bn(t_, 6); }
+    a.b(0x48); a.b(0xB8); a.imm64((u64)fn);
+    a.b(0xFF); a.b(0xD0);
+    for (int x = 0; x < 6; x++) { const u8 t_[] = { 0xF3, 0x0F, 0x6F, (u8)(0x44 | (x << 3)), 0x24, (u8)(0x20 + 16 * x) }; a.bn(t_, 6); }
+    { const u8 t_[] = { 0x48, 0x89, 0xDC, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5D, 0x5B, 0x5A, 0x59, 0x58, 0x9D }; a.bn(t_, (int)sizeof(t_)); }
+    a.bn(site + pre, steal - pre);                                 // the rest of them
+    a.b(0xFF); a.b(0x25); a.b(0); a.b(0); a.b(0); a.b(0); a.imm64((u64)(site + steal));
+    u8* stub = mem;
+    mem = (u8*)(((u64)a.p + 15) & ~15ull);
+    DWORD old;
+    if (!VirtualProtect(site, steal, PAGE_EXECUTE_READWRITE, &old)) return false;
+    u8 patch[16];
+    patch[0] = 0xE9; *(i32*)(patch + 1) = (i32)(stub - (site + 5));
+    for (int k = 5; k < steal; k++) patch[k] = 0x90;
+    memcpy(site, patch, steal);
+    VirtualProtect(site, steal, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, steal);
+    return true;
+}
+
 // ---------------------------------------------------------------- drift diagnostic (0.8.2, MPFEVER_DRIFTDIAG)
 // The people drift of #150, reproduced on 2026-11-11 (two PCs, "Test Leawood", no input): every new person and rebuilt town
 // building took another entity id on each game, after an entity existed on one game only for a moment; the entity log of test C
@@ -6160,6 +6215,173 @@ static void InstallFreshBuy()
     LogLine(b);
 }
 
+// ---------------------------------------------------------------- fresh ids on build 40464 (clang, 0.9.11)
+// The same decisions as FreshReplay / FreshAdd above, on clang's code of the same functions (read in the dump of 40464):
+//   - ecs::Engine::AddEntity (0x4ff0640, "ecs::Engine::AddEntity" and Engine.cpp's asserts; the engine's layout is 40425's: the
+//     free-id queue at +0xd8, its size +0xf8, the entities' vector at +0x90/+0x98, m_betweenChanges +0x1f0): eight pushes and
+//     "sub rsp,58h", the engine in rdi, then "mov rax,[rdi+0F8h] / test rax,rax / je <the count's path>" at +0x46. The size is
+//     in rax (not r8), the test is a je (not a jne), the caller's return address 0x98 above rsp (not 0x58);
+//   - the copy's replay in ecs::Replicator::Apply (0x4ffbfe0, "entity == c.entity"): "mov rcx,[rbp+0D0h] / lea rdx,[rbp-30h] /
+//     call AddEntity / mov eax,[rbp-30h] / cmp eax,[r12+4] / je": the copy's engine at [rbp+0D0h], the record in r12;
+//   - the commands' own AddEntity calls, in the visitors Apply's jump table calls (kind 4 CustomEntityCreate 0xec3ff0, kind 25
+//     LineCreate 0xec9010: kinds from 22 on are one higher), and the scripts' / CGame's sinks (0x119960 with the thread's list
+//     test, its TLS slot at +128h now; 0x11a800; CGame's m_data at +1F8h now);
+//   - the vehicles bought: vehicle_util_engine::BuyVehicle (0x46e2200) calls AddEntity itself (40425's wrapper is inlined), from
+//     the VehicleBuy visitor (0xecd5d0, kind 43), from Apply's jump table.
+static void FreshReplay464(SavedRegs* r)
+{
+    if (!g_freshOn) return;
+    // (the stolen "mov rcx,[rbp+0D0h]" runs after this: the engine read from the frame)
+    if (FiReplayFresh(*(const u8**)(r->rbp + 0xd0), *(i32*)(r->r12 + 4))) g_freshReplayTid = (long)GetCurrentThreadId();
+}
+
+// AddEntity's test of the queue's size on 40464 (rdi the engine, rax the size just read, "test rax,rax" run after this): 0 for a
+// command's entity, a vehicle bought, or a copy's fresh one
+static void FreshAdd464(SavedRegs* r)
+{
+    if (!g_freshOn) return;
+    long tid = (long)GetCurrentThreadId();
+    if (g_freshReplayTid == tid) {
+        g_freshReplayTid = 0;
+        if (r->rax) { r->rax = 0; _InterlockedIncrement(&g_freshReplay); }
+        return;
+    }
+    if (g_freshBuy && r->rax && tid == g_simTid) {
+        u64 sp = OrigRsp(r);
+        u64 ret0 = *(u64*)(sp + 0x98);
+        if (g_addCallerTid == tid && (ret0 < g_textStart || ret0 >= g_textEnd)) ret0 = g_base + g_addCaller;
+        if (ret0 == g_base + g_buySite[0] && BuyChain(sp + 0xa0)) {
+            u8* gs = (u8*)g_slot;
+            if (gs && Readable(gs + 0x18, 8) && *(u64*)(gs + 0x18) == r->rdi) {
+                long n = _InterlockedIncrement(&g_freshBuyN);
+                if (n <= 12) {
+                    Buf b; b.str("fresh id: a vehicle bought gets ").dec((long)FiCount((const u8*)r->rdi)).str(" (")
+                        .dec((long)r->rax).str(" waiting in the queue) at step ").dec((long)StepOf(gs));
+                    LogLine(b);
+                }
+                r->rax = 0;
+                return;
+            }
+        }
+    }
+    if (g_scriptTid == tid && g_cmdTid != tid) {
+        long k = _InterlockedIncrement(&g_freshScript);
+        if (k <= 16) {
+            u8* as = ApplyingState();
+            Buf b; b.str("script command entity: AddEntity on ").str(as && Readable(as + 0x18, 8) && *(u64*)(as + 0x18) == r->rdi ? "its state's engine" : "another engine")
+                .str(", the state ").str(as == (u8*)g_slot ? "the simulation's" : "NOT the simulation's").str(", count ").dec((long)FiCount((const u8*)r->rdi))
+                .str(", ").dec((long)r->rax).str(" waiting, step ").dec((long)StepOf(as ? as : (u8*)g_slot));
+            LogLine(b);
+        }
+        return;
+    }
+    if (g_cmdTid != tid || !r->rax) return;
+    u64 ra = *(u64*)(OrigRsp(r) + 0x98);
+    u32 ret = (u32)(ra - g_base);
+    if (g_addCallerTid == tid && (ra < g_textStart || ra >= g_textEnd)) ret = g_addCaller;
+    if (ret != g_freshSite[0] && ret != g_freshSite[1]) { _InterlockedIncrement(&g_freshSkip); return; }
+    u8* gs = ApplyingState();
+    if (!gs || !Readable(gs + 0x18, 8) || *(u64*)(gs + 0x18) != r->rdi) { _InterlockedIncrement(&g_freshOther); return; }
+    long n = _InterlockedIncrement(&g_freshCmd);
+    if (n <= 12) {
+        const u8* eng = (const u8*)r->rdi;
+        u64 map = *(const u64*)(eng + 0xe0), ms = *(const u64*)(eng + 0xe8), off = *(const u64*)(eng + 0xf0);
+        i32 head = -1;
+        if (map && ms && !(ms & (ms - 1)) && Readable((void*)map, ms * 8)) {
+            i32* blk = *(i32**)(map + ((off >> 2) & (ms - 1)) * 8);
+            if (blk && Readable(blk, 16)) head = blk[off & 3];
+        }
+        Buf b; b.str("fresh id: a command's new entity gets ").dec((long)FiCount(eng)).str(" (the queue's head ").dec(head).str(", ").dec((long)r->rax)
+            .str(" waiting) at step ").dec((long)StepOf(gs));
+        LogLine(b);
+    }
+    r->rax = 0;
+}
+
+// (40464) ecs::Engine::AddEntity and RemoveEntity, their prologues checked (other features of 40464 detour them: the drift
+// diagnostic's entity rings); 0 when they differ
+static const u8 P_ADDENTITY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58 };
+static const u8 P_REMOVEENTITY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00 };
+static void FindEntityFns464()
+{
+    // (AddEntity: the prologue, "lea rbp,[rsp+50h]", m_betweenChanges at +1F0h; RemoveEntity(entity, flag): the same, then the
+    // flag kept in r15d and the entity in r13d)
+    bool add = memcmp((void*)(g_base + 0x4ff0640), P_ADDENTITY_C, sizeof(P_ADDENTITY_C)) == 0
+        && B464Is(0x4ff0650, "48 8D 6C 24 50 48 C7 45 00 FE FF FF FF 48 8B 81 F0 01 00 00 48 85 C0 0F 84");
+    bool rem = memcmp((void*)(g_base + 0x4ff0bf0), P_REMOVEENTITY_C, sizeof(P_REMOVEENTITY_C)) == 0
+        && B464Is(0x4ff0c13, "48 8B 81 F0 01 00 00 48 85 C0 0F 84 ?? ?? ?? ?? 45 89 C7 41 89 D5");
+    RVA_ADDENTITY = add ? 0x4ff0640 : 0;
+    RVA_REMOVEENTITY = add && rem ? 0x4ff0bf0 : 0;
+    Buf b; b.str("40464: ecs::Engine::AddEntity ").str(add ? "at 4ff0640" : "NOT found (other bytes)").str(", RemoveEntity ").str(add && rem ? "at 4ff0bf0" : "NOT found (other bytes)");
+    LogLine(b);
+}
+
+static void InstallFreshIds464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_FRESHIDS", v, 3) > 0 && v[0] == '0') { Buf b; b.str("fresh ids: the commands' entities take the queue's ids (MPFEVER_FRESHIDS=0)"); LogLine(b); return; }
+    // (the applying state: the order fixes allocate it on 40425; here it is needed whether they are on or not)
+    if (g_applyTls == 0xFFFFFFFFu) g_applyTls = TlsAlloc();
+    const u32 ADD = 0x4ff0640, AT = ADD + 0x46, REP = 0x4ffc190;
+    const char* miss = RVA_ADDENTITY != ADD ? "AddEntity not found" : (g_applyTls == 0xFFFFFFFFu ? "no thread slot for the applying state" : 0);
+    // AddEntity: "mov rsi,rdx / mov rdi,rcx" (+0x2d), the queue's size "mov rax,[rdi+0F8h] / test rax,rax / je" (+0x46), the queue's
+    // head popped when it is not empty ("mov rdx,[rdi+0F0h]"), the count's path "mov rdx,[rdi+98h] / mov rbx,rdx / sub rbx,[rdi+90h]"
+    if (!miss && !(B464Is(ADD + 0x2d, "48 89 D6 48 89 CF")
+        && B464Is(AT, "48 8B 87 F8 00 00 00 48 85 C0 0F 84 4B 01 00 00 48 8B 97 F0 00 00 00")
+        && B464Is(0x4ff07e1, "48 8B 97 98 00 00 00 48 89 D3 48 2B 9F 90 00 00 00"))) miss = "AddEntity's layout differs";
+    // the replay: "mov rcx,[rbp+0D0h] / lea rdx,[rbp-30h] / call AddEntity / mov eax,[rbp-30h] / cmp eax,[r12+4] / je"
+    if (!miss && !(B464Is(REP, "48 8B 8D D0 00 00 00 48 8D 55 D0 E8 ?? ?? ?? ?? 8B 45 D0 41 3B 44 24 04 0F 84") && B464Call(REP + 11, ADD)))
+        miss = "the copy's replay not found";
+    if (!miss) {
+        // the scripts' sink: the thread's list "mov rdx,gs:[58h] / mov rcx,[rdx+rcx*8] / mov rcx,[rcx+128h] / test rcx,rcx / je",
+        // else Apply on CGame's current state "mov rax,[rax+8] / mov rax,[rax+1F8h] / movsxd rcx,[rax+98h] / mov rcx,[rax+rcx*8+78h] /
+        // lea rdx,[rbp-40h] / call Apply / mov rcx,[rsi+38h]"; CGame's own sink the same with "mov rax,[rcx+8]" (counted only)
+        if (B464Is(0x1199d6, "65 48 8B 14 25 58 00 00 00 48 8B 0C CA 48 8B 89 28 01 00 00 48 85 C9 74 67")
+            && B464Is(0x119a56, "4C 89 C6 48 8B 40 08 48 8B 80 F8 01 00 00 48 63 88 98 00 00 00 48 8B 4C C8 78 48 8D 55 C0 E8 ?? ?? ?? ?? 48 8B 4E 38")
+            && B464Call(0x119a74, RVA_APPLY)) RVA_SCRIPT_APPLY_RET = 0x119a79;
+        if (B464Is(0x11a870, "48 8B 41 08 48 8B 80 F8 01 00 00 48 63 88 98 00 00 00 48 8B 4C C8 78 48 8D 55 C0 E8 ?? ?? ?? ?? 48 8B 4E 38")
+            && B464Call(0x11a88b, RVA_APPLY)) RVA_SINK_APPLY_RET = 0x11a890;
+    }
+    if (!miss) {
+        // the commands' own AddEntity calls: CustomEntityCreate's "mov [rbp+108h],rsi / lea rdx,[rbp+110h] / mov [rbp+0B8h],rsi /
+        // mov rcx,rsi / call AddEntity / mov eax,[rbp+110h]", LineCreate's "mov [rbp+20h],r14 / lea rdx,[rbp+28h] / mov [rbp+10h],r14 /
+        // mov rcx,r14 / call AddEntity / mov rdx,[rbp+20h]"; each visitor called by Apply's jump table (kinds 4 and 25)
+        bool ce = B464Is(0xec402c, "48 89 B5 08 01 00 00 48 8D 95 10 01 00 00 48 89 B5 B8 00 00 00 48 89 F1 E8 ?? ?? ?? ?? 8B 85 10 01 00 00") && B464Call(0xec4044, ADD)
+            && B464Is(0xec3279, "B3 01 48 8D 4D E0 4C 89 C2 E8") && B464Call(0xec3282, 0xec3ff0);
+        bool lc = B464Is(0xec90f4, "4C 89 75 20 48 8D 55 28 4C 89 75 10 4C 89 F1 E8 ?? ?? ?? ?? 48 8B 55 20") && B464Call(0xec9103, ADD)
+            && B464Is(0xec32d2, "48 8D 4D E0 4C 89 C2 E8") && B464Call(0xec32d9, 0xec9010);
+        if (!ce || !lc) miss = "the vehicles' and lines' AddEntity calls not found";
+        else { g_freshSite[0] = 0xec4049; g_freshSite[1] = 0xec9108; }
+    }
+    u8* mem = miss ? 0 : AllocNear(0x200);
+    if (!miss && !mem) miss = "no memory near the game's code";
+    // (the replay first, as on 40425; its 11 stolen bytes run after the call; AddEntity's load runs before it, its test after)
+    if (!miss && !Splice(mem, REP, 11, FreshReplay464)) miss = "the copy's replay not hooked";
+    if (!miss && !SpliceSplit(mem, AT, 10, 7, FreshAdd464)) miss = "AddEntity not hooked";
+    Buf b;
+    if (miss) { b.str("fresh ids (40464): OFF (").str(miss).str("), the commands' entities take the queue's ids"); LogLine(b); return; }
+    g_freshOn = true;
+    Fx("freshids");
+    b.str("fresh ids (40464): the vehicles and lines that commands make (AddEntity returning to ").hex(g_freshSite[0]).str(" or ").hex(g_freshSite[1])
+        .str(", the loop's commands and the scripts', Apply returning to ").hex(RVA_SCRIPT_APPLY_RET).str(") get fresh ids, AddEntity at ").hex(RVA_ADDENTITY)
+        .str(" (test at ").hex(AT).str("), the copy's replay at ").hex(REP);
+    LogLine(b);
+    // the vehicles bought (see InstallFreshBuy): AddEntity returning to BuyVehicle "lea rdx,[rbp+300h] / vzeroupper / call AddEntity /
+    // mov ebx,[rbp+300h] / mov [r13],ebx", BuyVehicle returning to the VehicleBuy visitor "lea rcx,[rbp+24h] / call BuyVehicle /
+    // mov eax,[rbp+24h] / mov [rsi+50h],eax", the visitor returning to Apply's jump table "lea rcx,[rbp-20h] / mov rdx,r8 / call / jmp"
+    v[0] = 0;
+    Buf c;
+    if (GetEnvironmentVariableA("MPFEVER_FRESHBUY", v, 3) > 0 && v[0] == '0') { c.str("fresh ids: the vehicles bought take the queue's ids (MPFEVER_FRESHBUY=0)"); LogLine(c); return; }
+    bool s0 = B464Is(0x46e2cb2, "48 8D 95 00 03 00 00 C5 F8 77 E8 ?? ?? ?? ?? 8B 9D 00 03 00 00 41 89 5D 00") && B464Call(0x46e2cbc, ADD);
+    bool s1 = B464Is(0xecd664, "48 8D 4D 24 E8 ?? ?? ?? ?? 8B 45 24 89 46 50") && B464Call(0xecd668, 0x46e2200);
+    bool s2 = B464Is(0xec3142, "48 8D 4D E0 4C 89 C2 E8 ?? ?? ?? ?? E9") && B464Call(0xec3149, 0xecd5d0);
+    if (!s0 || !s1 || !s2) { c.str("fresh ids: the vehicles bought take the queue's ids (a call of the chain not found on 40464)"); LogLine(c); return; }
+    g_buySite[0] = 0x46e2cc1; g_buySite[1] = 0xecd66d; g_buySite[2] = 0xec314e;
+    g_freshBuy = true;
+    c.str("fresh ids: the vehicles bought too (AddEntity returning to ").hex(g_buySite[0]).str(" from ").hex(g_buySite[1]).str(" from ").hex(g_buySite[2]).str(")");
+    LogLine(c);
+}
+
 // ---------------------------------------------------------------- the tools' company (ported from TPF3-MP, MIT)
 // Ported from TPF3-MP's "The tools' player" (docs/HOOKS.md, crates/tpf3mp-hook/src/toolplayer.rs, signatures of
 // profiles/tf3_build40420_steam_windows/hooks.toml). UI::CGameUI's constructor reads the save's player once and hands each
@@ -7728,7 +7950,8 @@ static DWORD WINAPI Init(void*)
 
         // (end of A2)
         // [B] determinism: fresh ids, order fixes, decisions, industry demand, families, account clear
-
+        FindEntityFns464();
+        InstallFreshIds464();
         // (end of B)
         // [C] aircraft/animal caches, vehicle wear, shared maintenance, autosave, save clean-up
 
