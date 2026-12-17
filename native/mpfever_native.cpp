@@ -5260,10 +5260,11 @@ static void InstallOrderFixes()
 //     right after the GameTime component is found (init streets, town creation, street expansion, MakeStreetProposal, the
 //     accounts' journal, the land vehicles' shuffle, the horns); their displacement 3Ch becomes 40h (updateCount), as 40425's calls
 //     were sent to updateCount's getter;
+//   - the town street field: StreetField::At (0x4fa2870), see TownField464;
 //   - the animals in one piece: AnimalMoveSystem's update (vtable slot 12, 0xfebc20) has the pool's loop inlined: "cmp dword
 //     [rbp+100h],81h / jb <one thread>" (count <= 128: no chunks); its 81h becomes 7FFFFFFFh (40425's chunk size 7FFFFFFFh).
 // Not ported (OFF on 40464): destination candidates, departures, arrivals, vehicles at stop (the engine's maps there are flat
-// hash maps in 40464, other code), the town street field, the road entries; the three test-only ones (platform visit and
+// hash maps in 40464, other code), the road entries; the three test-only ones (platform visit and
 // candidates, needs path) and the diagnostics (animal moves log, MPFEVER_NOANIMALMOVE, MPFEVER_PERSONSERIAL, MPFEVER_VEHSERIAL).
 static void FixFreedIds464(SavedRegs* r) { u64 p = r->r13 + 0x1f0; if (Readable((void*)p, 8)) SortEntityVector(*(u64*)p, 0); }
 static void FixLandVehicles464(SavedRegs* r)
@@ -5295,6 +5296,29 @@ static void FixTickEpoch464(SavedRegs* r)
     c.rdi = *(u64*)(r->rbp + 0x1b8);
     c.rsi = *(u64*)(r->rbp + 0x1c0);
     FixTickEpoch(&c);
+}
+
+// 8 on 40464: StreetField::At (0x4fa2870, called from the streets' expansion 0xe0fd50; the cell of 50 m, "vdivss / vaddss 0.5 /
+// vroundss 9"), its cache still a std::map at +18h: clang's lower_bound leaves the node found in rax, then "cmp byte [rax+19h],0 /
+// je <the node's key compared, the cached answer returned>" at +0xe4; the miss path computes the answer at the point asked and
+// searches the map again before its insert (a key there already: nothing inserted, the answer computed returned). The je is made
+// 6 bytes of nop: every call takes the miss path, as 40425's splice gave the lookup the map's head
+static bool TownField464()
+{
+    const u32 F = 0x4fa2870;
+    if (!B464Is(F + 0x65, "C5 F2 5E CA C5 FA 10 1D ?? ?? ?? ?? C5 F2 58 CB C4 E3 71 0A C9 09 C5 7A 2C F1")
+        || !B464Is(F + 0x91, "48 8B 49 18 4C 8B 59 08 41 80 7B 19 00 48 89 C8 75 41")
+        || !B464Is(F + 0xe4, "80 78 19 00 0F 84 C6 00 00 00 4C 8B 7F 08 4C 2B 3F")
+        || !B464Is(F + 0x1b4, "45 31 C0 44 39 70 20 41 0F 9F C0 45 31 D2 39 68 1C 41 0F 9F C2 45 0F 44 D0 48 39 C8 0F 84 18 FF FF FF")
+        || !B464Is(F + 0x292, "80 78 19 00 75 1C 31 C9 44 39 70 20 0F 9E C1 31 D2 39 68 1C 0F 9E C2 0F 44 D1 84 D2 0F 85 7A 01 00 00")) return false;
+    u8* p = (u8*)(g_base + F + 0xe8);
+    static const u8 nop6[] = { 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00 };
+    DWORD old;
+    if (!VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(p, nop6, 6);
+    VirtualProtect(p, 6, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 6);
+    return true;
 }
 
 // (40464) the lea of a type descriptor at rva ("lea r64,[rip+x]"): its RTTI name is `name`
@@ -5345,9 +5369,11 @@ static void InstallOrderFixes464()
         if (k == 10) layout = layout && tickOk && g_getUpdRva && g_applyTls != 0xFFFFFFFFu && GetEnvironmentVariableA("MPFEVER_NOTICKEPOCH", 0, 0) == 0;
         if (k == 11) layout = layout && queueOk && GetEnvironmentVariableA("MPFEVER_NOFREEMIN", 0, 0) == 0;
         bool ok = layout && SpliceSplit(mem, s->at, s->steal, s->pre, s->fn);
+        // (the town street field: a patch, no splice, see TownField464)
+        if (k == 8) ok = GetEnvironmentVariableA("MPFEVER_NOTOWNFIELD", 0, 0) == 0 && TownField464();
         if (k == 10) tickOn = ok;
         if (ok) Fx(ORDER_FIXES[k].name);
-        b.str(" ").str(ORDER_FIXES[k].name).str(ok ? " on" : (s ? " OFF" : " OFF (not ported)")).str(k + 1 < ORDER_N ? "," : "");
+        b.str(" ").str(ORDER_FIXES[k].name).str(ok ? " on" : (s || k == 8 ? " OFF" : " OFF (not ported)")).str(k + 1 < ORDER_N ? "," : "");
     }
     b.str(", road entries OFF (not ported)");
     LogLine(b);
