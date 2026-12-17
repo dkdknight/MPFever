@@ -8218,7 +8218,7 @@ static void InstallCompanies464()
     }
     {
         Buf b; b.str("game-state copy (Replicate, 40464): ");
-        if (g_replOn) b.str("hooked at ").hex(RVA_REPL).str(", the loop's call returns to ").hex(RVA_REPL_LOOP).str(g_clearSame == 1 ? "" : "; the others' positions not emptied before it (until the account clear is ported)");
+        if (g_replOn) b.str("hooked at ").hex(RVA_REPL).str(", the loop's call returns to ").hex(RVA_REPL_LOOP).str(g_clearSame == 1 ? "" : "; the others' positions emptied before it only when the account clear is on (said below)");
         else b.str(callOk ? "NOT hooked (its first bytes differ)" : "NOT hooked (the loop's call is not at 11bdcd)");
         LogLine(b);
     }

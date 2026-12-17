@@ -5,11 +5,18 @@ MPFever - Changelog
 
   - FIX (game build 40464 of 2026-12-17): Urban Games now builds Transport Fever 3 with another compiler (clang): every
     place of MPFever's native module had other code, the module found 1 of its 107 places and switched itself off (more
-    resynchronisations, no Multiplayer page in the main menu, no MPFever card in the pause menu). Found again on 40464: the
-    builds held until their step (CommandList::Add, Apply, the simulation's iterations at their call site, the 12 tool sites),
-    the command kinds (one more kind in 40464: a build is kind 53 instead of 52), the Lua hash seed (inline in lua_newstate),
-    the game scripts' pool of one worker, the main menu's and the pause menu's pages (lua_load). MPFEVER_CLANG464=0: hooks off
-    on 40464, as in 0.9.10.
+    resynchronisations, no Multiplayer page in the main menu, no MPFever card in the pause menu, no separate companies' tools).
+    Every place was found again on 40464, one by one (the source files' texts, the call graph, the classes' names) and each
+    patch checks the exact 40464 bytes first: the builds held until their step (Add, Apply, the iterations at their call site,
+    the 12 tool sites), the command kinds (40464 has a new IndustrySpawn command, kind 21: a build is kind 53 instead of 52),
+    the Lua hash seed, the game scripts' pool of one worker, the main menu's and the pause menu's pages, the native stop points
+    and the steps' pacing, the separate companies (the game-state copy, 47 readings of the local-player word, the tools'
+    company, money check, line viewers, shared stations, stops on other roads, open tracks, bulldozer grants, module builder
+    guard), the determinism fixes (fresh ids, order fixes, simulation seeds, account clear, families, aircraft and animal
+    figures), vehicle wear, shared maintenance, no game autosave in sessions, saves without world changes, the drift
+    diagnostic and the bitmap span. Left off on 40464: the order of vehicles at a stop and of road entries (the engine's code
+    was rewritten), the industries' demand fix (not needed: industries now come from a command, the same on every game), the
+    faster saves (off by default anyway). MPFEVER_CLANG464=0: hooks off on 40464, as in 0.9.10. The launcher knows 40464.
   - AUTOTEST: the dead ends the scenarios take leave out a construction's own street (the engine's removal of that segment
     alone crashes the game on its own assertion AreAllNodesEmpty, MPFever or not; MPFEVER_DEADENDCON=1: as before).
 

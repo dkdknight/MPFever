@@ -4621,9 +4621,11 @@ namespace MPFever
         /// every game: its own (chat.txt) and the clients' ("chatmsg").</summary>
         /// <summary>The game builds MPFever was made and checked for (an update of the game changes the engine's code: until
         /// MPFever follows, its fixes may not all work there).</summary>
-        static readonly string[] KnownBuilds = { "40408", "40420", "40423", "40425", "40444" };   // (40425: the places found by signature, checked 2026-10-24/25)
+        static readonly string[] KnownBuilds = { "40408", "40420", "40423", "40425", "40444", "40464" };   // (40425: the places found by signature, checked 2026-10-24/25)
         // (0.9.2: 40444, the game update of 2026-11-19, Steam stamp 6af6fd97: every place of the native module found again, see
         // native/mpfever_sigs.txt and tests/test_build40444_092.py)
+        // (0.9.11: 40464, the game update of 2026-12-17, Steam stamp 6b226566, the first build made with clang: the native module's
+        // places found again one by one, see BUILDS in native/mpfever_native.cpp and tests/test_build40464_0911.py)
         readonly HashSet<string> buildsWarned = new HashSet<string>();
 
         /// <summary>A game ready on a build MPFever does not know (the game was updated): every player is told, once.</summary>

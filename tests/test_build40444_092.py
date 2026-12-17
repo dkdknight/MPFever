@@ -96,7 +96,7 @@ check("(g_buildStamp == 0x6ad9ce10u || (eo44 && g_buildStamp == 0x6af6fd97u))" i
       "stops and signals at the click read on 40444 too (MPFEVER_EO40444=0: 40425 only)")
 
 # the launcher
-check('KnownBuilds = { "40408", "40420", "40423", "40425", "40444" }' in mf, "the launcher knows 40444 (no warning in the chat)")
+check(re.search(r'KnownBuilds = \{ "40408", "40420", "40423", "40425", "40444"[ ,"0-9]*\}', mf) is not None, "the launcher knows 40444 (no warning in the chat)")
 check('stamp == 0x6af6fd97 ? "40444" : stamp == 0x6ad9ce10 ? "40425"' in rep and 'stamp == 0x6af6fd97 ? "40444" : stamp == 0x6ad9ce10 || stamp == 0x6ad9e27e ? "40425"' in rep,
       "  the report header and the build tag name it")
 check('case "6af6fd97": case "6ad9ce10":' in rep, "  Steam's executable")

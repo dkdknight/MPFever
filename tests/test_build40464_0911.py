@@ -60,6 +60,8 @@ check("static void* CmdMove(void* dst, void* src)" in nat and "CmdMove(h->cmd, c
       "a held command moved by CmdMove (the engine's constructor when it has one)")
 check("g_preIterOn = InstallPreIterSite();" in nat, "the iterations hooked at their call site on 40464")
 check('stamp == 0x6b226566 ? "40464"' in rep and 'case "6b226566":' in rep, "the report names 40464 (Steam)")
+mf = read("launcher", "MainForm.cs")
+check('"40444", "40464" };' in mf, "the launcher knows 40464 (no « not adapted » warning in the chat)")
 
 
 def exe_bytes(path):
