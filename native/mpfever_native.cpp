@@ -7719,7 +7719,24 @@ static DWORD WINAPI Init(void*)
     }
     // (0.9.11) on 40464 (clang) none of these was found again yet: their signatures are 40425's code, which could match the
     // wrong place once in another compiler's code. Each comes back when it is ported (see build 40464 in docs/REGRESSIONS.md).
-    if (g_clang) { Buf c; c.str("40464 (clang): pacing, stops, diagnostics, order fixes, fresh ids, autosave, aircraft/animal caches, wear, maintenance, fast save: not ported yet, off"); LogLine(c); }
+    if (g_clang) {
+        { Buf c; c.str("40464 (clang): the fixes below that were not ported say so (or are silent): off"); LogLine(c); }
+        // [A1] separate companies: the local-player word (Replicate, its readings, the player reads)
+
+        // (end of A1)
+        // [A2] separate companies: tools, money check, line viewers, HUD, stops, open network, bulldozer
+
+        // (end of A2)
+        // [B] determinism: fresh ids, order fixes, decisions, industry demand, families, account clear
+
+        // (end of B)
+        // [C] aircraft/animal caches, vehicle wear, shared maintenance, autosave, save clean-up
+
+        // (end of C)
+        // [D] pacing, native stop, step snap, drift diagnostic, fast span, fast save
+
+        // (end of D)
+    }
     else {
         InstallSmoothPacing();
         InstallNativeStop();
