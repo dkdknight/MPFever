@@ -6566,17 +6566,15 @@ static void FreshAdd464(SavedRegs* r)
     r->rax = 0;
 }
 
-// (40464) ecs::Engine::AddEntity and RemoveEntity, their prologues checked (other features of 40464 detour them: the drift
-// diagnostic's entity rings); 0 when they differ
-static const u8 P_ADDENTITY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58 };
-static const u8 P_REMOVEENTITY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00 };
+// (40464) ecs::Engine::AddEntity and RemoveEntity, their prologues checked (the drift diagnostic of 40464 detours them with
+// P_ADDENTITY_C / P_REMOVEENTITY_C, the same bytes); 0 when they differ
 static void FindEntityFns464()
 {
     // (AddEntity: the prologue, "lea rbp,[rsp+50h]", m_betweenChanges at +1F0h; RemoveEntity(entity, flag): the same, then the
     // flag kept in r15d and the entity in r13d)
-    bool add = memcmp((void*)(g_base + 0x4ff0640), P_ADDENTITY_C, sizeof(P_ADDENTITY_C)) == 0
+    bool add = B464Is(0x4ff0640, "55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 58")
         && B464Is(0x4ff0650, "48 8D 6C 24 50 48 C7 45 00 FE FF FF FF 48 8B 81 F0 01 00 00 48 85 C0 0F 84");
-    bool rem = memcmp((void*)(g_base + 0x4ff0bf0), P_REMOVEENTITY_C, sizeof(P_REMOVEENTITY_C)) == 0
+    bool rem = B464Is(0x4ff0bf0, "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC C8 00 00 00")
         && B464Is(0x4ff0c13, "48 8B 81 F0 01 00 00 48 85 C0 0F 84 ?? ?? ?? ?? 45 89 C7 41 89 D5");
     RVA_ADDENTITY = add ? 0x4ff0640 : 0;
     RVA_REMOVEENTITY = add && rem ? 0x4ff0bf0 : 0;
