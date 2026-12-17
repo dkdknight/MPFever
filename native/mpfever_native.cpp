@@ -5243,6 +5243,167 @@ static void InstallOrderFixes()
     Buf t; t.str("simulation seeds from the step count instead of tickCount: ").dec(moved).str(" of ").dec(g_nSimCalls).str(" calls"); LogLine(t);
 }
 
+// ---------------------------------------------------------------- the order fixes on build 40464 (clang, 0.9.11)
+// The same decisions as above, at the same places of clang's code (read in the dump of 40464). Each place's bytes are compared
+// where they must be (never searched: a 40425 signature could match another place of clang's code); one that differs stays off.
+//   - freed ids / free id queue: ecs::Engine::EndModification (0x4fefcb0, "ecs::Engine::EndModification"): the deque's insert of
+//     the freed ids is inlined. The freed ids' vector is still the first member of m_betweenChanges (+1F0h), read at 0x4fefeba
+//     ("mov rax,[r13+1F0h]", r13 the engine) just before the insert; every path of the insert ends at 0x4ff013e ("mov rsi,
+//     [r13+1F0h] / mov qword [r13+1F0h],0", the unique_ptr let go: 40425's "mov rdx,[r12] / mov [r12],r15"), r13 the engine again;
+//   - land vehicles: ecs::LandVehicleMoveSystem::Update2 (0x1021bb0): the vector of {record index, float} is built in registers
+//     (rbx its begin, r15 its end; the system at [rbp+1238h], its records 20 bytes each at [[system+8]]); its loop ends at 0x1022683,
+//     before the seeded shuffle (tickCount read inline at 0x1022729, see the seeds below);
+//   - tick epochs: street_util::AddToEngine (0x45f3810): "mov rcx,[rbp+1B8h] / cmp word [rcx+31Ch],0 / jns" at 0x45f5b60, the
+//     segment's record at [rbp+1B8h], the engine at [rbp+1C0h]; GameTime's updateCount getter 0x344370 (the time object as on
+//     40425: [time+8] the engine, [time+10h] its entity; GameTime 72 bytes, updateCount at +40h, tickCount at +3Ch);
+//   - the seeds: clang inlines GameTime's tickCount getter: its 7 simulation calls of 40425 are 7 inline reads "mov r32,[rax+3Ch]"
+//     right after the GameTime component is found (init streets, town creation, street expansion, MakeStreetProposal, the
+//     accounts' journal, the land vehicles' shuffle, the horns); their displacement 3Ch becomes 40h (updateCount), as 40425's calls
+//     were sent to updateCount's getter;
+//   - the animals in one piece: AnimalMoveSystem's update (vtable slot 12, 0xfebc20) has the pool's loop inlined: "cmp dword
+//     [rbp+100h],81h / jb <one thread>" (count <= 128: no chunks); its 81h becomes 7FFFFFFFh (40425's chunk size 7FFFFFFFh).
+// Not ported (OFF on 40464): destination candidates, departures, arrivals, vehicles at stop (the engine's maps there are flat
+// hash maps in 40464, other code), the town street field, the road entries; the three test-only ones (platform visit and
+// candidates, needs path) and the diagnostics (animal moves log, MPFEVER_NOANIMALMOVE, MPFEVER_PERSONSERIAL, MPFEVER_VEHSERIAL).
+static void FixFreedIds464(SavedRegs* r) { u64 p = r->r13 + 0x1f0; if (Readable((void*)p, 8)) SortEntityVector(*(u64*)p, 0); }
+static void FixLandVehicles464(SavedRegs* r)
+{
+    u64 b = r->rbx, e = r->r15;
+    if (b == e) return;
+    if (!Readable((void*)(r->rbp + 0x1238), 8)) { _InterlockedIncrement(&g_orderRefused[1]); return; }
+    u64 self = *(u64*)(r->rbp + 0x1238);
+    if (e < b || ((e - b) & 7) || (e - b) > (8u << 20) || !Writable((void*)b, e - b) || !Readable((void*)(self + 8), 8)) { _InterlockedIncrement(&g_orderRefused[1]); return; }
+    u64 holder = *(u64*)(self + 8);
+    if (!Readable((void*)holder, 16)) { _InterlockedIncrement(&g_orderRefused[1]); return; }
+    u64 rb = *(u64*)holder, re = *(u64*)(holder + 8);
+    u64 n = (e - b) / 8, nrec = re > rb ? (re - rb) / 20 : 0;
+    u64* ent = (u64*)b;
+    for (u64 i = 0; i < n; i++) { i32 idx = *(i32*)(ent + i); if (idx < 0 || (u64)idx >= nrec) { _InterlockedIncrement(&g_orderRefused[1]); return; } }
+    if (!Readable((void*)rb, nrec * 20)) { _InterlockedIncrement(&g_orderRefused[1]); return; }
+    _InterlockedIncrement(&g_orderSorts[1]);
+    bool sorted = true;
+    for (u64 i = 1; i < n; i++) if (LandKey(rb, ent[i - 1]) > LandKey(rb, ent[i])) { sorted = false; break; }
+    if (sorted) return;
+    _InterlockedIncrement(&g_orderReorders[1]);
+    for (u64 i = 1; i < n; i++) { u64 v = ent[i]; i32 kv = LandKey(rb, v); u64 j = i; while (j > 0 && LandKey(rb, ent[j - 1]) > kv) { ent[j] = ent[j - 1]; j--; } ent[j] = v; }
+}
+// (the segment's record and the engine from the frame, in the registers FixTickEpoch reads on 40425: it writes memory only)
+static void FixTickEpoch464(SavedRegs* r)
+{
+    if (!Readable((void*)(r->rbp + 0x1b8), 16)) { _InterlockedIncrement(&g_orderRefused[10]); return; }
+    SavedRegs c = *r;
+    c.rdi = *(u64*)(r->rbp + 0x1b8);
+    c.rsi = *(u64*)(r->rbp + 0x1c0);
+    FixTickEpoch(&c);
+}
+
+// (40464) the lea of a type descriptor at rva ("lea r64,[rip+x]"): its RTTI name is `name`
+static bool B464Type(u32 rva, const char* name)
+{
+    const u8* p = (const u8*)(g_base + rva);
+    if (!rva || (p[0] != 0x48 && p[0] != 0x4C) || p[1] != 0x8D || (p[2] & 0xC7) != 0x05) return false;
+    const char* nm = (const char*)(p + 7 + *(const i32*)(p + 3) + 0x10);
+    int n = 0;
+    while (name[n]) n++;
+    return Readable(nm, n + 1) && memcmp(nm, name, n + 1) == 0;
+}
+
+static void InstallOrderFixes464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOORDER", 0, 0) > 0) { Buf b; b.str("order fixes: off (MPFEVER_NOORDER)"); LogLine(b); return; }
+    if (g_applyTls == 0xFFFFFFFFu) g_applyTls = TlsAlloc();
+    // GameTime's updateCount getter: the time object's engine and entity, the GameTime type, the read of +40h
+    static const char GT[] = ".?AUGameTime@component@ecs@@";
+    if (B464Is(0x344370, "56 57 53 48 83 EC 30 48 8B 05 ?? ?? ?? ?? 48 31 E0 48 89 44 24 28 48 8B 71 08 48 8B 41 10 8B 38 48 8D 4E 48")
+        && B464Type(0x344394, GT) && B464Is(0x3443fb, "8B 40 40 48 8B 4C 24 28")) g_getUpdRva = 0x344370;
+    u8* mem = AllocNear(0x2000);
+    if (!mem) { Buf b; b.str("order fixes: no memory near the game's code"); LogLine(b); return; }
+    struct Site464 { int i; u32 at; int steal; int pre; SpliceFn fn; const char* expect; };
+    // (the index of each in ORDER_FIXES: the same names, counters and Fx names as on 40425)
+    const Site464 sites[] = {
+        { 0, 0x4fefeba, 7, 0, FixFreedIds464, "49 8B 85 F0 01 00 00 48 8B 38 48 8B 58 08 48 39 DF 0F 84 6D 02 00 00 49 8D B5 D8 00 00 00 49 8B 85 F8 00 00 00" },
+        { 1, 0x1022683, 7, 0, FixLandVehicles464, "48 8B 85 38 12 00 00 48 8B 80 90 00 00 00 48 8B 40 18 4C 8B 70 08 48 8B 40 10 8B 30" },
+        { 10, 0x45f5b60, 7, 0, FixTickEpoch464, "48 8B 8D B8 01 00 00 66 83 B9 1C 03 00 00 00 79 1F 0F B7 05 ?? ?? ?? ?? 66 89 81 1C 03 00 00" },
+        { 11, 0x4ff013e, 7, 0, FixFreeQueue, "49 8B B5 F0 01 00 00 49 C7 85 F0 01 00 00 00 00 00 00 48 85 F6" },
+    };
+    // (the land vehicles' records read as the engine's own loop reads them: "mov rdx,[rbp+1238h] / mov rax,[rdx+8] / mov ecx,esi /
+    // mov rdi,[rax] / lea r12,[rcx+rcx*4] / ... / mov edx,[rdi+r12*4]"; the entries {esi, xmm7} pushed at [r15], 8 bytes each)
+    bool recordsOk = B464Is(0x1022528, "48 8B 95 38 12 00 00 48 8B 42 08 89 F1 48 8B 38 4C 8D 24 89 48 8B 8A C8 00 00 00 4C 01 E9 42 8B 14 A7")
+        && B464Is(0x1022500, "41 89 37 C4 C1 7A 11 7F 04 49 83 C7 08 4C 89 BD B8 10 00 00") && B464Is(0x102251c, "3B B5 40 12 00 00 0F 8D 5B 01 00 00");
+    // (the tick epoch's engine and record: "mov rax,[rbp+1C0h] / mov rax,[rax+1F0h]" (m_betweenChanges) right after, and the component
+    // added from "lea rsi,[rax+318h]" with rax = [rbp+1B8h])
+    bool tickOk = B464Is(0x45f5b90, "48 8B 85 C0 01 00 00 48 8B 80 F0 01 00 00") && B464Is(0x45f5bd7, "48 8B 85 B8 01 00 00 48 8D B0 18 03 00 00");
+    // (the free-id queue: EndModification's insert ends there on every path, "je" of the empty list included)
+    bool queueOk = B464Is(0x4fefecb, "0F 84 6D 02 00 00") && B464Is(0x4ff0139, "E8 ?? ?? ?? ?? 49 8B B5 F0 01 00 00");
+    bool tickOn = false;
+    Buf b; b.str("order fixes (from TPF3-MP, 40464):");
+    for (int k = 0; k < ORDER_N; k++) {
+        const Site464* s = 0;
+        for (const Site464& x : sites) if (x.i == k) s = &x;
+        bool layout = s != 0 && B464Is(s->at, s->expect);
+        if (k == 1) layout = layout && recordsOk;
+        if (k == 10) layout = layout && tickOk && g_getUpdRva && g_applyTls != 0xFFFFFFFFu && GetEnvironmentVariableA("MPFEVER_NOTICKEPOCH", 0, 0) == 0;
+        if (k == 11) layout = layout && queueOk && GetEnvironmentVariableA("MPFEVER_NOFREEMIN", 0, 0) == 0;
+        bool ok = layout && SpliceSplit(mem, s->at, s->steal, s->pre, s->fn);
+        if (k == 10) tickOn = ok;
+        if (ok) Fx(ORDER_FIXES[k].name);
+        b.str(" ").str(ORDER_FIXES[k].name).str(ok ? " on" : (s ? " OFF" : " OFF (not ported)")).str(k + 1 < ORDER_N ? "," : "");
+    }
+    b.str(", road entries OFF (not ported)");
+    LogLine(b);
+    { char fv[4] = {}; if (GetEnvironmentVariableA("MPFEVER_FAILID", fv, 3) > 0 && fv[0] == '0') g_failOn = false; }
+    WriteSessionFile("native_state.txt", tickOn ? (g_failOn ? "tickepochs=1\nfailid=1\n" : "tickepochs=1\nfailid=0\n") : (g_failOn ? "tickepochs=0\nfailid=1\n" : "tickepochs=0\nfailid=0\n"), 22);
+    if (GetEnvironmentVariableA("MPFEVER_NOANIMALMOVE", 0, 0) > 0) { Buf a; a.str("animals: MPFEVER_NOANIMALMOVE not ported to 40464 (the animals move)"); LogLine(a); }
+    if (GetEnvironmentVariableA("MPFEVER_PERSONSERIAL", 0, 0) > 0 || GetEnvironmentVariableA("MPFEVER_VEHSERIAL", 0, 0) > 0) {
+        Buf a; a.str("persons and vehicles in one piece (MPFEVER_PERSONSERIAL / MPFEVER_VEHSERIAL): not ported to 40464, in chunks"); LogLine(a);
+    }
+    // the animals in one piece: AnimalMoveSystem's inlined pool loop, "cmp dword [rbp+100h],81h / jb" (count < 129: its one-thread
+    // path), its "jle" (no animals) before it and the pool's own test after it (one worker: the same path)
+    if (GetEnvironmentVariableA("MPFEVER_NOANIMALSERIAL", 0, 0) == 0) {
+        bool ok = false;
+        if (B464Is(0xfebd96, "0F 8E 33 0E 00 00 81 BD 00 01 00 00 81 00 00 00 72 25 49 8B 86 D0 00 00 00 49 2B 86 C8 00 00 00")
+            && B464Is(0xfebdcd, "48 8D 4D A8 48 8D 55 70 45 31 C0 4C 8B 8D 00 01 00 00 E8")
+            && B464Is(0xfebe78, "48 8B 85 00 01 00 00 8D 50 7F C1 EA 07")) {
+            u8* imm = (u8*)(g_base + 0xfebda2);
+            DWORD old;
+            if (VirtualProtect(imm, 4, PAGE_EXECUTE_READWRITE, &old)) {
+                *(u32*)imm = 0x7FFFFFFFu;
+                VirtualProtect(imm, 4, old, &old);
+                FlushInstructionCache(GetCurrentProcess(), imm, 4);
+                ok = true;
+            }
+        }
+        Buf a; a.str(ok ? "animals moved in one piece on the simulation's thread" : "animals: the pool's chunk size was not found (moved in chunks)"); LogLine(a);
+    }
+    // the seeds: each inline read of GameTime.tickCount, after its GameTime lookup (the lea of the type, then the component's address
+    // in rax: the read "mov r32,[rax+3Ch]" is checked, and the lea's type)
+    struct Seed464 { u32 lea; u32 read; u8 modrm; };
+    static const Seed464 seeds[] = {
+        { 0xd799ac, 0xd79a1e, 0x40 },     // init_streets_util (towns connected), 40425's 0x907280
+        { 0xd9063a, 0xd906a9, 0x78 },     // a town made (TownDeveloper / the town tool), 40425's 0x915ed0
+        { 0xe12ba1, 0xe12c29, 0x40 },     // the streets' expansion (SnapOrCreatePoint), 40425's 0x971e93
+        { 0xf5b75c, 0xf5b80c, 0x40 },     // construction_builder_util::MakeStreetProposal, 40425's 0xa403fa
+        { 0xfd4afb, 0xfd4b61, 0x40 },     // AccountSystem (CompactAccountJournal), 40425's 0xa8675d
+        { 0x10226a3, 0x1022729, 0x40 },   // LandVehicleMoveSystem's shuffle, 40425's 0xacb943
+        { 0x46d7cd0, 0x46d7d3d, 0x48 },   // vehicle_util GetVehicleHornData, 40425's 0x26b8415
+    };
+    int moved = 0, nSeeds = (int)(sizeof(seeds) / sizeof(seeds[0]));
+    if (g_getUpdRva) {
+        for (int i = 0; i < nSeeds; i++) {
+            const Seed464& s = seeds[i];
+            u8* p = (u8*)(g_base + s.read);
+            if (!B464Type(s.lea, GT) || s.read - s.lea > 0x100 || p[0] != 0x8B || p[1] != s.modrm || p[2] != 0x3C) continue;
+            DWORD old;
+            if (!VirtualProtect(p + 2, 1, PAGE_EXECUTE_READWRITE, &old)) continue;
+            p[2] = 0x40;
+            VirtualProtect(p + 2, 1, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), p + 2, 1);
+            moved++;
+        }
+    }
+    Buf t; t.str("simulation seeds from the step count instead of tickCount: ").dec(moved).str(" of ").dec(nSeeds).str(" reads (40464: inline reads of GameTime)"); LogLine(t);
+}
+
 // A save changed the world of the game that saved: the GameSave command removes, before it writes the file, the TerrainTileBrush
 // component of every terrain tile whose ground textures are all empty (the component's storage, the tiles' revisions and the
 // terrain's brush counters change). The games of a session save at other moments (autosaves count real time, a player saves
@@ -5431,6 +5592,55 @@ static void InstallClearSame()
     if (ok) b.str("account changes: the same on every game (every company emptied in one order, this machine's figures put back), ClearPositions at ").hex((u64)f - g_base);
     else b.str("account changes: ClearPositions ").str(f ? (shape ? "not spliced" : "of another shape") : "not found").str(": this machine's company kept out of the clear, as before");
     LogLine(b);
+}
+
+// (0.9.11) ClearPositions on 40464 (0x143d070, "player_util::ClearPositions", found by InstallPreIterSite at RunGameSimLoop's call):
+// the same steps as 40425's, other code: the component's address ends in rsi (two paths join at 0x143d174), the player in ebx
+// (callee-saved, "mov ebx,edx" at +0x15), then "cmp byte [rsi+18h],0 / je <assert> / mov rax,[rsi] / cmp rax,[rsi+8] / je /
+// mov [rsi+8],rax" (the clear moves the end to the begin, nothing else). The splice steals "mov rax,[rsi] / cmp rax,[rsi+8]" at
+// +0x11d (whole instructions, the je after them keeps its flags): before the clear, the component in rsi
+static void ClearPosSeen464(SavedRegs* r) { SavedRegs c = *r; c.rax = r->rsi; ClearPosSeen(&c); }
+static void InstallClearSame464()
+{
+    char v[4] = {};
+    Buf b;
+    if (GetEnvironmentVariableA("MPFEVER_CLEARSAME", v, 3) > 0 && v[0] == '0') {
+        g_clearSame = 0; b.str("account changes: this machine's company kept out of the clear before the copy, as before 0.8.6 (MPFEVER_CLEARSAME=0)"); LogLine(b); return;
+    }
+    const u32 F = 0x143d070;
+    bool shape = (u64)g_clearPos == g_base + F
+        && B464Is(F, "55 56 57 53 48 83 EC 48 48 8D 6C 24 40 48 C7 45 00 FE FF FF FF 89 D3 48 89 CE E8")
+        && B464Is(F + 0x93, "48 89 7D F0 48 8D 55 F0 48 89 F1 E8 ?? ?? ?? ?? 89 C7 48 8B 4D F8 89 DA 41 89 C0 E8 ?? ?? ?? ?? 89 C6")
+        && B464Is(F + 0xdf, "48 63 C6 48 8D 34 80 48 C1 E6 04 48 03 71 68 EB 14")
+        && B464Is(F + 0x117, "80 7E 18 00 74 32 48 8B 06 48 3B 46 08 74 04 48 89 46 08 4C 8D 05");
+    u8* mem = shape ? AllocNear(0x100) : 0;
+    bool ok = mem && Splice(mem, F + 0x11d, 7, ClearPosSeen464);
+    g_clearSame = ok ? 1 : 0;
+    if (ok) Fx("clearsame");
+    if (ok) b.str("account changes: the same on every game (every company emptied in one order, this machine's figures put back), ClearPositions at ").hex(F).str(" (40464)");
+    else b.str("account changes (40464): ClearPositions ").str(g_clearPos ? (shape ? "not spliced" : "of another shape") : "not found").str(": this machine's company kept out of the clear, as before");
+    LogLine(b);
+}
+
+// (0.9.11) the platform-decision flag on 40464: not ported. It is a test switch (MPFEVER_DECISIONSYNC=1, off by default since
+// 0.6.8: 40425's own Replicate copied the byte, 0 differences in every test), its read sits in TransportVehicleSystem::Update2
+// and the MovePath getter, both rewritten by clang; with nothing measured that it would fix, it stays off on 40464
+static void InstallDecisionSync464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_DECISIONSYNC", v, 3) > 0 && v[0] == '1') { Buf b; b.str("decision flags: MPFEVER_DECISIONSYNC=1 not ported to 40464, each game state keeps its own"); LogLine(b); return; }
+    Buf b; b.str("decision flags: each game state keeps its own (MPFEVER_DECISIONSYNC=1 copies them: not on 40464)"); LogLine(b);
+}
+
+// (0.9.11) the industries' demand history on 40464: Urban Games changed that code. 40425/40444's history (IndustryChainSpawnState,
+// the make_shared of the industries' setup, one per game state) and its scheduler (lambda 9 of GameState's Init, subscribed to
+// the game time's interval) no longer exist in 40464: no RTTI of IndustryChainSpawnState or _Ref_count_obj2 of it, Init has no
+// 9th lambda (lambdas 3..8 for 40444's 1..6), no SpawnIndustries. 40464 spawns industries through a command of its own
+// (industry_util::SpawnIndustry from Apply's kind 21, makeIndustrySpawnCmd, the "IndustrySpawn" script call: the new kind that
+// moved the kinds from 22 on by one). A command is applied alike on every game; nothing to patch, off
+static void InstallIndustryDemand464()
+{
+    Buf b; b.str("industry demand: not needed on 40464 (the game's two histories are gone: industries come from the IndustrySpawn command, kind 21)"); LogLine(b);
 }
 
 // ---------------------------------------------------------------- the aircraft's cached figures (0.8.8, #150)
@@ -7951,7 +8161,14 @@ static DWORD WINAPI Init(void*)
         // (end of A2)
         // [B] determinism: fresh ids, order fixes, decisions, industry demand, families, account clear
         FindEntityFns464();
+        InstallOrderFixes464();
+        InstallIndustryDemand464();
+        InstallDecisionSync464();
         InstallFreshIds464();
+        // (the families' layout is 40425's on 40464: the engine's family vector at +18h, a family's entries at +10h..+18h, its
+        // vtable's add at +10h and swap-and-pop remove at +18h; it runs from the loop's Replicate hook, A1's, when that is in place)
+        InstallFamSync();
+        InstallClearSame464();
         // (end of B)
         // [C] aircraft/animal caches, vehicle wear, shared maintenance, autosave, save clean-up
 
