@@ -46,7 +46,7 @@ check(0 < i_big < i_replay, "an edit too large to copy: left as it is (the mod r
 # the context player is read by the apply after TerrainCapture
 ab = nat[nat.index("static u64 ApplyBody(void* a, void* b, bool inLoop)\n{"):]
 ab = ab[:ab.index("\n}\n")]
-check(0 < ab.find("if (kind == 52) TerrainCapture(pay);") < ab.find("long cp = *(long*)(pay + 0x36c);"),
+check(0 < ab.find("if (kind == g_kindBuild) TerrainCapture(pay);") < ab.find("long cp = *(long*)(pay + 0x36c);"),
       "the engine's apply reads the command's company after it")
 
 h = bridge[bridge.index("H.terrain = function(from, p)"):]

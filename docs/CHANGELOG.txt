@@ -1,7 +1,19 @@
 MPFever - Changelog
 ===================
 
-0.9.10 - (in progress)
+0.9.11 - (in progress)
+
+  - FIX (game build 40464 of 2026-12-17): Urban Games now builds Transport Fever 3 with another compiler (clang): every
+    place of MPFever's native module had other code, the module found 1 of its 107 places and switched itself off (more
+    resynchronisations, no Multiplayer page in the main menu, no MPFever card in the pause menu). Found again on 40464: the
+    builds held until their step (CommandList::Add, Apply, the simulation's iterations at their call site, the 12 tool sites),
+    the command kinds (one more kind in 40464: a build is kind 53 instead of 52), the Lua hash seed (inline in lua_newstate),
+    the game scripts' pool of one worker, the main menu's and the pause menu's pages (lua_load). MPFEVER_CLANG464=0: hooks off
+    on 40464, as in 0.9.10.
+  - AUTOTEST: the dead ends the scenarios take leave out a construction's own street (the engine's removal of that segment
+    alone crashes the game on its own assertion AreAllNodesEmpty, MPFever or not; MPFEVER_DEADENDCON=1: as before).
+
+0.9.10 - 2026-12-16
 
   - FIX (#596, #618): with the computer companies' passenger trains on, an engine error during a company's step (a dry run that
     failed, a bus stop it built) came out as « Value is not a string, but a thread », every few seconds, and the company's step
