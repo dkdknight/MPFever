@@ -929,6 +929,9 @@ typedef u64 (*SwapF)(void*, void*);
 static SwapF g_swapOrig = 0;
 static const u8 P_SWAP[] = { 0x48, 0x89, 0x7C, 0x24, 0x18, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x8B, 0xF1 };
 static u32 RVA_SWAP = 0x9d2d20;      // CommandList::Swap
+// (0.9.11) 40464's prologues of CGame::Sync (0x113aa0) and CommandList::Swap (0xec1590), for the timing probe (MPFEVER_TIMING)
+static const u8 P_SYNC_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00 };
+static const u8 P_SWAP_C[] = { 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0x48, 0x39, 0xD0 };
 extern "C" void* LinesDetour(void* out, void* a2, void* a3, void* a4, void* a5, u32 player, void* a7, void* a8)
 {
     u32 canon = (u32)g_canon, mine = (u32)g_localPlayer;
@@ -6960,7 +6963,7 @@ static void HookWordReads()
 }
 
 // ---------------------------------------------------------------- smooth pacing: the batch interval (ported from TPF3-MP, MIT)
-// The main thread's CGame::Step calls CGame::Sync every guiFrameTime microseconds (m_data = [CGame+0x1f0], guiFrameTime the
+// The main thread's CGame::Step calls CGame::Sync every guiFrameTime microseconds (m_data = [CGame+0x1f0], +0x1f8 on 40464; guiFrameTime the
 // i32 at m_data+0x218, set by Sync from the engine's own estimate, 200-400 ms): each call hands the simulation thread its next
 // batch (one update at 1x, four at 4x) and the renderer interpolates across the batch. Lockstep with a barrier used to make
 // a game that came up to the slowest player's clock stand still until that clock moved, then run at full speed again: vehicles
@@ -6974,6 +6977,7 @@ static void HookWordReads()
 typedef u64 (*SyncCallF)(void*, void*);
 static void* g_syncTarget = 0;
 static long g_trimSeq = -1;
+static u32 g_cgData = 0x1f0;           // (CGame's m_data; 0x1f8 on build 40464, see InstallSmoothPacing464)
 static DWORD g_trimSeqAt = 0, g_paceReadAt = 0;
 static KeptFile g_paceFile = { 0, 0 };
 static void ReadPace()
@@ -7010,8 +7014,8 @@ extern "C" u64 SyncCallWrap(void* cgame, void* fn)
     long trim = g_trim;
     if (trim == 1000) return r;
     u8* cg = (u8*)cgame;
-    if (!cg || !Readable(cg + 0x1f0, 8)) { g_paceOff = 1; return r; }
-    u8* m = *(u8**)(cg + 0x1f0);
+    if (!cg || !Readable(cg + g_cgData, 8)) { g_paceOff = 1; return r; }
+    u8* m = *(u8**)(cg + g_cgData);
     if (!m || ((uptr)m & 7) || !Readable(m + 0x1a0, 16) || !Writable(m + 0x218, 4)) { g_paceOff = 1; return r; }
     i64 total = *(i64*)(m + 0x1a0), last = *(i64*)(m + 0x1a8);
     i32 v = *(i32*)(m + 0x218);
@@ -7383,6 +7387,331 @@ static void InstallStepSnap()
     LogLine(l);
 }
 
+// ---------------------------------------------------------------- build 40464 (clang): pacing, native stop point, steps' wrapper,
+// drift diagnostic, bitmap span, faster saves, timing probe (0.9.11)
+// Build 40464 is made with clang: the places above (40425/40444 signatures) do not exist there. Each one below was found again in
+// 40464 (by the source file's assert texts, RTTI names, the call graph and the same struct offsets) and is used only when the
+// game's bytes there are exactly the ones expected (At464: the whole stretch the patch relies on, compared before anything is
+// written; one byte different and the feature stays off, logged). tests/test_port464d.py compares every stretch with the
+// installed TransportFever3.exe when it is build 40464.
+
+// whether the game's bytes at rva are exactly these ("48 8B 46 08 ...", spaces ignored)
+static bool At464(u32 rva, const char* hex)
+{
+    if (!rva) return false;
+    const u8* p = (const u8*)(g_base + rva);
+    int k = 0;
+    for (const char* q = hex; *q; ) {
+        if (*q == ' ') { q++; continue; }
+        int v = 0;
+        for (int j = 0; j < 2; j++) {
+            char c = q[j];
+            int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            if (d < 0) return false;
+            v = v * 16 + d;
+        }
+        if (p[k++] != (u8)v) return false;
+        q += 2;
+    }
+    return k > 0;
+}
+
+// GameTime's updateCount getter (40444: 0x2a9d60), still a function on 40464: "rsi = [time+8] (the engine), edi = [[time+10h]]
+// (the entity), ComponentManager::GetComponentTypeIndex(&GameTime's type), GetComponentDataIndex, the component (72 bytes, paged
+// above 0x3fffffff), mov eax,[rax+40h]". The step's number the stop point, the steps' wrapper and the drift diagnostic go by.
+static const u32 R464_UPD = 0x344370;
+static bool Upd464()
+{
+    if (g_getUpdRva) return true;       // (already found, by the order fixes' port)
+    if (!At464(R464_UPD,
+        "56 57 53 48 83 EC 30 48 8B 05 C2 7C C1 06 48 31 E0 48 89 44 24 28 48 8B 71 08 48 8B 41 10 8B 38 48 8D 4E 48 "
+        "48 8D 05 35 65 C3 06 48 89 44 24 20 48 8D 54 24 20 E8 B6 EB D1 FF 89 C3 48 89 F1 89 FA 41 89 C0 E8 B7 ED D1 FF "
+        "48 63 CB 48 8B 56 78 48 8B 0C CA 3D FF FF FF 3F 7F 10 48 98 48 8D 04 C0 48 C1 E0 03 48 03 41 68 EB 20 8D 90 00 "
+        "00 00 C0 83 E0 1F 48 8B 89 80 00 00 00 D1 EA 83 E2 F0 48 8D 04 C0 C1 E0 03 48 03 04 11 8B 40 40 48 8B 4C 24 28 "
+        "48 31 E1 48 3B 0D 33 7C C1 06 75 08 48 83 C4 30 5B 5F 5E C3")) return false;
+    // (its type: the RTTI descriptor of ecs::component::GameTime, lea at +0x24)
+    const char* nm = (const char*)(g_base + R464_UPD + 0x2b + *(i32*)(g_base + R464_UPD + 0x27) + 16);
+    const char want[] = ".?AUGameTime@component@ecs@@";
+    for (int i = 0; i < (int)sizeof(want); i++) if (nm[i] != want[i]) return false;
+    g_getUpdRva = R464_UPD;
+    return true;
+}
+
+// ---- smooth pacing (see SyncCallWrap): CGame::Step (0x116890 on 40464) calls CGame::Sync (0x113aa0) in its loop; m_data is now
+// at CGame+0x1f8 (0x1f0 before), its fields (total +0x1a0, last +0x1a8, guiFrameTime +0x218) where they were, and Sync still writes
+// guiFrameTime on its way to "return true" (0x116094), so scaling it right after a true Sync is as before
+static void InstallSmoothPacing464()
+{
+    //   push rsi / push rdi / push rbx / sub rsp,20h / mov rsi,rcx / mov rax,[rcx+1F8h] / add [rax+1A0h],rdx / mov rdi,r8 /
+    //   mov rcx,[rcx+1F8h] / loop: mov rax,[rcx+1A0h] / mov rdx,[rcx+1A8h] / movsxd r8,[rcx+218h] / lea rbx,[rdx+r8] / cmp rax,rbx /
+    //   jl / mov al,1 / xchg [rcx+19Ah],al / mov rcx,rsi / mov rdx,rdi / call Sync / mov rcx,[rsi+1F8h] / test al,al / je / ...
+    if (!At464(0x116890,
+        "56 57 53 48 83 EC 20 48 89 CE 48 8B 81 F8 01 00 00 48 01 90 A0 01 00 00 4C 89 C7 48 8B 89 F8 01 00 00 66 66 66 66 "
+        "66 2E 0F 1F 84 00 00 00 00 00 48 8B 81 A0 01 00 00 48 8B 91 A8 01 00 00 4C 63 81 18 02 00 00 4A 8D 1C 02 48 39 D8 "
+        "7C 52 B0 01 86 81 9A 01 00 00 48 89 F1 48 89 FA E8 AF D1 FF FF 48 8B 8E F8 01 00 00 84 C0 74 1F 31 C0 86 81 9A 01 "
+        "00 00 48 8B 86 F8 01 00 00 48 89 98 A8 01 00 00 48 8B 8E F8 01 00 00 EB A5 48 8B 81 A0 01 00 00 48 8B 91 A8 01 00 "
+        "00 4C 63 81 18 02 00 00")) { Buf b; b.str("smooth pacing: off (40464: CGame::Step at 116890 not as expected)"); LogLine(b); return; }
+    u8* site = (u8*)(g_base + 0x1168ec);
+    u8* target = site + 5 + *(i32*)(site + 1);
+    if (target != (u8*)(g_base + 0x113aa0) || memcmp(target, P_SYNC_C, sizeof(P_SYNC_C)) != 0) { Buf b; b.str("smooth pacing: off (40464: the call at 1168ec is not CGame::Sync's)"); LogLine(b); return; }
+    u8* thunk = AllocNear(64);
+    if (!thunk) { Buf b; b.str("smooth pacing: off (no memory near the game's code)"); LogLine(b); return; }
+    g_syncTarget = target;
+    g_cgData = 0x1f8;
+    WriteAbsJump(thunk, (uptr)&SyncCallWrap);
+    FlushInstructionCache(GetCurrentProcess(), thunk, 14);
+    DWORD old;
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) return;
+    *(i32*)(site + 1) = (i32)(thunk - (site + 5));
+    VirtualProtect(site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    Buf b; b.str("smooth pacing: CGame::Sync's call at 1168ec redirected (batch interval scaled by native_pace.txt; 40464: m_data at CGame+1f8)"); LogLine(b);
+}
+
+// ---- native stop point (see StepsForBatch): GameSim::Step (0x156920 on 40464, the assert texts "GameSim::Step" / "frameTime >= 1000")
+// has the speed getter inlined. r15d holds the exact steps asked for (taken from their counter, at most 64), then:
+//   mov rax,[rsi+8] / mov rax,[rax+28h] (the state's time) / ... GameSpeed's component (GetComponentTypeIndex, GetComponentDataIndex,
+//   8 bytes, paged above 0x3fffffff) ... / mov eax,[rax+4] (the speed) / cmp eax,r15d / cmovg r15d,eax / test r15d,r15d / je still
+// The 10 bytes "mov eax,[rax+4] / cmp eax,r15d / cmovg r15d,eax" (0x156cc2, a jump target: the jmp put there is reached the same
+// way) become a jump to this thunk (rsp 16-aligned there; rcx, rdx, r8-r11 and xmm0-5 are dead until they are set again):
+//   mov edx,[rax+4] / mov r8d,r15d / mov rcx,[rsi+8] / mov rcx,[rcx+28h] / sub rsp,20h / mov rax,StepsForBatch / call rax /
+//   add rsp,20h / cmp eax,-1 / je stand / mov r15d,eax / jmp 0x156ccc ("test r15d,r15d / je still": the batch's steps decided)
+// stand (MPFEVER_STANDSKIP=1): the still batch's own engine call (copied from 0x156e0e: "mov rax,[rsi+8] / mov edx,[rax+208h] /
+// mov rcx,[rax+18h] / xor r8d,r8d / call 0x118b190") without its scripts' update, then the function's epilogue (0x156e40).
+static void InstallNativeStop464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_STOPPOINT", v, 3) > 0 && v[0] == '0') { Buf b; b.str("stop point: off (MPFEVER_STOPPOINT=0)"); LogLine(b); return; }
+    if (!Upd464()) { Buf b; b.str("stop point: off (40464: GameTime's updateCount getter at 344370 not as expected)"); LogLine(b); return; }
+    if (!At464(0x156c27,
+        "45 31 FF 44 87 3D 5F CE 16 07 41 83 FF 41 7C 12 41 83 C7 C0 F0 44 01 3D 4D CE 16 07 41 BF 40 00 00 00 48 8B 46 08 "
+        "48 8B 40 28 48 8B 58 08 48 8B 40 10 8B 28 48 8D 4B 48 48 8D 05 FA 3C E2 06 48 89 44 24 28 48 8D 54 24 28 C5 F8 77 "
+        "E8 E8 C2 F0 FF 41 89 C6 48 89 D9 89 EA 41 89 C0 E8 E8 C4 F0 FF 49 63 CE 48 8B 53 78 48 8B 0C CA 3D FF FF FF 3F 7F "
+        "0C 48 98 48 C1 E0 03 48 03 41 68 EB 1C 8D 90 00 00 00 C0 83 E0 1F 48 8B 89 80 00 00 00 D1 EA 83 E2 F0 C1 E0 03 48 "
+        "03 04 11 8B 40 04 44 39 F8 44 0F 4F F8 45 85 FF 0F 84 39 01 00 00")) {
+        Buf b; b.str("stop point: off (40464: GameSim::Step's speed reading at 156c27 not as expected)"); LogLine(b); return;
+    }
+    // (the speed's component type: the RTTI descriptor of ecs::component::GameSpeed, lea at 0x156c5f)
+    {
+        const char* nm = (const char*)(g_base + 0x156c66 + *(i32*)(g_base + 0x156c62) + 16);
+        const char want[] = ".?AUGameSpeed@component@ecs@@";
+        for (int i = 0; i < (int)sizeof(want); i++) if (nm[i] != want[i]) { Buf b; b.str("stop point: off (40464: the speed read at 156c27 is not GameSpeed's)"); LogLine(b); return; }
+    }
+    // the still batch: "mov rax,[rsi+8] / mov edx,[rax+208h] / mov rcx,[rax+18h] / xor r8d,r8d / call 0x118b190 / (its scripts' update)
+    // mov rax,[rsi+8] / mov rdx,[rax+18h] / mov rcx,[rax+1D8h] / mov rax,[rcx] / vxorps xmm3 / xor r8d,r8d / call [rax+58h] /
+    // the epilogue at 0x156e40"
+    bool stillOk = At464(0x156e0e,
+        "48 8B 46 08 8B 90 08 02 00 00 48 8B 48 18 45 31 C0 E8 6C 43 03 01 48 8B 46 08 48 8B 50 18 48 8B 88 D8 01 00 00 48 "
+        "8B 01 C5 E0 57 DB 45 31 C0 FF 50 58 C5 F8 28 74 24 30 48 83 C4 48 5B 5D 5F 5E 41 5C 41 5D 41 5E 41 5F C3")
+        && At464(0x118b190, "55 41 56 56 57 53 48 83 EC 40 48 8D 6C 24 40 48");
+    u8* t = AllocNear(128);
+    if (!t) { Buf b; b.str("stop point: off (no memory near the game's code)"); LogLine(b); return; }
+    u8* site = (u8*)(g_base + 0x156cc2);
+    Asm a{ t };
+    { const u8 x[] = { 0x8B, 0x50, 0x04, 0x45, 0x89, 0xF8, 0x48, 0x8B, 0x4E, 0x08, 0x48, 0x8B, 0x49, 0x28, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8 }; a.bn(x, (int)sizeof(x)); }
+    a.imm64((u64)&StepsForBatch);
+    { const u8 x[] = { 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x83, 0xF8, 0xFF, 0x74 }; a.bn(x, (int)sizeof(x)); }
+    u8* je = a.p; a.b(0);
+    { const u8 x[] = { 0x41, 0x89, 0xC7, 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 }; a.bn(x, (int)sizeof(x)); }
+    a.imm64((u64)(site + 10));
+    *je = (u8)(a.p - (je + 1));
+    if (stillOk) {
+        u8* still = (u8*)(g_base + 0x156e0e);
+        a.bn(still, 17);
+        { const u8 x[] = { 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8 }; a.bn(x, (int)sizeof(x)); }
+        a.imm64((u64)(still + 22 + *(i32*)(still + 18)));        // 0x118b190
+        { const u8 x[] = { 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 }; a.bn(x, (int)sizeof(x)); }
+        a.imm64((u64)(g_base + 0x156e40));
+        g_standSkipOn = true;
+    } else {
+        a.b(0xCC);      // (the still batch not as expected: a stand never asks for the skip, this is never reached)
+    }
+    FlushInstructionCache(GetCurrentProcess(), t, (u64)(a.p - t));
+    DWORD old;
+    if (!VirtualProtect(site, 10, PAGE_EXECUTE_READWRITE, &old)) return;
+    site[0] = 0xE9;
+    *(i32*)(site + 1) = (i32)(t - (site + 5));
+    for (int i = 5; i < 10; i++) site[i] = 0x90;
+    VirtualProtect(site, 10, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 10);
+    // (a stop point of the game before: none until the mod writes one)
+    char path[400];
+    PathOf(path, "native_stop.txt");
+    DeleteFileA(path);
+    AlignInit();
+    if (g_alignOn) Fx("alignbatch");
+    if (g_alignParity) Fx("alignparity");
+    { char e[4] = {}; g_loadStepOn = (GetEnvironmentVariableA("MPFEVER_LOADSTEP", e, 3) == 1 && e[0] == '1') ? 0 : 1; }
+    // (the load is seen by ReplDetour, GameState::Replicate's hook: without it the fix never acts, and is not said to be in place)
+    if (g_loadStepOn && g_replOn) Fx("loadstep");
+    { Buf a2; a2.str("loaded games: ").str(!g_loadStepOn ? "the update at a load makes its steps, as before (MPFEVER_LOADSTEP=1)"
+        : g_replOn ? "the update at a load makes no step, the loop makes the first ones (as on every game)"
+        : "the update at a load makes its steps, as before (40464: GameState::Replicate not hooked, the load is not seen)"); LogLine(a2); }
+    { Buf a2; a2.str("aligned batches: ").str(g_alignOn ? (g_alignParity ? "on (ends at the multiples of the speed, even runs of still batches)" : "ends only (MPFEVER_ALIGNPARITY=0)") : "off (MPFEVER_ALIGNBATCH=0)"); LogLine(a2); }
+    Buf b; b.str("stop point: the steps function's number of steps at 156cc2 decided here (40464, stop points of native_stop.txt)").str(g_standSkipOn ? "; a stand skips the scripts' update" : "; the still batch not as expected, a stand runs the scripts as before"); LogLine(b);
+}
+
+// ---- the steps' wrapper (see StepWithSnap): GameSim::Step's loop calls the engine's step (0x118ada0 on 40464) with the engine, the
+// world and the step's milliseconds: "mov rax,[rsi+10h] / mov rcx,[rax+20h] / cmp rcx,[rax+28h] / jne / mov rax,[rsi+8] /
+// mov edx,[rax+208h] / mov rcx,[rax+18h] / mov r8,rdi / call step". The batch's copy of the previous values (MPFEVER_STEPSNAP, a
+// test) is inlined into GameSim::Step on 40464: it cannot be made again before each step, that test is not there.
+static void InstallStepSnap464()
+{
+    bool snapTest = GetEnvironmentVariableA("MPFEVER_STEPSNAP", 0, 0) > 0, freeq = GetEnvironmentVariableA("MPFEVER_FREEQLOG", 0, 0) > 0;
+    if (snapTest) { Buf l; l.str("step snapshot: TEST not on 40464 (MPFEVER_STEPSNAP: the batch's copy of the previous values is inlined there)"); LogLine(l); }
+    if (!freeq && !g_driftOn) return;
+    if (!At464(0x156d5a, "48 8B 46 10 48 8B 48 20 48 3B 48 28 0F 85 F0 00 00 00 48 8B 46 08 8B 90 08 02 00 00 48 8B 48 18 49 89 F8 E8 1E 40 03 01")
+        || !At464(0x118ada0, "55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 58")) { Buf l; l.str("steps' wrapper: off (40464: GameSim::Step's call of the step at 156d7d not as expected)"); LogLine(l); return; }
+    u8* site = (u8*)(g_base + 0x156d7d);
+    u8* target = site + 5 + *(i32*)(site + 1);
+    if (target != (u8*)(g_base + 0x118ada0)) return;
+    u8* thunk = AllocNear(64);
+    if (!thunk) { Buf l; l.str("steps' wrapper: off (no memory near the game's code)"); LogLine(l); return; }
+    g_engStep = (EngStepF)target;
+    WriteAbsJump(thunk, (uptr)&StepWithSnap);
+    FlushInstructionCache(GetCurrentProcess(), thunk, 14);
+    DWORD old;
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) return;
+    *(i32*)(site + 1) = (i32)(thunk - (site + 5));
+    VirtualProtect(site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    g_freeqExact = freeq;
+    Buf l; l.str("steps' wrapper at 156d7d (40464): ");
+    if (freeq) l.str("free-id queue logged before every step that is a multiple of 50 (MPFEVER_FREEQLOG)");
+    if (g_driftOn) l.str(freeq ? "; " : "").str("drift diagnostic: every step's digest kept (MPFEVER_DRIFTDIAG)");
+    LogLine(l);
+}
+
+// ---- the drift diagnostic (see InstallDriftDiag). 40464: ecs::Engine::AddEntity 0x4ff0640 and RemoveEntity 0x4ff0bf0 (their assert
+// texts; the same arguments, the free-id queue at engine+0xd8 and the entity table at +0x90 where they were), ecs::Engine::Update
+// 0x4ffb8e0, whose loop holds the system's slot in rbx (rdi before): "call [rax+8] / mov rcx,[rbx] / mov r9,[rcx] / mov rdx,rsi /
+// mov r8,rax / vmovaps xmm3,xmm6 / call [r9+58h] / add rbx,8 / cmp rbx,r14 / jne / mov rcx,[rsp+28h]" (the last one after the loop)
+static const u8 P_ADDENTITY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58 };
+static const u8 P_REMOVEENTITY_C[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00 };
+static void DiagSystemC(SavedRegs* r)
+{
+    if ((long)GetCurrentThreadId() != g_simTid) return;
+    u64 slot = r->rbx;
+    if (!Readable((void*)slot, 8)) return;
+    u64 sys = *(u64*)slot;
+    if (!sys || !Readable((void*)sys, 8)) return;
+    g_curSys = SysIndex(*(u64*)sys);
+}
+static void InstallDriftDiag464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_DRIFTDIAG", v, 3) > 0 && v[0] == '0') { Buf b; b.str("drift diagnostic: off (MPFEVER_DRIFTDIAG=0)"); LogLine(b); return; }
+    if (!At464(0x4ffb9a0,
+        "4C 3B BE 38 01 00 00 74 56 49 8B 4F 18 48 8B 01 FF 50 08 48 8B 0B 4C 8B 09 48 89 F2 49 89 C0 C5 F8 28 DE 41 FF 51 "
+        "58 48 83 C3 08 4C 39 F3 0F 85 4C FF FF FF 48 8B 4C 24 28 48 31 E1 48 3B 0D 5D 06 F6 01 75 14")) {
+        Buf b; b.str("drift diagnostic: off (40464: the engine's system loop at 4ffb9a0 not as expected)"); LogLine(b); return;
+    }
+    // (the entity hooks shared with MPFEVER_ENTWATCH and the fresh ids: made here unless they are in place already)
+    bool mine = !g_entDetours;
+    if (mine && (memcmp((void*)(g_base + 0x4ff0640), P_ADDENTITY_C, sizeof(P_ADDENTITY_C)) != 0 || memcmp((void*)(g_base + 0x4ff0bf0), P_REMOVEENTITY_C, sizeof(P_REMOVEENTITY_C)) != 0)) {
+        Buf b; b.str("drift diagnostic: off (40464: the entity functions at 4ff0640 / 4ff0bf0 not as expected)"); LogLine(b); return;
+    }
+    g_dOps = (DiagOp*)HeapAlloc(GetProcessHeap(), 8, sizeof(DiagOp) * DIAG_OPS);
+    g_dSteps = (DiagStep*)HeapAlloc(GetProcessHeap(), 8, sizeof(DiagStep) * DIAG_STEPS);
+    u8* mem = AllocNear(0x200);
+    if (!g_dOps || !g_dSteps || !mem) { Buf b; b.str("drift diagnostic: off (no memory)"); LogLine(b); return; }
+    if (!Splice(mem, 0x4ffb9b3, 6, DiagSystemC) || !Splice(mem, 0x4ffb9d4, 5, DiagSystemsDone)) { Buf b; b.str("drift diagnostic: off (the system loop not spliced)"); LogLine(b); return; }
+    if (mine) {
+        bool ad = InstallDetour(0x4ff0640, P_ADDENTITY_C, sizeof(P_ADDENTITY_C), (void*)&AddEntityDetour, (void**)&g_addEntOrig);
+        bool rd = ad && InstallDetour(0x4ff0bf0, P_REMOVEENTITY_C, sizeof(P_REMOVEENTITY_C), (void*)&RemoveEntityDetour, (void**)&g_remEntOrig);
+        if (!rd) { Buf b; b.str("drift diagnostic: the entity functions not hooked, no entity operation noted"); LogLine(b); }
+        g_entDetours = ad && rd;
+        if (g_entDetours && !RVA_ADDENTITY) { RVA_ADDENTITY = 0x4ff0640; RVA_REMOVEENTITY = 0x4ff0bf0; }
+    }
+    g_driftOn = true;
+    {
+        // (0.9.8, #502) the load diagnostic (load_diag.h): a ring of the operations that are not the simulation's own steps
+        char ld[4] = {};
+        if (!(GetEnvironmentVariableA("MPFEVER_LOADDIAG", ld, 3) == 1 && ld[0] == '0')) {
+            g_ld.cap = 1 << 18;
+            g_ld.ring = (LdOp*)HeapAlloc(GetProcessHeap(), 8, sizeof(LdOp) * g_ld.cap);
+            if (!g_ld.ring) g_ld.cap = 0;
+        }
+        Buf lb; lb.str(g_ld.ring ? "load diagnostic: on (what a load makes up to its first step: load_diag_<n>.txt, native_load.txt; MPFEVER_LOADDIAG)" : "load diagnostic: off"); LogLine(lb);
+    }
+    { char df[4] = {}; if (GetEnvironmentVariableA("MPFEVER_DRIFTFIRST", df, 3) == 1 && df[0] == '0') g_driftFirstOn = false; }
+    { char dc[4] = {}; if (GetEnvironmentVariableA("MPFEVER_DRIFTCMDS", dc, 3) == 1 && dc[0] == '0') g_driftCmds = false; }
+    {
+        char sd[4] = {};
+        if (!(GetEnvironmentVariableA("MPFEVER_STEPSDIGEST", sd, 3) > 0 && sd[0] == '0')) {
+            HANDLE t = CreateThread(0, 0, StepsWriter, 0, 0, 0);
+            if (t) { CloseHandle(t); g_winOn = true; }
+        }
+        Buf sb; sb.str(g_winOn ? "steps' digests: every 10 steps, written to native_steps.txt (MPFEVER_STEPSDIGEST)" : "steps' digests: off"); LogLine(sb);
+    }
+    Buf b; b.str("drift diagnostic: on (40464; entity operations ring ").dec(DIAG_OPS).str(", steps ring ").dec(DIAG_STEPS).str(", system loop at 4ffb9b3").str(g_driftCmds ? "; the commands applied noted with their kind)" : "; the commands not noted, MPFEVER_DRIFTCMDS=0)"); LogLine(b);
+}
+
+// ---- the faster bitmap span (see InstallFastSpan): 40464's span fill (BitmapRasterizable's vtable slot 1, 0xd9d510, 66 bytes):
+//   test r9d,r9d / jle ret0 / imul r8d,[rcx+10h] / add r8d,edx / add r9d,r8d / movsxd rax,r8d / movsxd rdx,r9d / mov r8d,1 /
+//   loop: mov r9,[rcx+8] / mov r9,[r9] / mov r10,rax / shr r10,5 / shlx r11d,r8d,eax / or [r9+r10*4],r11d / inc rax / cmp rax,rdx /
+//   jl loop / ret0: xor eax,eax / ret
+// The same bits as 40425's (a count of 0 or less: nothing; else bits [start, start + count) one at a time, false; tests/
+// test_fastspan.py runs both beside FsFill). Its first 16 bytes hold a short jle: the copy run for a span below bit 0 is made by hand.
+static void InstallFastSpan464()
+{
+    { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_FASTSPAN", v, 3) > 0 && v[0] == '0') { Buf b; b.str("bitmap span: the game's own (MPFEVER_FASTSPAN=0)"); LogLine(b); return; } }
+    const u32 at = 0xd9d510;
+    bool ok = At464(0xd9d510,
+        "45 85 C9 7E 3A 44 0F AF 41 10 41 01 D0 45 01 C1 49 63 C0 49 63 D1 41 B8 01 00 00 00 0F 1F 40 00 4C 8B 49 08 4D 8B "
+        "09 49 89 C2 49 C1 EA 05 C4 42 79 F7 D8 47 09 1C 91 48 FF C0 48 39 D0 7C E1 31 C0 C3");
+    // (and it is BitmapRasterizable's: the vtable at 0x5edb628 holds it in slot 1, its locator names the class)
+    if (ok) {
+        const u64* vt = (const u64*)(g_base + 0x5edb628);
+        ok = Readable((void*)(vt - 1), 16) && vt[1] == g_base + at;
+        u64 col = ok ? vt[-1] : 0;
+        ok = ok && Readable((void*)col, 24) && *(const u32*)col == 1;
+        const char* nm = ok ? (const char*)(g_base + *(const u32*)(col + 12) + 16) : 0;
+        const char want[] = ".?AVBitmapRasterizable@";      // (in an anonymous namespace: "@?A0x4FC693C5@@" follows)
+        for (int i = 0; ok && i < (int)sizeof(want) - 1; i++) if (!Readable((void*)(nm + i), 1) || nm[i] != want[i]) ok = false;
+    }
+    if (!ok) { Buf b; b.str("bitmap span: the game's own (40464: not found)"); LogLine(b); return; }
+    u8* t = (u8*)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!t) { Buf b; b.str("bitmap span: the game's own (no memory)"); LogLine(b); return; }
+    // the game's start, with its jle to "xor eax,eax / ret" made here: test r9d,r9d / jle +19h / imul r8d,[rcx+10h] /
+    // add r8d,edx / add r9d,r8d / jmp 0xd9d520 / xor eax,eax / ret
+    u8* f = (u8*)(g_base + at);
+    Asm a{ t };
+    a.bn(f, 3);
+    a.b(0x7E); a.b(0x19);
+    a.bn(f + 5, 11);
+    a.b(0xFF); a.b(0x25); a.b(0); a.b(0); a.b(0); a.b(0); a.imm64((u64)(f + 16));
+    a.b(0x31); a.b(0xC0); a.b(0xC3);
+    FlushInstructionCache(GetCurrentProcess(), t, 64);
+    DWORD old;
+    if (!VirtualProtect(f, 16, PAGE_EXECUTE_READWRITE, &old)) return;
+    u8 patch[16];
+    WriteAbsJump(patch, (uptr)&SpanFill);
+    patch[14] = 0x90; patch[15] = 0x90;
+    memcpy(f, patch, 16);
+    VirtualProtect(f, 16, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), f, 16);
+    g_spanOrig = (FsOrigF)t;
+    Buf b; b.str("bitmap span (from TPF3-MP): filled a word at a time, at d9d510 (40464)"); LogLine(b);
+}
+
+// ---- faster saves (see InstallFastSave, off by default): on 40464 the save writer (0x409fc0) has the zstd compressor's set-up
+// inline (its level 3 written as immediates in two places, the 128-byte stream buffer allocated and sized in place): not ported.
+static void InstallFastSave464()
+{
+    char fs[16] = {};
+    if (GetEnvironmentVariableA("MPFEVER_FASTSAVE", fs, 15) == 0 || fs[0] == '0') { Buf b; b.str("faster saves: the game's own (MPFEVER_FASTSAVE=1 to try them)"); LogLine(b); return; }
+    Buf b; b.str("faster saves: the game's own (MPFEVER_FASTSAVE is set, but not on 40464: the compressor's level and buffer are inline in the save writer there, not ported)"); LogLine(b);
+}
+
+// ---- the timing probe (MPFEVER_TIMING, see SyncDetour / SwapDetour): CGame::Sync 0x113aa0 (its assert texts "CGame::Sync"), and
+// CommandList::Swap 0xec1590 (its own texts "CommandList::Swap", called from Sync only): hooked by their prologues in Init
+static void InstallTiming464()
+{
+    RVA_SYNC = memcmp((void*)(g_base + 0x113aa0), P_SYNC_C, sizeof(P_SYNC_C)) == 0 ? 0x113aa0 : 0;
+    RVA_SWAP = memcmp((void*)(g_base + 0xec1590), P_SWAP_C, sizeof(P_SWAP_C)) == 0 ? 0xec1590 : 0;
+}
+
 // ---------------------------------------------------------------- dedicated server without display (MPFEVER_HEADLESS=1)
 // The game of a server started "without display" simulates the world and runs the mod's scripts as always, but nobody looks
 // at it: its window is made hidden (and never full screen), its sound is silent (every OpenAL gain at 0), and its frames are
@@ -7734,7 +8063,13 @@ static DWORD WINAPI Init(void*)
 
         // (end of C)
         // [D] pacing, native stop, step snap, drift diagnostic, fast span, fast save
-
+        InstallSmoothPacing464();
+        InstallNativeStop464();
+        InstallDriftDiag464();
+        InstallStepSnap464();
+        InstallFastSpan464();
+        InstallFastSave464();
+        InstallTiming464();
         // (end of D)
     }
     else {
@@ -7791,8 +8126,15 @@ static DWORD WINAPI Init(void*)
         if (g_qpf > 0) {
             NowUs();
             _InterlockedExchange(&g_timing, 1);
+            if (g_clang) {
+                // (0.9.11) 40464: set by InstallTiming464 when their prologues are the ones expected (else 0: not hooked)
+                if (RVA_SYNC) InstallDetour(RVA_SYNC, P_SYNC_C, sizeof(P_SYNC_C), (void*)&SyncDetour, (void**)&g_syncOrig);
+                if (RVA_SWAP) InstallDetour(RVA_SWAP, P_SWAP_C, sizeof(P_SWAP_C), (void*)&SwapDetour, (void**)&g_swapOrig);
+                if (!RVA_SYNC || !RVA_SWAP) { Buf t; t.str("timing probe: 40464's CGame::Sync or CommandList::Swap not as expected, not hooked"); LogLine(t); }
+            } else {
             InstallDetour(RVA_SYNC, P_SYNC, sizeof(P_SYNC), (void*)&SyncDetour, (void**)&g_syncOrig);
             InstallDetour(RVA_SWAP, P_SWAP, sizeof(P_SWAP), (void*)&SwapDetour, (void**)&g_swapOrig);
+            }
             { char gv[16]; DWORD gn = GetEnvironmentVariableA("MPFEVER_GATE_MS", gv, 15); long g = 0; for (DWORD i = 0; i < gn && gv[i] >= '0' && gv[i] <= '9'; i++) g = g * 10 + (gv[i] - '0'); g_gateMs = g; }
             { char gv[16]; DWORD gn = GetEnvironmentVariableA("MPFEVER_DEFER_ITERS", gv, 15); long g = 0; for (DWORD i = 0; i < gn && gv[i] >= '0' && gv[i] <= '9'; i++) g = g * 10 + (gv[i] - '0'); g_deferIters = g; }
             { char gv[16]; DWORD gn = GetEnvironmentVariableA("MPFEVER_DEFER_AFTER_S", gv, 15); if (gn) { long g = 0; for (DWORD i = 0; i < gn && gv[i] >= '0' && gv[i] <= '9'; i++) g = g * 10 + (gv[i] - '0'); g_deferAfterUs = (i64)g * 1000000; } }
