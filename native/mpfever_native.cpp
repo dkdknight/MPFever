@@ -5263,10 +5263,20 @@ static void InstallOrderFixes()
 //   - the town street field: StreetField::At (0x4fa2870), see TownField464;
 //   - the animals in one piece: AnimalMoveSystem's update (vtable slot 12, 0xfebc20) has the pool's loop inlined: "cmp dword
 //     [rbp+100h],81h / jb <one thread>" (count <= 128: no chunks); its 81h becomes 7FFFFFFFh (40425's chunk size 7FFFFFFFh).
-// Not ported (OFF on 40464): destination candidates, departures, arrivals, vehicles at stop (the engine's maps there are flat
-// hash maps in 40464, other code), the road entries; the three test-only ones (platform visit and
+//   - departures, arrivals: SimEntityAtBuildingSystem's update (vtable slot 12, 0x1090a20) and PersonMoveSystem's (0x1068940) hand
+//     their lists of entities to the same signal function (0x106ede0); each list is sorted right before its first test;
+//   - destination candidates: SimPersonSystem::AssignPersonDestination's helper 0xd546a0 (40425's 0x8ec9c0), its vector at [rbp+90h]
+//     sorted once the family's entities are copied into it, before the pool's loop;
+// Not ported (OFF on 40464): vehicles at stop
+// (SimEntityAtTerminalSystem's maps are flat hash maps in 40464, other code), the road entries (EdgeUseManager's layout is 40425's,
+// but AddRange is static in 40464, (manager, entity, component, ...) with the path read from the vehicle's component: other arguments); the three test-only ones (platform visit and
 // candidates, needs path) and the diagnostics (animal moves log, MPFEVER_NOANIMALMOVE, MPFEVER_PERSONSERIAL, MPFEVER_VEHSERIAL).
 static void FixFreedIds464(SavedRegs* r) { u64 p = r->r13 + 0x1f0; if (Readable((void*)p, 8)) SortEntityVector(*(u64*)p, 0); }
+// 3 and 4 on 40464: the two vectors of SimEntityAtBuildingSystem's update at [rbp+10h] and [rbp+28h], PersonMoveSystem's at [rbp+8]
+static void FixDepartures464(SavedRegs* r) { SortEntityVector(r->rbp + 0x10, 3); SortEntityVector(r->rbp + 0x28, 3); }
+static void FixArrivals464(SavedRegs* r) { SortEntityVector(r->rbp + 8, 4); }
+// 2 on 40464: the candidates' vector of entity ids at [rbp+90h] (see InstallOrderFixes464)
+static void FixCandidates464(SavedRegs* r) { SortEntityVector(r->rbp + 0x90, 2); }
 static void FixLandVehicles464(SavedRegs* r)
 {
     u64 b = r->rbx, e = r->r15;
@@ -5347,6 +5357,15 @@ static void InstallOrderFixes464()
     const Site464 sites[] = {
         { 0, 0x4fefeba, 7, 0, FixFreedIds464, "49 8B 85 F0 01 00 00 48 8B 38 48 8B 58 08 48 39 DF 0F 84 6D 02 00 00 49 8D B5 D8 00 00 00 49 8B 85 F8 00 00 00" },
         { 1, 0x1022683, 7, 0, FixLandVehicles464, "48 8B 85 38 12 00 00 48 8B 80 90 00 00 00 48 8B 40 18 4C 8B 70 08 48 8B 40 10 8B 30" },
+        // (after the family's entities were copied into the vector at [rbp+90h], every path: "vxorps xmm0,xmm0,xmm0 / mov rax,[rbp+0D0h]"
+        // then the pool, whose count is "mov rax,[rbp+98h] / sub rax,[rbp+90h] / shr rax,2")
+        { 2, 0xd548e5, 11, 0, FixCandidates464, "C5 F8 57 C0 48 8B 85 D0 00 00 00 C5 FC 11 40 40 C5 FC 11 40 20 C5 FC 11 00 C5 F8 77 E8 ?? ?? ?? ?? 48 89 C3 48 8B 85 98 00 00 00 48 2B 85 90 00 00 00 48 C1 E8 02" },
+        // (each list tested, then its signal called with it: "mov rax,[rbp+10h] / cmp rax,[rbp+18h] / je / mov rax,[r13+30h] / ... /
+        // lea rdx,[rbp+10h] / call", the second "lea rdi,[rbp+28h] / ... / mov rax,[r13+28h]"; the stolen compare keeps the je's flags)
+        { 3, 0x1091523, 8, 0, FixDepartures464, "48 8B 45 10 48 3B 45 18 74 16 49 8B 45 30 48 85 C0 74 0D 48 8B 48 10 48 8D 55 10 E8 ?? ?? ?? ?? 48 8D 7D 28 48 8B 4D 28 48 3B 4D 30 74 19 49 8B 45 28 48 85 C0 74 10 48 8B 48 10 48 89 FA E8" },
+        // (after the persons' moves' EndModification: "mov r13,[rbp+98h] / lea rdi,[rbp+8] / mov rax,[rbp+8] / cmp rax,[rbp+10h] / je /
+        // mov rax,[r13+68h] / ... / mov rdx,rdi / call")
+        { 4, 0x106a9b5, 8, 0, FixArrivals464, "48 8B 45 08 48 3B 45 10 74 15 49 8B 45 68 48 85 C0 74 0C 48 8B 48 10 48 89 FA E8" },
         { 10, 0x45f5b60, 7, 0, FixTickEpoch464, "48 8B 8D B8 01 00 00 66 83 B9 1C 03 00 00 00 79 1F 0F B7 05 ?? ?? ?? ?? 66 89 81 1C 03 00 00" },
         { 11, 0x4ff013e, 7, 0, FixFreeQueue, "49 8B B5 F0 01 00 00 49 C7 85 F0 01 00 00 00 00 00 00 48 85 F6" },
     };
@@ -5359,6 +5378,14 @@ static void InstallOrderFixes464()
     bool tickOk = B464Is(0x45f5b90, "48 8B 85 C0 01 00 00 48 8B 80 F0 01 00 00") && B464Is(0x45f5bd7, "48 8B 85 B8 01 00 00 48 8D B0 18 03 00 00");
     // (the free-id queue: EndModification's insert ends there on every path, "je" of the empty list included)
     bool queueOk = B464Is(0x4fefecb, "0F 84 6D 02 00 00") && B464Is(0x4ff0139, "E8 ?? ?? ?? ?? 49 8B B5 F0 01 00 00");
+    // (departures and arrivals: the lists go to the same signal function, 0x106ede0, 40425's 0xaf4ab0; arrivals right after
+    // EndModification)
+    // (the destination candidates: SimPersonSystem::AssignPersonDestination (0x10cfa80) calls 0xd507e0 (40425's 0x8ebd10), which calls
+    // 0xd546a0 (40425's 0x8ec9c0: GetFamily, the family's entries copied, 8 bytes apart, into a vector of ids, the pool's loop over it))
+    bool candOk = B464Call(0x10cfda5, 0xd507e0) && B464Call(0xd527af, 0xd546a0)
+        && B464Is(0xd548c3, "8B 03 89 45 30 48 8B 95 98 00 00 00 48 3B 95 A0 00 00 00 75 D8") && B464Is(0xd548ba, "48 83 C3 08 4C 39 F3 74 22");
+    bool signalOk = B464Call(0x109153e, 0x106ede0) && B464Call(0x1091561, 0x106ede0) && B464Call(0x106a9cf, 0x106ede0)
+        && B464Is(0x106a9a5, "E8 ?? ?? ?? ?? 4C 8B AD 98 00 00 00 48 8D 7D 08") && B464Call(0x106a9a5, 0x4fefcb0);
     bool tickOn = false;
     Buf b; b.str("order fixes (from TPF3-MP, 40464):");
     for (int k = 0; k < ORDER_N; k++) {
@@ -5366,6 +5393,8 @@ static void InstallOrderFixes464()
         for (const Site464& x : sites) if (x.i == k) s = &x;
         bool layout = s != 0 && B464Is(s->at, s->expect);
         if (k == 1) layout = layout && recordsOk;
+        if (k == 3 || k == 4) layout = layout && signalOk;
+        if (k == 2) layout = layout && candOk;
         if (k == 10) layout = layout && tickOk && g_getUpdRva && g_applyTls != 0xFFFFFFFFu && GetEnvironmentVariableA("MPFEVER_NOTICKEPOCH", 0, 0) == 0;
         if (k == 11) layout = layout && queueOk && GetEnvironmentVariableA("MPFEVER_NOFREEMIN", 0, 0) == 0;
         bool ok = layout && SpliceSplit(mem, s->at, s->steal, s->pre, s->fn);
