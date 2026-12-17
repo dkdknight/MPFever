@@ -7210,6 +7210,230 @@ static void InstallVehicleWear()
     LogLine(b);
 }
 
+// ---------------------------------------------------------------- group C on build 40464 (clang, 0.9.11)
+// The aircraft's and the animals' cached figures, the vehicles' wear, the shared maintenance, the game's own autosave and the
+// save's tile clean-up, found again in build 40464 (made with clang: the signatures above are 40425/40444 code and are never
+// searched there). g_clang is set for that one build's stamp only, so each place is a fixed RVA of it, and its exact bytes are
+// compared before anything is written: other bytes, nothing is changed and the log says so (the fix then stays off).
+static bool C464Bytes(u32 rva, const u8* expect, int n)
+{
+    const u8* p = (const u8*)(g_base + rva);
+    return rva && Readable(p, (u64)n) && memcmp(p, expect, (size_t)n) == 0;
+}
+static bool C464Write(u32 rva, const u8* bytes, int n)
+{
+    u8* p = (u8*)(g_base + rva);
+    DWORD old;
+    if (!VirtualProtect(p, (u64)n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(p, bytes, (size_t)n);
+    VirtualProtect(p, (u64)n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, (u64)n);
+    return true;
+}
+// A system's vtable in 40464, 13 slots as in 40444: EntityAdded at slot 4 (makes an entity's entry), EntityToBeRemoved at slot 5
+// (erases it), Update2 at slot 12. Its class name is checked from its RTTI (vtable[-1]: the complete object locator, its type
+// descriptor's RVA at +12, the name 16 bytes into it), the three slots hold the functions of this build, and Update2 begins with
+// the bytes expected. (In 40464 both Update2 are reached through that slot only: no direct call or jump, no other reference.)
+struct C464Sys { const char* name; u32 vt, update, added, removed; const u8* head; int headN; };
+static u64 C464SysSlot(const C464Sys& s, const char** why)
+{
+    uptr vt = g_base + s.vt;
+    if (!Readable((void*)(vt - 8), 8 + 13 * 8)) { *why = "its vtable unreadable"; return 0; }
+    uptr col = *(uptr*)(vt - 8);
+    u32 td = (col >= g_base && Readable((void*)col, 0x18) && *(u32*)col == 1) ? *(u32*)(col + 12) : 0;
+    int n = 0;
+    while (s.name[n]) n++;
+    const char* nm = (const char*)(g_base + td + 0x10);
+    if (!td || !Readable(nm, (u64)n + 1) || memcmp(nm, s.name, (size_t)n + 1) != 0) { *why = "its vtable is another class's"; return 0; }
+    if (*(u64*)(vt + 12 * 8) != g_base + s.update || *(u64*)(vt + 4 * 8) != g_base + s.added || *(u64*)(vt + 5 * 8) != g_base + s.removed) {
+        *why = "its vtable holds other functions"; return 0;
+    }
+    if (!C464Bytes(s.update, s.head, s.headN)) { *why = "its update has other bytes"; return 0; }
+    return vt + 12 * 8;
+}
+static bool C464PutSlot(u64 slot, u64 fn)
+{
+    DWORD old;
+    if (!VirtualProtect((void*)slot, 8, 4 /* PAGE_READWRITE */, &old)) return false;
+    *(u64*)slot = fn;
+    VirtualProtect((void*)slot, 8, old, &old);
+    return true;
+}
+
+// The aircraft's figures (see AirUpdateWrap). AircraftMoveSystem (.?AVAircraftMoveSystem@ecs@@, vtable 0x5ee4dc8): Update2
+// 0xfd8ff0 (push rbp, r15..r12, rsi, rdi, rbx / sub rsp,7E8h / lea rbp,[rsp+80h]; the system in rcx, the engine in rdx, the
+// count in r8d, the step's time in xmm3, as on 40425), EntityAdded 0xfd6780, EntityToBeRemoved 0xfd8540 (both: the system, the
+// engine, the entity in r8d). What the wrapper reads, read again in 40464's Update2 (0xfd9ec7): the 16-byte entries at
+// [[system+8]] (the entity, then the indices of its Aircraft, its MovePathAircraft, its fourth component), the MovePathAircraft
+// components at [[system+18h]], 0x238 bytes each; pathPos +68h, pathPos0 +74h (12 bytes), its "has a value" byte +80h (the
+// engine's copy at the start of a batch, 0xfda020: +70h/+68h to +7Ch/+74h, then the byte set). The same as on 40425.
+static const u8 C464_AIR_HEAD[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x07, 0x00, 0x00,
+    0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00 };
+static const C464Sys C464_AIR = { ".?AVAircraftMoveSystem@ecs@@", 0x5ee4dc8, 0xfd8ff0, 0xfd6780, 0xfd8540, C464_AIR_HEAD, (int)sizeof(C464_AIR_HEAD) };
+// The animals' figures (see AnimUpdateWrap). AnimalMoveSystem (.?AVAnimalMoveSystem@ecs@@, vtable 0x5ee52f8): Update2 0xfebc20
+// (sub rsp,1F8h; same arguments), EntityAdded 0xfeac20, EntityToBeRemoved 0xfeb820; its animals are 16-byte entries at
+// [[system+8]], the entity first (40464's loop at 0xfec980: movsxd / mov rax,[r12+8] / mov rsi,[rax] / shl r15,4).
+static const u8 C464_ANIM_HEAD[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xF8, 0x01, 0x00, 0x00,
+    0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00 };
+static const C464Sys C464_ANIM = { ".?AVAnimalMoveSystem@ecs@@", 0x5ee52f8, 0xfebc20, 0xfeac20, 0xfeb820, C464_ANIM_HEAD, (int)sizeof(C464_ANIM_HEAD) };
+
+static void InstallAirCache464()
+{
+    char v[4] = {};
+    Buf b;
+    if (GetEnvironmentVariableA("MPFEVER_AIRCACHE", v, 3) > 0 && v[0] == '0') { b.str("aircraft figures: kept between the changes of their components, as before 0.8.8 (MPFEVER_AIRCACHE=0)"); LogLine(b); return; }
+    char p0[4] = {};
+    g_airPos0On = (GetEnvironmentVariableA("MPFEVER_AIRPOS0", p0, 3) > 0 && p0[0] == '0') ? 0 : 1;
+    const char* why = "";
+    u64 slot = C464SysSlot(C464_AIR, &why);
+    bool ok = false;
+    if (slot) {
+        g_airOrig = (AirUpdateF)(g_base + C464_AIR.update);
+        ok = C464PutSlot(slot, (u64)&AirUpdateWrap);
+        if (!ok) { g_airOrig = 0; why = "its vtable's slot not writable"; }
+    }
+    if (ok) Fx("aircache");
+    if (ok) b.str("aircraft figures: made again at every step (40464: AircraftMoveSystem's update at ").hex(C464_AIR.update).str(", its vtable's slot at ").hex(slot - g_base)
+        .str(g_airPos0On ? "; the place at the start of the batch not read by the update" : "; the place at the start of the batch read as before, MPFEVER_AIRPOS0=0").str("): the same on every game whatever its batches");
+    else b.str("aircraft figures: OFF on 40464 (AircraftMoveSystem's update: ").str(why).str("): kept between the changes of their components, as before (a slow drift between PCs stays possible)");
+    LogLine(b);
+}
+
+static void InstallAnimCache464()
+{
+    char v[4] = {};
+    Buf b;
+    if (GetEnvironmentVariableA("MPFEVER_ANIMALCACHE", v, 3) > 0) g_animMode = v[0] == '0' ? 0 : v[0] == '2' ? 2 : 1;
+    if (g_animMode == 0) { b.str("animals' figures: kept between the changes of their components, as before 0.8.18 (MPFEVER_ANIMALCACHE=0)"); LogLine(b); return; }
+    const char* why = "";
+    u64 slot = C464SysSlot(C464_ANIM, &why);
+    bool ok = false;
+    if (slot) {
+        g_animOrig = (AirUpdateF)(g_base + C464_ANIM.update);
+        ok = C464PutSlot(slot, (u64)&AnimUpdateWrap);
+        if (!ok) { g_animOrig = 0; why = "its vtable's slot not writable"; }
+    }
+    if (ok) Fx("animalcache");
+    if (ok) b.str("animals' figures: made again ").str(g_animMode == 2 ? "at every step (MPFEVER_ANIMALCACHE=2)" : "at the first update of every batch")
+        .str(" (40464: AnimalMoveSystem's update at ").hex(C464_ANIM.update).str(", its vtable's slot at ").hex(slot - g_base).str(")");
+    else b.str("animals' figures: OFF on 40464 (AnimalMoveSystem's update: ").str(why).str(")");
+    LogLine(b);
+}
+
+// The game's own autosave (see GameAutosaveGate). In 40464 CGameUI's frame is its vtable's slot 53 (0x902ff0, one slot later than
+// 40444's 52), with UI::CGameUI::AutoSave inlined after the test:
+//   0x90411b mov rcx,[rbp+0BB8h] (the UI) / cmp byte [rcx+11B8h],0 / jne / movsxd rax,dword [rax+18h] (the options' interval in
+//   minutes) / imul rax,rax,3938700h (in microseconds) / 0x90413a cmp rax,[rcx+0E70h] (the time counted) / jge (no save)
+// (CGameUI grew again: 0x11b8 and 0xe70, 0x30 more than 40444's 0x1188 and 0xe40.) The 7-byte cmp is stolen: the gate runs just
+// before it, with the UI in rcx (rsi on 40425/40444) and the interval in rax. MPFEVER_GASFIXED (40425's offsets) means nothing here.
+static const u32 C464_GAS = 0x90411b;
+static const u8 C464_GAS_BYTES[] = { 0x48, 0x8B, 0x8D, 0xB8, 0x0B, 0x00, 0x00, 0x80, 0xB9, 0xB8, 0x11, 0x00, 0x00, 0x00, 0x0F, 0x85, 0x97, 0x06, 0x00, 0x00,
+    0x48, 0x63, 0x40, 0x18, 0x48, 0x69, 0xC0, 0x00, 0x87, 0x93, 0x03, 0x48, 0x3B, 0x81, 0x70, 0x0E, 0x00, 0x00, 0x0F, 0x8D, 0x7F, 0x06, 0x00, 0x00 };
+static void GameAutosaveGate464(SavedRegs* r)
+{
+    SavedRegs v = *r;
+    v.rsi = r->rcx;
+    GameAutosaveGate(&v);
+}
+static void InstallNoGameAutosave464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_GAMEAUTOSAVE", v, 3) > 0 && v[0] == '1') { Buf b; b.str("game autosave: kept in sessions (MPFEVER_GAMEAUTOSAVE=1)"); LogLine(b); return; }
+    bool found = C464Bytes(C464_GAS, C464_GAS_BYTES, (int)sizeof(C464_GAS_BYTES));
+    u32 at = C464_GAS + 0x1f;      // (cmp rax,[rcx+0E70h])
+    if (found) g_gasCountedOff = *(u32*)(g_base + at + 3);
+    u8* mem = found ? AllocNear(0x100) : 0;
+    bool ok = mem && Splice(mem, at, 7, GameAutosaveGate464);
+    Buf b;
+    if (ok) b.str("game autosave: off in sessions (40464: the test at ").hex(at).str(", the time counted at +").hex(g_gasCountedOff).str(")");
+    else b.str("game autosave: its test NOT found on 40464 (").str(found ? "no memory near the game's code" : "other bytes at 0x90411b").str("): the game still saves on its own in a session");
+    LogLine(b);
+}
+
+// The save's tile clean-up (see PatchSaveCleanup). In 40464 the GameSave command's handler is 0xec7210 (from Apply's jump table;
+// "savemap"/"savegame"), and it calls the clean-up (0x1188340: the terrain tiles' TerrainTileBrush components, removed when their
+// textures are all empty) as 40444 did: mov rax,[rdi+8] / mov rdx,[rax+10h] / mov rcx,[rax+18h] / call 0x1188340 (at 0xec7465,
+// its result unused). That call is left out.
+static const u32 C464_SAVE = 0xec7459;
+static const u8 C464_SAVE_BYTES[] = { 0x48, 0x8B, 0x47, 0x08, 0x48, 0x8B, 0x50, 0x10, 0x48, 0x8B, 0x48, 0x18, 0xE8, 0xD6, 0x0E, 0x2C, 0x00,
+    0x4C, 0x89, 0xAD, 0x98, 0x02, 0x00, 0x00 };
+static void PatchSaveCleanup464()
+{
+    if (GetEnvironmentVariableA("MPFEVER_SAVECLEANUP", 0, 0) > 0) { Buf b; b.str("saves: the game's tile clean-up kept (MPFEVER_SAVECLEANUP)"); LogLine(b); return; }
+    static const u8 nop5[] = { 0x0F, 0x1F, 0x44, 0x00, 0x00 };
+    bool ok = C464Bytes(C464_SAVE, C464_SAVE_BYTES, (int)sizeof(C464_SAVE_BYTES)) && C464Write(C464_SAVE + 12, nop5, 5);
+    Buf b;
+    if (ok) b.str("saves: no change to the world (the tile clean-up of the GameSave command left out, 40464: the call at ").hex(C464_SAVE + 12).str(")");
+    else b.str("saves: the tile clean-up NOT found on 40464 (other bytes at 0xec7459: a save changes the world of the game that saves)");
+    LogLine(b);
+}
+
+// The vehicles' wear (see InstallVehicleWear). In 40464 the maintenance update of TransportVehicleSystem (0x114cb70, called by
+// the simulation with the game state's player word as its 6th argument, [rbp+3A8h]) has 40444's per-vehicle lambda (0xb871d0)
+// inlined; the vehicle's owner test is:
+//   0x114e6cd test rax,rax (its PlayerOwned) / je (not owned: esi 0) / mov ecx,[rbp+3A8h] / cmp [rax],ecx / sete sil / jmp
+// and sil says "wears" further on (test sil,sil at 0x114eaea and 0x114eb24: no wear without it; sil is read nowhere else).
+// "cmp [rax],ecx / sete sil" (6 bytes) becomes "mov sil,1 / nop dword [rax]": every owned vehicle wears, as 40425's nop'd jne
+// did (the flags are not read after it: the jump goes to a shr).
+static const u32 C464_WEAR = 0x114e6c9;
+static const u8 C464_WEAR_BYTES[] = { 0x48, 0x03, 0x41, 0x68, 0x48, 0x85, 0xC0, 0x74, 0x3E, 0x8B, 0x8D, 0xA8, 0x03, 0x00, 0x00, 0x39, 0x08, 0x40, 0x0F, 0x94, 0xC6,
+    0xEB, 0x32 };
+static void InstallVehicleWear464()
+{
+    { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_ALLWEAR", v, 3) > 0 && v[0] == '0') { Buf b; b.str("vehicle wear: the savegame's company only (MPFEVER_ALLWEAR=0)"); LogLine(b); return; } }
+    static const u8 own[] = { 0x40, 0xB6, 0x01, 0x0F, 0x1F, 0x00 };
+    bool ok = C464Bytes(C464_WEAR, C464_WEAR_BYTES, (int)sizeof(C464_WEAR_BYTES)) && C464Write(C464_WEAR + 15, own, (int)sizeof(own));
+    if (ok) Fx("wear");
+    Buf b; b.str("vehicle wear: ").str(ok ? "every company's vehicles (owner filter taken out at " : "the savegame's company only (the owner filter was not found on 40464)");
+    if (ok) b.hex(C464_WEAR + 15).str(", 40464)");
+    LogLine(b);
+}
+
+// The shared maintenance (see InstallSharedMaint). In 40464 the same maintenance update (0x114cb70) has 40444's per-depot lambda
+// (0xb86e50) inlined: for each depot (its entity in esi) with room ([r13+48h] > 0), rbx = its PlayerOwned component, or 0 when it
+// has none (0x114d210: xor ebx,ebx), then the paths join at 0x114d230 and the loop over the vehicles' records (0x28 bytes) tests
+//   test rbx,rbx / je / mov eax,[rdi+4] / test eax,eax / js (skip) / cmp eax,[rbx] / jne (skip)
+// (rbx is read nowhere else before it is set again). Spliced at the join: vmovaps [rbp+190h],xmm6 (8 bytes, no RIP-relative
+// operand; xmm6 is kept by the call, Win64 ABI), MaintCandidates given the depot and its owner where it reads them on 40425
+// (rbx and r12): an open depot gets rbx 0, as one without an owner.
+static const u32 C464_MAINT = 0x114d210;
+static const u8 C464_MAINT_BYTES[] = {
+    0x31, 0xDB, 0xEB, 0x1C, 0x8D, 0x8B, 0x00, 0x00, 0x00, 0xC0, 0x83, 0xE3, 0x1F, 0x48, 0x8B, 0x80, 0x80, 0x00, 0x00, 0x00, 0xD1, 0xE9, 0x83, 0xE1,
+    0xF0, 0xC1, 0xE3, 0x02, 0x48, 0x03, 0x1C, 0x08, 0xC5, 0xF8, 0x29, 0xB5, 0x90, 0x01, 0x00, 0x00, 0x48, 0xC7, 0x85, 0xA0, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0xB5, 0x60, 0x01, 0x00, 0x00, 0x48, 0xC7, 0x85, 0x70, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B,
+    0xBD, 0xC0, 0x00, 0x00, 0x00, 0xEB, 0x35, 0x48, 0x8B, 0x95, 0x68, 0x01, 0x00, 0x00, 0x48, 0x3B, 0x95, 0x70, 0x01, 0x00, 0x00, 0x0F, 0x84, 0xDA,
+    0x00, 0x00, 0x00, 0x48, 0x8D, 0x85, 0x68, 0x01, 0x00, 0x00, 0x8B, 0x0F, 0x89, 0x0A, 0x48, 0x83, 0x00, 0x04, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2E,
+    0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC7, 0x28, 0x4C, 0x39, 0xFF, 0x0F, 0x84, 0xE3, 0x00, 0x00, 0x00, 0x48, 0x85, 0xDB,
+    0x74, 0x0B, 0x8B, 0x47, 0x04, 0x85, 0xC0, 0x78, 0xE7, 0x3B, 0x03, 0x75, 0xE3, 0x8B, 0x47, 0x0C, 0x41, 0x85, 0x45, 0x00, 0x74, 0xDA };
+static void MaintCandidates464(SavedRegs* r)
+{
+    SavedRegs v = *r;
+    v.rbx = (u64)(u32)r->rsi;      // (the depot)
+    v.r12 = r->rbx;                // (its PlayerOwned component, 0: none)
+    MaintCandidates(&v);
+    r->rbx = v.r12;
+}
+static void InstallSharedMaint464()
+{
+    bool found = C464Bytes(C464_MAINT, C464_MAINT_BYTES, (int)sizeof(C464_MAINT_BYTES));
+    // (a table goes in use at the start of an iteration: without the pre-iteration hook, none ever would, so nothing is hooked)
+    u8* mem = (found && g_preIterOn) ? AllocNear(0x200) : 0;
+    g_mtSplice = mem && Splice(mem, C464_MAINT + 0x20, 8, MaintCandidates464);
+    g_getenvOrig = (GetenvF)PatchImport(g_base, "api-ms-win-crt-environment-l1-1-0.dll", "getenv", (void*)&GetenvHook);
+    Buf b; b.str("shared maintenance: ").str(g_mtSplice ? "the engine's owner check of the maintenance depots hooked at "
+        : (!found ? "OFF (the engine's owner check of the maintenance depots was not found on 40464)" : (g_preIterOn ? "OFF (no memory near the game's code)" : "OFF (the simulation's iterations are not hooked)")));
+    if (g_mtSplice) b.hex(C464_MAINT + 0x20).str(" (40464)");
+    b.str(g_getenvOrig ? ", the script's table through getenv" : ", NO way for the script's table (getenv not hooked)");
+    LogLine(b);
+    if (!g_getenvOrig) g_mtSplice = false;
+    if (g_mtSplice) Fx("sharedmaint");
+    // (#388's block from a load's first copy needs the game-state copy hooked (ReplDetour calls MaintAtLoad): said when it is not)
+    if (g_mtSplice && MtLoadBlockOn()) {
+        if (g_replOn) Fx("maintload");
+        else { Buf c; c.str("shared maintenance: the tables of the game before a load not blocked on 40464 (GameState::Replicate not hooked)"); LogLine(c); }
+    }
+}
+
 // (0.9.2) the bulldozer's step from its vtable: store = the "lea rax,[vtable]" of its constructor (see InstallToolCompany)
 static u32 BulldozerStepByVtable(u32 store)
 {
@@ -8949,7 +9173,12 @@ static DWORD WINAPI Init(void*)
         InstallClearSame464();
         // (end of B)
         // [C] aircraft/animal caches, vehicle wear, shared maintenance, autosave, save clean-up
-
+        PatchSaveCleanup464();
+        InstallNoGameAutosave464();
+        InstallAirCache464();
+        InstallAnimCache464();
+        InstallVehicleWear464();
+        InstallSharedMaint464();
         // (end of C)
         // [D] pacing, native stop, step snap, drift diagnostic, fast span, fast save
         InstallSmoothPacing464();
