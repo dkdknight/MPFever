@@ -5280,14 +5280,87 @@ static void InstallOrderFixes()
 //     their lists of entities to the same signal function (0x106ede0); each list is sorted right before its first test;
 //   - destination candidates: SimPersonSystem::AssignPersonDestination's helper 0xd546a0 (40425's 0x8ec9c0), its vector at [rbp+90h]
 //     sorted once the family's entities are copied into it, before the pool's loop;
-// Not ported (OFF on 40464): vehicles at stop
-// (SimEntityAtTerminalSystem's maps are flat hash maps in 40464, other code), the road entries (EdgeUseManager's layout is 40425's,
-// but AddRange is static in 40464, (manager, entity, component, ...) with the path read from the vehicle's component: other arguments); the three test-only ones (platform visit and
-// candidates, needs path) and the diagnostics (animal moves log, MPFEVER_NOANIMALMOVE, MPFEVER_PERSONSERIAL, MPFEVER_VEHSERIAL).
+//   - vehicles at stop (0.9.12, #631): SimEntityAtTerminalSystem::Update (0x1099580) has 40425's getter inlined: the system's
+//     [+28h], its [+1B0h], the flat hash map at +90h searched (0xbe8190) for the key {entity, index} at [rbp+230h]; found, its
+//     vector of vehicle ids (the slot +8) is kept at [rbp+188h], not found a static empty one; every path joins at 0x109af81,
+//     and the boarding loop reads [rbp+188h] at 0x109c211 (4-byte ids). That vector is sorted at the join, as 40425's after the
+//     getter;
+//   - road entries (0.9.12, #631): transport::EdgeUseManager::Add (0x4507c10, one caller, PersonMoveSystem::EntityAdded) has
+//     40425's arguments and layout (data at [this+18h], ints [data]..[data+8], slots of 72 bytes at [data+18h], edges of 32,
+//     entries of 20 at edge+8): RoadAdd as on 40425. AddRange is static in 40464 (0x4508350, one caller 0x1021270):
+//     (manager, entity, component index, {back, front}, from, to), the path read from the vehicle's component record (r13, its
+//     path vector of 12-byte EdgeIds at [r13]); a splice where r13 is set (0x450840f) keeps it for the detour, which sorts
+//     path[from..to] after the call, as 40425's;
+// Not ported (OFF on 40464): the three test-only ones (platform visit and candidates, needs path) and the diagnostics (animal
+// moves log, MPFEVER_NOANIMALMOVE, MPFEVER_PERSONSERIAL, MPFEVER_VEHSERIAL).
 static void FixFreedIds464(SavedRegs* r) { u64 p = r->r13 + 0x1f0; if (Readable((void*)p, 8)) SortEntityVector(*(u64*)p, 0); }
 // 3 and 4 on 40464: the two vectors of SimEntityAtBuildingSystem's update at [rbp+10h] and [rbp+28h], PersonMoveSystem's at [rbp+8]
 static void FixDepartures464(SavedRegs* r) { SortEntityVector(r->rbp + 0x10, 3); SortEntityVector(r->rbp + 0x28, 3); }
 static void FixArrivals464(SavedRegs* r) { SortEntityVector(r->rbp + 8, 4); }
+// 5 on 40464: the vehicles at a line stop, the vector named at [rbp+188h] (see the comment above)
+static void FixVehiclesAtStop464(SavedRegs* r)
+{
+    if (!Readable((void*)(r->rbp + 0x188), 8)) { _InterlockedIncrement(&g_orderRefused[5]); return; }
+    SortEntityVector(*(u64*)(r->rbp + 0x188), 5);
+}
+// 13 on 40464: the vehicle's component record AddRange found (r13), kept for the detour on this thread
+static DWORD g_roadTls = 0xFFFFFFFFu;
+static void KeepRoadRecord464(SavedRegs* r) { TlsSetValue(g_roadTls, (void*)r->r13); }
+static u64 RoadAddRange464(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9)
+{
+    if (g_roadOn) TlsSetValue(g_roadTls, 0);
+    u64 r = g_roadAddRangeOrig(a1, a2, a3, a4, a5, a6, a7, a8, a9);
+    if (!g_roadOn) return r;
+    u64 rec = (u64)TlsGetValue(g_roadTls);
+    TlsSetValue(g_roadTls, 0);
+    i32 from = (i32)(u32)a5, to = (i32)(u32)a6;
+    if (!rec || !Readable((void*)rec, 16) || !Readable((void*)(a1 + 0x18), 8)) { _InterlockedIncrement(&g_orderRefused[ROAD_W]); return r; }
+    u64 data = *(u64*)(a1 + 0x18), pb = *(u64*)rec, pe = *(u64*)(rec + 8);
+    if (!data || pe < pb || (pe - pb) % 12 || from < 0 || to < from || (u64)to >= (pe - pb) / 12 || (pe - pb) / 12 > (1u << 20)) { _InterlockedIncrement(&g_orderRefused[ROAD_W]); return r; }
+    for (i32 i = from; i <= to; i++) RoadSortEdge(data, pb + (u64)i * 12);
+    return r;
+}
+// the road entries on 40464: Add and AddRange detoured whole (prologues of 19 bytes, no rip-relative), AddRange's record splice;
+// every layout the sort relies on read first in both bodies. Both or neither, as on 40425. MPFEVER_NOROADORDER=1: off
+static bool InstallRoadOrder464(u8*& mem)
+{
+    if (GetEnvironmentVariableA("MPFEVER_NOROADORDER", 0, 0) > 0) return false;
+    const u32 ADD = 0x4507c10, RNG = 0x4508350, GET = 0x450de10;
+    // Add: the data at [r14+18h] (r14 = this), the index of ints, the slot of 72 bytes, the edges of 32, the entries of 20 at edge+8
+    bool lay = B464Is(ADD, "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 88 01 00 00")
+        && B464Is(ADD + 0x15a, "4D 8B 66 18 49 8B 04 24 4D 8B 6C 24 08")
+        && B464Is(ADD + 0x204, "49 8B 44 24 18 48 8D 14 C9 41 8B 48 04 4C 63 E9 48 8B 0C D0 48 8B 74 D0 08 48 29 CE 48 C1 EE 05")
+        && B464Is(ADD + 0x339, "48 8B 41 08 48 8B 51 10 48 39 D0")
+        && B464Is(ADD + 0x354, "48 83 C0 14") && B464Is(ADD + 0x3a1, "48 83 41 10 14")
+        // AddRange: its arguments (rcx manager, edx entity, r8d component, r9 {back, front}), the record in r13 at 0x450840f, the
+        // data at [r15+18h], the path at [r13]..[r13+8] in 12-byte steps, from and to at [rbp+1A0h] / [rbp+1A8h] (the 5th and 6th
+        // arguments), each edge from the data's getter, its entries of 20 at +8
+        && B464Is(RNG, "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC B8 01 00 00")
+        && B464Is(RNG + 0x46, "4C 89 CE 45 89 C4 41 89 D6 49 89 CF 48 8B 59 10")
+        && B464Is(RNG + 0xbf, "41 8B 5D 4C 49 8B 47 20 48 85 C0")
+        && B464Is(RNG + 0x151, "49 8B 47 18 48 89 45 48")
+        && B464Is(RNG + 0x167, "49 8B 55 00 49 3B 55 08 0F 84 B5 04 00 00 44 8B 85 A0 01 00 00")
+        && B464Is(RNG + 0x185, "8B 85 A8 01 00 00")
+        && B464Is(RNG + 0x1c3, "48 8D 04 9D 00 00 00 00 48 8D 34 40 48 01 F2 48 8B 4D 48 4D 89 F8")
+        && B464Call(RNG + 0x1d9, GET) && B464Is(RNG + 0x228, "48 8B 50 10 48 3B 50 18")
+        && B464Is(RNG + 0x247, "48 83 40 10 14")
+        && B464Call(0x1021547, RNG);
+    if (!lay) return false;
+    if (g_roadTls == 0xFFFFFFFFu) g_roadTls = TlsAlloc();
+    if (g_roadTls == 0xFFFFFFFFu) return false;
+    static const u8 proAdd[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x01, 0x00, 0x00 };
+    static const u8 proRng[] = { 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB8, 0x01, 0x00, 0x00 };
+    // (the record's splice first: AddRange's detour is useless without it)
+    if (!SpliceSplit(mem, RNG + 0xbf, 8, 0, KeepRoadRecord464)) return false;
+    void* t1 = DetourWhole(mem, ADD, proAdd, (int)sizeof(proAdd), (void*)RoadAdd);
+    if (!t1) return false;
+    g_roadAddOrig = (RoadFn9)t1;
+    void* t2 = DetourWhole(mem, RNG, proRng, (int)sizeof(proRng), (void*)RoadAddRange464);
+    if (!t2) return false;     // (Add then only forwards: g_roadOn stays 0)
+    g_roadAddRangeOrig = (RoadFn9)t2;
+    g_roadOn = 1;
+    return true;
+}
 // 2 on 40464: the candidates' vector of entity ids at [rbp+90h] (see InstallOrderFixes464)
 static void FixCandidates464(SavedRegs* r) { SortEntityVector(r->rbp + 0x90, 2); }
 static void FixLandVehicles464(SavedRegs* r)
@@ -5381,6 +5454,8 @@ static void InstallOrderFixes464()
         { 4, 0x106a9b5, 8, 0, FixArrivals464, "48 8B 45 08 48 3B 45 10 74 15 49 8B 45 68 48 85 C0 74 0C 48 8B 48 10 48 89 FA E8" },
         { 10, 0x45f5b60, 7, 0, FixTickEpoch464, "48 8B 8D B8 01 00 00 66 83 B9 1C 03 00 00 00 79 1F 0F B7 05 ?? ?? ?? ?? 66 89 81 1C 03 00 00" },
         { 11, 0x4ff013e, 7, 0, FixFreeQueue, "49 8B B5 F0 01 00 00 49 C7 85 F0 01 00 00 00 00 00 00 48 85 F6" },
+        // (the join of the lookup's paths: "mov rsi,[rbp+328h] / mov rax,[rbp+118h] / mov edi,[rax]")
+        { 5, 0x109af81, 7, 0, FixVehiclesAtStop464, "48 8B B5 28 03 00 00 48 8B 85 18 01 00 00 8B 38" },
     };
     // (the land vehicles' records read as the engine's own loop reads them: "mov rdx,[rbp+1238h] / mov rax,[rdx+8] / mov ecx,esi /
     // mov rdi,[rax] / lea r12,[rcx+rcx*4] / ... / mov edx,[rdi+r12*4]"; the entries {esi, xmm7} pushed at [r15], 8 bytes each)
@@ -5399,6 +5474,11 @@ static void InstallOrderFixes464()
         && B464Is(0xd548c3, "8B 03 89 45 30 48 8B 95 98 00 00 00 48 3B 95 A0 00 00 00 75 D8") && B464Is(0xd548ba, "48 83 C3 08 4C 39 F3 74 22");
     bool signalOk = B464Call(0x109153e, 0x106ede0) && B464Call(0x1091561, 0x106ede0) && B464Call(0x106a9cf, 0x106ede0)
         && B464Is(0x106a9a5, "E8 ?? ?? ?? ?? 4C 8B AD 98 00 00 00 48 8D 7D 08") && B464Call(0x106a9a5, 0x4fefcb0);
+    // (the vehicles at a stop: the inlined lookup, its found path's vector at [rbp+188h], the boarding loop's read of it)
+    bool stopOk = B464Is(0x109ae91, "48 8B 70 28 48 8B 8E B0 01 00 00 B8 90 00 00 00 48 01 C1") && B464Call(0x109aeee, 0xbe8190)
+        && B464Is(0x109af14, "48 8B 85 D8 02 00 00 48 83 C0 08 48 89 85 88 01 00 00")
+        && B464Is(0x109c211, "48 8B 85 88 01 00 00 48 8B 08 48 8B 40 08")
+        && B464Is(0x109ce34, "48 89 85 88 01 00 00 E9 41 E1 FF FF") && B464Is(0x109ce08, "48 89 85 88 01 00 00 0F 85 6C E1 FF FF");
     bool tickOn = false;
     Buf b; b.str("order fixes (from TPF3-MP, 40464):");
     for (int k = 0; k < ORDER_N; k++) {
@@ -5408,6 +5488,7 @@ static void InstallOrderFixes464()
         if (k == 1) layout = layout && recordsOk;
         if (k == 3 || k == 4) layout = layout && signalOk;
         if (k == 2) layout = layout && candOk;
+        if (k == 5) layout = layout && stopOk && GetEnvironmentVariableA("MPFEVER_NOSTOPORDER", 0, 0) == 0;
         if (k == 10) layout = layout && tickOk && g_getUpdRva && g_applyTls != 0xFFFFFFFFu && GetEnvironmentVariableA("MPFEVER_NOTICKEPOCH", 0, 0) == 0;
         if (k == 11) layout = layout && queueOk && GetEnvironmentVariableA("MPFEVER_NOFREEMIN", 0, 0) == 0;
         bool ok = layout && SpliceSplit(mem, s->at, s->steal, s->pre, s->fn);
@@ -5417,7 +5498,7 @@ static void InstallOrderFixes464()
         if (ok) Fx(ORDER_FIXES[k].name);
         b.str(" ").str(ORDER_FIXES[k].name).str(ok ? " on" : (s || k == 8 ? " OFF" : " OFF (not ported)")).str(k + 1 < ORDER_N ? "," : "");
     }
-    b.str(", road entries OFF (not ported)");
+    b.str(", road entries").str(InstallRoadOrder464(mem) ? " on" : " OFF");
     LogLine(b);
     { char fv[4] = {}; if (GetEnvironmentVariableA("MPFEVER_FAILID", fv, 3) > 0 && fv[0] == '0') g_failOn = false; }
     WriteSessionFile("native_state.txt", tickOn ? (g_failOn ? "tickepochs=1\nfailid=1\n" : "tickepochs=1\nfailid=0\n") : (g_failOn ? "tickepochs=0\nfailid=1\n" : "tickepochs=0\nfailid=0\n"), 22);

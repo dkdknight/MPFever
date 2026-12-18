@@ -1,7 +1,16 @@
 MPFever - Changelog
 ===================
 
-0.9.11 - (in progress)
+0.9.12 - (in progress)
+
+  - FIX (#631, game build 40464): two of the order fixes stayed off on 40464 since 0.9.11, and two different PCs then put
+    vehicles in another order: the first two-PC session on 40464 stayed in sync 23 minutes, then needed 3 resynchronisations
+    in the next 23 minutes, all for vehicles. Both are ported to 40464's code: the vehicles waiting at a line stop (the list
+    the boarding walks, its lookup now inline in the stop system) and the persons and vehicles on each road edge (a vehicle's
+    edges are now added by a static function that reads its path from the vehicle itself) are kept in entity order again, as
+    on the earlier builds. Every place's bytes are checked first. MPFEVER_NOSTOPORDER=1 / MPFEVER_NOROADORDER=1: each off.
+
+0.9.11 - 2026-12-17
 
   - FIX (game build 40464 of 2026-12-17): Urban Games now builds Transport Fever 3 with another compiler (clang): every
     place of MPFever's native module had other code, the module found 1 of its 107 places and switched itself off (more
