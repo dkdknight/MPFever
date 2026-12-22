@@ -3060,7 +3060,7 @@ namespace MPFever
             hashN = 0; syncText = "—"; actsRelayed = actRefused = actFails = desyncs = 0;
             lock (hashes) { hashCostRecent.Clear(); hashCostOf.Clear(); }
             hashApart = false;
-            resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; lock (partStreak) partStreak.Clear();
+            resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; planDropsOff = false; lock (partStreak) partStreak.Clear();
             ClearJoinPending(); riskyAnnounced = "";
             lock (reviewing) reviewing.Clear();
             reviewSend = null; reviewAccepted = null;
@@ -4191,6 +4191,8 @@ namespace MPFever
                     // (0.7.7) the DLCs off for this session, before the host's savegame comes (see ApplyDlcOff)
                     // (0.9.8, #502) the loads made other worlds: this player's own personal mods left out of the next loads (OnLoadSplit)
                     if (m.Kind == "planaddsoff") { if (Environment.GetEnvironmentVariable("MPFEVER_PLANADDSOFF") != "0") planAddsOff = true; return; }
+                    // (0.9.12, #645 #648) ... and the mods of the savegame this player turned off for themselves are loaded again
+                    if (m.Kind == "plandropsoff") { if (Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1") planDropsOff = true; return; }
                     if (m.Kind == "dlcoff")
                     {
                         var dd = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
@@ -4684,6 +4686,9 @@ namespace MPFever
         // everywhere, as far as a player's own additions go. MPFEVER_PLANADDSOFF=0: told only
         bool loadSplitTold;
         volatile bool planAddsOff;
+        /// <summary>(0.9.12, #645 #648) the mods of the savegame this player left out are loaded again at the next loads of this
+        /// session, see OnLoadSplit.</summary>
+        volatile bool planDropsOff;
         internal static string LoadSplitText(IList<string> names, IDictionary<string, string> mods, out bool adds)
         {
             adds = false;
@@ -4713,11 +4718,73 @@ namespace MPFever
                 HostSend(Msg.Make("planaddsoff", hostName ?? "", "{}"));
                 Log.W(T("Mods personnels ajoutés par les joueurs : laissés de côté aux prochains chargements de cette session.", "Players' own personal mods: left out of the next loads of this session."));
             }
+            // (0.9.12, #645 #648: lukas and Philipp, two evenings) A player had turned a mod of the savegame off for themselves
+            // (grid_build_menu, a personal mod left out of that game's loads: "persönliche Mods: drop grid_build_menu"). That game
+            // made another world at every load (loadDigest 274619/4086880949 and 274619/4122356283), every new vehicle took another
+            // number there and the games were reloaded every 5 minutes; the fallback above took the players' ADDED mods away only,
+            // so every reload parted again. Once the loads are proven apart with a mod left out, the mods of the savegame a player
+            // left out and has on their PC are loaded again at the next loads of this session ("plandropsoff" to the players,
+            // PlanWithoutDrops), and it is said. The choice on the Multiplayer page is not changed: the next session leaves the mod
+            // out again unless the loads part again. MPFEVER_NOPERSONALOFF=1: told only, as in 0.9.11
+            if (LoadSplitDrops(names, mods) && Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1")
+            {
+                planDropsOff = true;
+                HostSend(Msg.Make("plandropsoff", hostName ?? "", "{}"));
+                string back = T("MPFever : un joueur avait désactivé pour lui un mod de la partie, et son jeu chargeait la partie autrement. Ce mod sera rechargé chez lui à la prochaine resynchronisation de cette session. Pour la suite : ne désactivez pas un mod de la partie sur la page Multijoueur.",
+                                "MPFever: a player had turned a mod of the savegame off for themselves, and their game loaded the savegame differently. That mod is loaded again on their game at the next resynchronisation of this session. From now on: do not turn a mod of the savegame off on the Multiplayer page.");
+                Log.Warn(back);
+                HostChat("info", "MPFever", back);
+            }
         }
 
         /// <summary>(0.9.8, #502) A load plan without its "add" lines (the player's own personal mods), see OnLoadSplit.</summary>
         internal static string PlanWithoutAdds(string plan) =>
             string.Join("", (plan ?? "").Split('\n').Where(l => l.Trim() != "" && !l.StartsWith("add\t")).Select(l => l + "\n"));
+
+        /// <summary>(0.9.12, #647) The games' "loadDigest" values prove that their loads made other worlds: every game has a measure
+        /// ("step/digest", K.loadDigestAt of the bridge) and they are not all the same. "off", "absent" or "none" on any game: no
+        /// proof. MPFEVER_LOADCHKSTRICT=1: any two different texts, as before 0.9.12.</summary>
+        internal static bool LoadSplitProven(IEnumerable<string> shown)
+        {
+            var vals = (shown ?? new string[0]).Select(v => (v ?? "").Trim().Trim('"')).ToList();
+            if (vals.Distinct().Count() < 2) return false;
+            if (Environment.GetEnvironmentVariable("MPFEVER_LOADCHKSTRICT") == "1") return true;
+            return vals.All(v => System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d+/\d+$"));
+        }
+
+        /// <summary>(0.9.12, #645 #648) The loads' personal mods ("loadMods" of each game, LoadSplitText's) name a mod left out of
+        /// a game ("-name"): see OnLoadSplit.</summary>
+        internal static bool LoadSplitDrops(IList<string> names, IDictionary<string, string> mods)
+        {
+            foreach (var nm in names ?? new List<string>())
+            {
+                string v = mods != null && mods.TryGetValue(nm, out var x) && !string.IsNullOrEmpty(x) ? x.Trim().Trim('"') : "none";
+                if (NotMeasured(v)) continue;
+                if (v.Split(',').Any(t => t.Trim().StartsWith("-"))) return true;
+            }
+            return false;
+        }
+
+        /// <summary>(0.9.12, #645 #648) A load plan without the "drop" lines of the mods this PC has (installed tells it): the mods
+        /// of the savegame this player turned off for themselves are loaded again, see OnLoadSplit. A mod this PC does not have
+        /// stays left out (the game cannot load it). The "add" lines are kept (PlanWithoutAdds is the other half).</summary>
+        internal static string PlanWithoutDrops(string plan, Func<string, bool> installed, List<string> back = null)
+        {
+            var keep = new List<string>();
+            foreach (var l in (plan ?? "").Split('\n'))
+            {
+                if (l.Trim() == "") continue;
+                if (l.StartsWith("drop\t"))
+                {
+                    string id = l.Substring(5).Trim();
+                    bool has = false;
+                    try { has = installed != null && installed(id); } catch { }
+                    if (has) { back?.Add(id); continue; }
+                }
+                keep.Add(l.TrimEnd('\r'));
+            }
+            return string.Join("", keep.Select(l => l + "\n"));
+        }
 
         void HostChat(string kind, string name, string text)
         {
@@ -5879,7 +5946,13 @@ namespace MPFever
                 Log.Dim("    (diagnostic) stepsDigest: the simulation's steps differ, every game keeps its drift rings at the next check");
             }
             // (0.9.8, #502) the loads made other worlds: see OnLoadSplit. MPFEVER_LOADSPLIT=0: only logged
-            if (diag.Any(d => DiffKey(d) == "loadDigest") && Environment.GetEnvironmentVariable("MPFEVER_LOADSPLIT") != "0")
+            // (0.9.12, #647, also #583 #638 #644) only when every game measured its load: "off" (no native_load.txt) on one game
+            // and "absent" (not written for this load yet) on the other are two ways of having no value, not two worlds; and a
+            // value against "off" or "absent" proves nothing either. They told "the games loaded the savegame differently... will
+            // keep resyncing" on games that stayed in sync (#647: 45 minutes without a reload after it) and left the players' own
+            // personal mods out for nothing. MPFEVER_LOADCHKSTRICT=1: any difference of the texts, as before
+            if (diag.Any(d => DiffKey(d) == "loadDigest") && Environment.GetEnvironmentVariable("MPFEVER_LOADSPLIT") != "0"
+                && LoadSplitProven(names.Select(nm => got[nm] != null && got[nm].TryGetValue("loadDigest", out var ld) ? LuaLit.Show(ld) : "absent")))
                 try { OnLoadSplit(names, got); } catch (Exception e) { Log.W("load split: " + e.Message); }
             diffs = diffs.Where(d => !DiagnosticParts.Contains(DiffKey(d))).ToList();
             // (0.7.7) a difference of the simulation (not money, which the host corrects, nor the names): the next check asks every
@@ -6757,6 +6830,14 @@ namespace MPFever
                     var plan = Mods.LoadPlan(lobbyMods);
                     // ((0.9.8, #502) the loads made other worlds: this player's own personal mods left out, see OnLoadSplit)
                     if (planAddsOff) { var pa = PlanWithoutAdds(plan); if (pa != plan) Log.W(T("Mods personnels ajoutés laissés de côté pour cette session (les chargements différaient).", "Own personal mods left out for this session (the loads differed).")); plan = pa; }
+                    // ((0.9.12, #645 #648) ... and the savegame's mods this player turned off and has are loaded again)
+                    if (planDropsOff)
+                    {
+                        var backIds = new List<string>();
+                        var pd = PlanWithoutDrops(plan, id => Mods.Dir(id) != null, backIds);
+                        if (pd != plan) Log.W(F("Mods de la partie désactivés ici, rechargés pour cette session (les chargements différaient) : {0}", "Mods of the savegame turned off here, loaded again for this session (the loads differed): {0}", string.Join(", ", backIds)));
+                        plan = pd;
+                    }
                     File.WriteAllText(Path.Combine(game.Dir, "load_mods.txt"), plan);
                     // (0.6.7) the savegame's mods for the mod in this game (the host's has host_mods.txt): a "no costs" mod turns the
                     // refund bookings off (see REFUND.freeBuilds in the bridge)

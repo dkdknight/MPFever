@@ -127,8 +127,64 @@ namespace MPFever
             ok &= RunHashAdapt0817();
             ok &= RunSessionDisk094();
             ok &= RunLoadSplit098();
+            ok &= RunLoadChk0912();
+            ok &= RunPersonalOff0912();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.12, #647) "The games loaded the savegame differently" only when every game measured its load and the
+        /// measures differ: "off" against "absent" (two ways of having no value) said it on games in sync.</summary>
+        static bool RunLoadChk0912()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.12 load check (#647): " + what); ok &= c; }
+            string before = Environment.GetEnvironmentVariable("MPFEVER_LOADCHKSTRICT");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", null);
+                C(!MainForm.LoadSplitProven(new[] { "off", "absent" }), "\"off\" on one game, \"absent\" on the other (#647): no alarm");
+                C(!MainForm.LoadSplitProven(new[] { "absent", "off", "absent" }), "  three games, none measured: no alarm");
+                C(!MainForm.LoadSplitProven(new[] { "274619/4086880949", "absent" }), "  a measure against \"absent\": no alarm (nothing proven)");
+                C(!MainForm.LoadSplitProven(new[] { "274619/4086880949", "off" }), "  a measure against \"off\": no alarm");
+                C(!MainForm.LoadSplitProven(new[] { "274619/4086880949", "274619/4086880949" }), "  the same measure everywhere: no alarm");
+                C(MainForm.LoadSplitProven(new[] { "274619/4086880949", "274619/4122356283" }), "two measures that differ (#648, lukas and Philipp): the alarm, as before");
+                C(MainForm.LoadSplitProven(new[] { "\"3763/17\"", "\"3763/16\"" }), "  quoted texts (LuaLit.Show): the alarm too");
+                C(!MainForm.LoadSplitProven(new string[0]) && !MainForm.LoadSplitProven(null) && !MainForm.LoadSplitProven(new[] { "off" }), "  no game or one game: no alarm");
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", "1");
+                C(MainForm.LoadSplitProven(new[] { "off", "absent" }), "MPFEVER_LOADCHKSTRICT=1: \"off\" against \"absent\" is the alarm, as in 0.9.11");
+                C(!MainForm.LoadSplitProven(new[] { "off", "off" }), "  the same text: none, as in 0.9.11");
+            }
+            finally { Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", before); }
+            return ok;
+        }
+
+        /// <summary>(0.9.12, #645 #648) The loads made other worlds and a player had turned a mod of the savegame off for themselves:
+        /// that mod's "drop" line leaves the player's plan when the PC has the mod; the other lines stay.</summary>
+        static bool RunPersonalOff0912()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.12 savegame mod turned off by a player (#648): " + what); ok &= c; }
+            var names = new List<string> { "lukas", "Philipp" };
+            // report #648: the chat said "Persönliche Mods dieses Ladens: Philipp (-grid_build_menu)"
+            var mods = new Dictionary<string, string> { ["lukas"] = "none", ["Philipp"] = "-grid_build_menu" };
+            C(MainForm.LoadSplitDrops(names, mods), "Philipp's load left grid_build_menu out: seen");
+            string text = MainForm.LoadSplitText(names, mods, out bool adds);
+            C(!adds && text.Contains("Philipp (-grid_build_menu)"), "  the warning names it; no added mod to take away (as in 0.9.8)");
+            C(!MainForm.LoadSplitDrops(new List<string> { "lulei", "Niklas" }, new Dictionary<string, string> { ["lulei"] = "none", ["Niklas"] = "+auto_signals_1,+mine_1" }), "added mods only (#502): no mod to load again");
+            C(MainForm.LoadSplitDrops(names, new Dictionary<string, string> { ["lukas"] = "off", ["Philipp"] = "+mine_1,-grid_build_menu" }), "  added and left out: seen");
+            C(!MainForm.LoadSplitDrops(names, new Dictionary<string, string> { ["lukas"] = "absent", ["Philipp"] = "off" }) && !MainForm.LoadSplitDrops(names, null), "  nothing measured: none");
+            var back = new List<string>();
+            string plan = "drop\tgrid_build_menu\ndrop\tnot_on_this_pc_1\nadd\tmine_1\n";
+            string got = MainForm.PlanWithoutDrops(plan, id => id == "grid_build_menu" || id == "mine_1", back);
+            C(got == "drop\tnot_on_this_pc_1\nadd\tmine_1\n", "Philipp's plan: grid_build_menu is loaded again, a mod this PC does not have stays left out, his own mod stays added");
+            C(back.Count == 1 && back[0] == "grid_build_menu", "  the mod loaded again is named for the log");
+            C(MainForm.PlanWithoutDrops(plan, id => false) == plan, "  no mod of the plan on this PC: the plan as it was");
+            C(MainForm.PlanWithoutDrops(plan, null) == plan && MainForm.PlanWithoutDrops(plan, id => { throw new Exception("x"); }) == plan, "  no answer about the PC's mods: the plan as it was");
+            C(MainForm.PlanWithoutDrops("", id => true) == "" && MainForm.PlanWithoutDrops(null, id => true) == "", "  an empty plan stays empty");
+            C(MainForm.PlanWithoutDrops("drop\tgrid_build_menu\r\nadd\tmine_1\r\n", id => true) == "add\tmine_1\n", "  Windows line ends: the same");
+            C(MainForm.PlanWithoutAdds(MainForm.PlanWithoutDrops(plan, id => true)) == "", "  both fallbacks together: the savegame's mods only");
+            return ok;
         }
 
         /// <summary>(0.9.8, #502) The loads made other worlds: the players' own personal mods ("add" lines) are what a plan without adds
