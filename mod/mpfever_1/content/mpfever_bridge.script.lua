@@ -299,6 +299,70 @@ function SDUMP.stocks(dump)
 	end)
 end
 
+-- (0.9.12, #657) every vehicle at the first check of a drift, before the games reload: CF and Domenik's three reloads for
+-- "vehicles" (the same 42 vehicles, another digest) left no file telling which vehicle or which value had parted, the kept
+-- dumps naming a vehicle by its line only and the last ones being those of the check after the reload, alike on both games.
+-- One line per vehicle: its entity, its name, its line and stop, what it is doing (state, doors, the times until it leaves, the
+-- cargo on board), then its whole place on its path (MOVE_PATH.dyn: the text the check's part "vehicles" hashes) with that
+-- text's hash. Written when a drift is kept (SDUMP.keepDrift: the first forced check of a run, the same check on every game) to
+-- vdump_drift_<check % 8>.txt, the check's number on the first line: the checks' numbers go on across a reload, so the check
+-- after the reload takes another file and the last run of a drift stays in a report. At most MPFEVER_VDUMPMAX vehicles (4000),
+-- a line at most 900 characters; its cost is in the log. MPFEVER_VDUMP=0: not written
+SDUMP.VFIELDS = { "state", "stopIndex", "userStopped", "sellOnArrival", "doorsOpen", "doorsTime", "noPath", "autoDeparture",
+	"timeUntilCloseDoors", "timeUntilDeparture", "timeUntilNextScheduledDeparture", "lastLineStopDeparture", "daysAtTerminal",
+	"daysInDepot", "arrivalStationTerminalLocked", "depot" }
+function SDUMP.vehicleLine(v, tv, mp, onboard)
+	local nm, ln = "?", "-"
+	pcall(function() nm = tostring(R.nameOf(v)) end)
+	pcall(function()
+		local n = tv and tv.line and tv.line >= 0 and api.engine.getComponent(tv.line, api.type.ComponentType.NAME)
+		ln = n and tostring(n.name) or "-"
+	end)
+	local f = {}
+	for _, k in ipairs(SDUMP.VFIELDS) do
+		local ok, x = pcall(function() return tv[k] end)
+		if ok and x ~= nil and type(x) ~= "table" and type(x) ~= "userdata" then
+			f[#f + 1] = k .. "=" .. (type(x) == "number" and string.format("%.10g", x) or tostring(x))
+		end
+	end
+	local whole = nil
+	pcall(function() whole = mp and C.dump(mp.dyn) or nil end)
+	local path = whole and (tostring(whole):gsub("%s+", " ") .. " #" .. tostring(C.hashStr(0, whole))) or "depot"
+	return (string.format("%s | %s | line %s | onboard %s | %s | %s", tostring(v), nm, ln, tostring(onboard or 0), table.concat(f, " "), path)):sub(1, 900)
+end
+function SDUMP.vehicles(n)
+	if os.getenv("MPFEVER_VDUMP") == "0" or type(n) ~= "number" then return end
+	local t0 = os.clock()
+	local CT = api.type.ComponentType
+	local max = tonumber(os.getenv("MPFEVER_VDUMPMAX") or "") or 4000
+	local onb = {}
+	pcall(function()
+		for v, byCargo in pairs(api.engine.system.simEntityAtVehicleSystem.getVehicle2Cargo2SimEntitesMap() or {}) do
+			local c = 0
+			for _, list in pairs(byCargo) do c = c + #list end
+			onb[v] = c
+		end
+	end)
+	local list = {}
+	for _, v in ipairs(R.entitiesWith("TRANSPORT_VEHICLE")) do list[#list + 1] = v end
+	table.sort(list)
+	local lines, left = {}, 0
+	for i, v in ipairs(list) do
+		if i > max then left = #list - max break end
+		local okL, line = pcall(function()
+			return SDUMP.vehicleLine(v, api.engine.getComponent(v, CT.TRANSPORT_VEHICLE), api.engine.getComponent(v, CT.MOVE_PATH), onb[v])
+		end)
+		lines[#lines + 1] = okL and line or (tostring(v) .. " | not read: " .. tostring(line):sub(1, 120))
+	end
+	if left > 0 then lines[#lines + 1] = "(" .. left .. " more vehicle(s) not written: MPFEVER_VDUMPMAX)" end
+	local name = "vdump_drift_" .. tostring(n % 8) .. ".txt"
+	local f = C.IO.open(C.DIR .. BS .. name, "wb")
+	if not f then return end
+	f:write("t = " .. tostring(gameTime()) .. " check " .. tostring(n) .. " vehicles " .. #list, NL, table.concat(lines, NL), NL)
+	f:close()
+	log(string.format("drift diagnostic: check %s, %d vehicle(s) written to %s in %.3f s", tostring(n), #list, name, os.clock() - t0))
+end
+
 local function extendedParts(parts, checkN)
 	local dump = SDUMP.on and (not SDUMP.all or SDUMP.n < 40 or os.getenv("MPFEVER_SDUMP") == "all") and {}
 	-- (0.7.5) the dump's cost, apart (K.dumpCost, in the "hash costs" lines): the dump is a diagnostic, the check holds the
@@ -483,6 +547,7 @@ local function extendedParts(parts, checkN)
 		end)
 		if SDUMP.driftN then
 			pcall(SDUMP.keepDrift, SDUMP.driftN, dump)
+			pcall(SDUMP.vehicles, SDUMP.driftN)
 			SDUMP.driftN = nil
 		end
 		-- (0.9.7, #150 research; tests: MPFEVER_RINGDUMPAT=<check>[,<check>...]) the native module's rings asked for at these checks
@@ -2399,13 +2464,14 @@ local function simApplyDue(state)
 						st.late = (st.late or 0) + 1
 					end
 					-- mark the replay so that onPreBuildProposal does not ship it again
+					SIM.sigListed = nil
 					if C.makesProposal(a.fn) then
 						st.replay = { at = now, n = ((st.replay and st.replay.at == now) and st.replay.n or 0) + 1 }
 						-- (and what it builds: the engine's second application of the same build is not shipped either)
 						if a.fn == "makeWorldBuildProposalCmd" then
 							if not (st.replaySigs and st.replaySigs.at == now) then st.replaySigs = { at = now, list = {} } end
 							local okg, sig = pcall(C.buildSig, type(a.args) == "table" and a.args[1] or nil)
-							if okg and sig then st.replaySigs.list[#st.replaySigs.list + 1] = sig end
+							if okg and sig then st.replaySigs.list[#st.replaySigs.list + 1] = sig; SIM.sigListed = sig end
 						end
 					end
 					state:set(st)
@@ -2423,10 +2489,18 @@ local function simApplyDue(state)
 					if r.toll and SIM.noteDepotToll(st.co, r.toll) then changed = true end
 					-- (0.7.7, issue #133: what the rebuilt form builds, when it is not what was shipped; the engine applies it after
 					-- this script's update, see C.rebuiltSig)
+					local sigsHere = { SIM.sigListed, r.rebuiltSig }
+					SIM.sigListed = nil
 					if r.rebuiltSig then
 						SIM.addReplaySig(st, now, r.rebuiltSig)
 						r.rebuiltSig = nil
 						changed = true
+					end
+					-- (0.9.12, #656: refused, its signatures are no build of this time, see SIM.dropReplaySigs)
+					if C.makesProposal(a.fn) and not r.success then
+						local sg = {}
+						for i = 1, 2 do if sigsHere[i] then sg[#sg + 1] = sigsHere[i] end end
+						if SIM.dropReplaySigs(st, now, sg) > 0 then changed = true end
 					end
 					-- (not replayable here: no build of it comes, the count above is taken back. Else the player's own next
 					-- build in this step was taken as this replay and never shipped)
@@ -2842,6 +2916,12 @@ DET.townRatingList = {
 	{ fn = "getRatingPollution", key = "pollution", var = "MPFEVER_POLLUTIONQ", mark = "__mpfPollution" },
 	{ fn = "getRatingNoise", key = "noise", var = "MPFEVER_NOISEQ", mark = "__mpfNoise" },
 	{ fn = "getRatingTraffic", key = "traffic_congestion", var = "MPFEVER_TRAFFICQ", mark = "__mpfTraffic" },
+	-- (0.9.12, #658) The passengers' happiness (town_util.getRatingHappiness, from api.engine.util.town.getTownHappinessStats:
+	-- counts of unhappy travellers) was a little apart on two games whose persons had drifted by a few (town 16: 0.9456360284
+	-- here, 0.9455208505 there; town 7: 0.9989526654 / 0.9989534327) and the checks reloaded the games on "script:towns" while
+	-- nothing else of the towns differed. Kept in steps of 1/64 as the three above (61/64 and 64/64 for these values).
+	-- MPFEVER_HAPPINESSQ=0: the engine's value, as before; =<n>: steps of 1/n
+	{ fn = "getRatingHappiness", key = "people_happiness", var = "MPFEVER_HAPPINESSQ", mark = "__mpfHappiness" },
 }
 function DET.installTownRatings()
 	if DET.townRatings or not C.ACTIVE then return end
@@ -3959,6 +4039,26 @@ SIM.addReplaySig = function(st, t, sig)
 	st.replaySigs.list[#st.replaySigs.list + 1] = sig
 	log("replay at t=" .. tostring(t) .. ": its rebuilt form's signature kept too (" .. #st.replaySigs.list .. " for this time)")
 end
+-- (0.9.12, #656) a replay the engine refused builds nothing: its signatures leave the list of this game time, one of each. In a
+-- pause the game time stands, so the list lived on: js's six tries of a mod's retaining wall, refused alike on both games, stayed
+-- listed for t=65000 and every later build of the pause was written as "differs from the action(s) applied at this time" (40
+-- lines on one game, 52 on the other, each naming the six), and a later build alike would have been taken for the engine's
+-- second application of a build never made, and not shipped. MPFEVER_KEEPREFUSED=1: kept, as before
+SIM.dropReplaySigs = function(st, t, sigs)
+	if os.getenv("MPFEVER_KEEPREFUSED") == "1" or type(sigs) ~= "table" then return 0 end
+	local rs = st.replaySigs
+	if not (rs and rs.at == t and type(rs.list) == "table") then return 0 end
+	local n = 0
+	for _, sig in ipairs(sigs) do
+		if type(sig) == "string" then
+			for i = #rs.list, 1, -1 do
+				if rs.list[i] == sig then table.remove(rs.list, i); n = n + 1; break end
+			end
+		end
+	end
+	if n > 0 then log("replay refused at t=" .. tostring(t) .. ": " .. n .. " signature(s) taken off this time's list (" .. #rs.list .. " left)") end
+	return n
+end
 
 SIM.idReadPost = function() return os.getenv("MPFEVER_IDREADPOST") ~= "0" end
 
@@ -4944,6 +5044,8 @@ local function handleEvent(userParams, state, src, id, name, param)
 				st.replay.n = st.replay.n - 1
 				log("replay refused here: " .. st.replay.n .. " build(s) still expected at t=" .. tostring(st.replay.at))
 			end
+			-- (0.9.12, #656: and what it would have built, see SIM.dropReplaySigs)
+			if type(param) == "table" and type(param.sigs) == "table" then SIM.dropReplaySigs(st, gameTime(), param.sigs) end
 		elseif name == "replaying" then
 			-- (tok: the mark of the replay announced with its town statistics, whose next command this event precedes; none for a
 			-- replay without statistics of its own (nots), see SIM.townTag)
@@ -6127,6 +6229,9 @@ local function replaySend(cmd, cb, noGate)
 	-- each) and the player's own next builds were taken as replays and never shipped (issues #64, #66)
 	local counted = (G.replayCounted or 0) > 0 and os.getenv("MPFEVER_REPLAYUNUSED") ~= "0"
 	if counted then G.replayCounted = G.replayCounted - 1 end
+	-- (0.9.12, #656: the signature its "replaying" event gave the simulation, taken back if the engine refuses it)
+	local sigOut = G.replaySigOut
+	G.replaySigOut = nil
 	if G.lagCommand then pcall(G.lagCommand) end
 	G.replayOut = (G.replayOut or 0) + 1
 	G.replaySince = G.frames
@@ -6145,7 +6250,7 @@ local function replaySend(cmd, cb, noGate)
 		-- room for a follow-up command (next segment, next form); a longer hold for an edge-object count is kept (G.eoCheckHold)
 		G.replayQuiet = G.eoHoldOwn and math.max(G.replayQuiet or 0, G.frames + 3) or (G.frames + 3)
 		pcall(buildEffects, ...)
-		if counted and select(2, ...) ~= true then pcall(toSim, "replay_unused", {}) end
+		if counted and select(2, ...) ~= true then pcall(toSim, "replay_unused", { sigs = sigOut and { sigOut } or nil }) end
 		if cb then
 			local prevRf = G.refund
 			G.refund = rf
@@ -9410,6 +9515,7 @@ local function replayNative(a, formIndex)
 	do
 		local okg, sig = pcall(C.buildSig, type(a.args) == "table" and a.args[1] or nil)
 		toSim("replaying", { sig = okg and sig or nil, tok = a.tsTok })
+		G.replaySigOut = (okg and type(sig) == "string") and sig or nil
 	end
 	local expected = nil
 	pcall(function()
@@ -14207,9 +14313,11 @@ local function runPausedActions()
 			elseif a.fn == "mpfCoJoin" or coIsLoanEvent({ co = G.co }, a) then
 				toSim("co_apply", a)
 			else
+				local sigsSent = {}
 				if C.makesProposal(a.fn) then
 					local okg, sig = pcall(C.buildSig, a.fn == "makeWorldBuildProposalCmd" and type(a.args) == "table" and a.args[1] or nil)
 					toSim("replaying", { sig = okg and sig or nil, nots = true })
+					if okg and type(sig) == "string" then sigsSent[#sigsSent + 1] = sig end
 				end
 				-- paused: the engine answers in a callback, a frame later; the result is reported then
 				-- (another player's change of the world: a build held here was computed before it, see G.restale)
@@ -14237,7 +14345,7 @@ local function runPausedActions()
 				end
 				if G.pausedOut then G.pausedOut[tostring(a.uid)] = G.frames end
 				-- (0.7.7, issue #133: the rebuilt form's signature goes to the simulation before the command, see C.rebuiltSig)
-				C.rebuiltSigHook = function(sig) toSim("replay_sig", { sig = sig }) end
+				C.rebuiltSigHook = function(sig) if type(sig) == "string" then sigsSent[#sigsSent + 1] = sig end toSim("replay_sig", { sig = sig }) end
 				withActor(PL(a), executeAction, a, O.sendCommand, true, G.bind, function(r)
 					if G.pausedOut then G.pausedOut[tostring(a.uid)] = nil end
 					if G.pausedCreating and G.pausedCreating.uid == a.uid then G.pausedCreating = nil end
@@ -14247,7 +14355,7 @@ local function runPausedActions()
 					-- station on one game only. MPFEVER_PAUSEDUNUSED=0: as before)
 					if C.makesProposal(a.fn) and os.getenv("MPFEVER_PAUSEDUNUSED") ~= "0" then
 						if (G.replayCounted or 0) > 0 then G.replayCounted = G.replayCounted - 1 end
-						if not r.success then pcall(toSim, "replay_unused", {}) end
+						if not r.success then pcall(toSim, "replay_unused", { sigs = sigsSent }) end
 					end
 					r.at = now
 					r.answered, r.returned = nil, nil
