@@ -1817,6 +1817,7 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 				result.rebuiltSig = rs
 				log("action " .. tostring(a.uid) .. " rebuilt form's signature " .. rs:sub(1, 120))
 				if C.rebuiltSigHook then pcall(C.rebuiltSigHook, rs) end
+				if type(C.rebuiltSigSeen) == "table" and type(rs) == "string" then C.rebuiltSigSeen[#C.rebuiltSigSeen + 1] = rs end
 			end
 		end
 	end
@@ -14345,7 +14346,8 @@ local function runPausedActions()
 				end
 				if G.pausedOut then G.pausedOut[tostring(a.uid)] = G.frames end
 				-- (0.7.7, issue #133: the rebuilt form's signature goes to the simulation before the command, see C.rebuiltSig)
-				C.rebuiltSigHook = function(sig) if type(sig) == "string" then sigsSent[#sigsSent + 1] = sig end toSim("replay_sig", { sig = sig }) end
+				C.rebuiltSigHook = function(sig) toSim("replay_sig", { sig = sig }) end
+				C.rebuiltSigSeen = sigsSent   -- (0.9.12, #656: taken back if the action is refused, see SIM.dropReplaySigs)
 				withActor(PL(a), executeAction, a, O.sendCommand, true, G.bind, function(r)
 					if G.pausedOut then G.pausedOut[tostring(a.uid)] = nil end
 					if G.pausedCreating and G.pausedCreating.uid == a.uid then G.pausedCreating = nil end
@@ -14373,7 +14375,7 @@ local function runPausedActions()
 					if r.created then C.appendFile(C.DIR .. BS .. "bindings.log", r.created.key .. " " .. tostring(r.created.e) .. NL) end
 					G.reportResult(r)
 				end)
-				C.rebuiltSigHook = nil
+				C.rebuiltSigHook = nil; C.rebuiltSigSeen = nil
 				-- (a checkpoint after it in this same frame waits too, see answering above)
 				if G.pausedOut and G.pausedOut[tostring(a.uid)] ~= nil then answering = true end
 			end

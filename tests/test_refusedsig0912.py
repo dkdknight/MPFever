@@ -114,7 +114,8 @@ check(L.eval("#ST.replaySigs.list") == 1, "MPFEVER_KEEPREFUSED=1: kept, as befor
 check('if type(param) == "table" and type(param.sigs) == "table" then SIM.dropReplaySigs(st, gameTime(), param.sigs) end' in bridge,
       'the simulation\'s "replay_unused" drops the signatures it is given')
 check('if not r.success then pcall(toSim, "replay_unused", { sigs = sigsSent }) end' in bridge
-      and 'C.rebuiltSigHook = function(sig) if type(sig) == "string" then sigsSent[#sigsSent + 1] = sig end toSim("replay_sig", { sig = sig }) end' in bridge,
+      and "C.rebuiltSigSeen = sigsSent" in bridge and "C.rebuiltSigHook = nil; C.rebuiltSigSeen = nil" in bridge
+      and 'if type(C.rebuiltSigSeen) == "table" and type(rs) == "string" then C.rebuiltSigSeen[#C.rebuiltSigSeen + 1] = rs end' in bridge,
       "a paused action refused: its own and its rebuilt form's signatures go with the refusal")
 check('pcall(toSim, "replay_unused", { sigs = sigOut and { sigOut } or nil })' in bridge
       and 'G.replaySigOut = (okg and type(sig) == "string") and sig or nil' in bridge,
