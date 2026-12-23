@@ -1718,7 +1718,7 @@ H.gsburst = function(from, p)
 end
 
 -- (0.9.12, #638 #641) A game script's construction build (MPFEVER_SCENARIO=gscon): MPFEVER_GSCON_N (2) copies of a construction of
--- the savegame (MPFEVER_GSCON_FILE, a farm by default) next to it, each written as a mod's game script sends a build: a
+-- the savegame (MPFEVER_GSCON_FILE; a depot by default, else a farm) next to it (MPFEVER_GSCON_STEP metres apart, 150), each written as a mod's game script sends a build: a
 -- makeWorldBuildProposalCmd in the game's own form (streetProposal, constructionsToAdd) with a "gsmod-" token, as Real Track
 -- Cant's devers_render.con pieces. Every game applies the action; the engine's second application of it must be taken for the
 -- same build (C.buildSig, MPFEVER_SIGRAW): mod.log "the same as the action just applied here ... not shipped" and ONE construction
@@ -1732,16 +1732,35 @@ H.gscon = function(from, p)
 	AUTO.points = {}
 	local function say(t) log("AUTOTEST gscon " .. t); AUTO.results[#AUTO.results + 1] = t end
 	local ok, err = pcall(function()
-		local file = os.getenv("MPFEVER_GSCON_FILE") or "industries/farm/farm.con"
+		-- (first run, 2026-12-23 07:12: the farm's copies went the game scripts' way and were applied by both games at the same step
+		-- ("action Host:1 ... -> OK", "taken as a replay"), but the engine made NO second application of them, so C.buildSig's
+		-- comparison never ran; and a farm fills its own fields, otherwise per game (conParams apart), the client's second one built
+		-- on neither game. A depot first, the farm only when the savegame has no depot; the last line now says, from this game's
+		-- own mod.log, whether the engine applied the builds a second time and what became of it)
 		local n = tonumber(os.getenv("MPFEVER_GSCON_N") or "2") or 2
 		local CT = api.type.ComponentType
-		local src = {}
-		for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
-			local c = api.engine.getComponent(e, CT.CONSTRUCTION)
-			if c and tostring(c.fileName):find(file, 1, true) then src[#src + 1] = { e = e, c = c } end
+		local src, file = {}, nil
+		local wanted = os.getenv("MPFEVER_GSCON_FILE")
+		for _, f in ipairs(wanted and { wanted } or { "depots/", "depot", "industries/farm/farm.con" }) do
+			for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
+				local c = api.engine.getComponent(e, CT.CONSTRUCTION)
+				if c and tostring(c.fileName):find(f, 1, true) then src[#src + 1] = { e = e, c = c } end
+			end
+			if #src > 0 then file = f; break end
 		end
 		table.sort(src, function(a, b) return a.e < b.e end)
-		if #src == 0 then say("no " .. file .. " on this map"); return autoFinish() end
+		if #src == 0 then say("no " .. tostring(wanted or "depot or farm") .. " on this map"); return autoFinish() end
+		-- (this game's mod.log from here on, for the last line)
+		local logAt = 0
+		pcall(function() local fh = io.open(C.DIR .. BS .. "mod.log", "rb"); if fh then logAt = fh:seek("end") or 0; fh:close() end end)
+		local function logCounts()
+			local txt = ""
+			pcall(function() local fh = io.open(C.DIR .. BS .. "mod.log", "rb"); if fh then fh:seek("set", logAt); txt = fh:read("*a") or ""; fh:close() end end)
+			local function count(pat) local c = 0; for _ in txt:gmatch(pat) do c = c + 1 end; return c end
+			return { applied = count("makeWorldBuildProposalCmd at t=%d+ %-> OK"), replay = count("taken as a replay"),
+				same = count("the same as the action just applied here"), differs = count("differs from the action%(s%) applied at this time"),
+				shipped = count("native build shipped"), late = count("LATE native build") }
+		end
 		-- (the host's copies east of the first one, the client's west of the last: never the same place)
 		local s = C.ROLE == "host" and src[1] or src[#src]
 		local sign = C.ROLE == "host" and 1 or -1
@@ -1770,6 +1789,13 @@ H.gscon = function(from, p)
 						parts[#parts + 1] = string.format("place %d (%.0f,%.0f): %d", i, pl[1], pl[2], c)
 					end
 					say("constructions at the places: " .. table.concat(parts, ", ") .. (bad == 0 and " (one each: OK)" or " (NOT one each: " .. bad .. ")"))
+					local c = logCounts()
+					local second = c.same + c.differs
+					say("this game's log: " .. c.applied .. " script build(s) applied, " .. c.replay .. " taken as a replay; the engine's second application: "
+						.. second .. " (" .. c.same .. " recognised and not shipped, " .. c.differs .. " not recognised), " .. c.shipped
+						.. " build(s) shipped again as this game's own, " .. c.late .. " late copy(ies)"
+						.. (second == 0 and ": NO second application of these builds, C.buildSig's comparison did not run (nothing proven; try another MPFEVER_GSCON_FILE)"
+							or ((c.differs == 0 and c.shipped == 0) and ": recognised, OK" or ": SHIPPED AGAIN")))
 					autoFinish()
 				end }
 				return
@@ -1779,10 +1805,11 @@ H.gscon = function(from, p)
 			ce.fileName = s.c.fileName
 			local params = C.plain(s.c.params)
 			params.seed = 7000 + k
-			params.modules = nil
+			if tostring(s.c.fileName):find("farm", 1, true) then params.modules = nil end
 			ce.params = params
 			local t = C.plain(s.c.transf)
-			t[13], t[14] = t[13] + sign * 700 * k, t[14] + sign * 350
+			local far = tostring(s.c.fileName):find("farm", 1, true) and 700 or (tonumber(os.getenv("MPFEVER_GSCON_STEP") or "150") or 150)
+			t[13], t[14] = t[13] + sign * far * k, t[14] + sign * far / 2
 			ce.transf = t
 			ce.playerEntity = api.engine.util.getPlayer()
 			sp.constructionsToAdd = { ce }
