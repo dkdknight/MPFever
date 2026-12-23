@@ -10481,6 +10481,9 @@ local function pollNativeEvents()
 		-- (0.8.9) a new stop or signal of a held build, as its command holds it (see G.preshipObjects)
 		local eid, erank, ebits, emod, epath = line:match("^deferred_eo (%d+) (%d+) (%x+) ([^|]*)|(.*)$")
 		if eid then pcall(G.noteEo, tonumber(eid), tonumber(erank), ebits, emod, epath) end
+		-- (0.9.12, #635) the module editor let its station go: another build passed its held click (native/mb_guard2.h)
+		local mbId = tonumber(line:match("^mbstale (%d+)"))
+		if mbId then pcall(G.mbStale, mbId) end
 		local id = tonumber(line:match("^deferred (%d+)"))
 		if id and G.resyncRefuse("native build " .. id) then
 			-- (held by the DLL: dropped there, never given to the engine)
@@ -10907,6 +10910,28 @@ G.sameSpotSay = function(origin)
 	G.coSay(C.Tf("La construction de %s a été annulée : un autre joueur a construit au même endroit au même moment. Refaites-la.",
 		"%s's build was cancelled: another player built at the same place at the same moment. Please make it again.", tostring(origin)))
 end
+-- (0.9.12, #635 #642 #655 #659) The station module editor's click is held until its step like every tool's build. Another build
+-- given to the engine meanwhile (this player's bulldozer released just then, another player's station, signal or street) changed
+-- the station under the tool, whose next look at it stopped the game (GetComponentDataIndex, BaseParallelStrip). The native module
+-- now makes the tool let its station go then ("mbstale <id>" in native_events.log, see native/mb_guard2.h); the held build goes
+-- its usual way (applied at its step, or replayed / left out when what it names changed: G.restale). Here the player is told why
+-- the station is no longer selected: every game says it (only the host's reaches the chat, as G.sameSpotSay).
+-- MPFEVER_NOMODGUARD2=1 (the game's environment): the native module does none of it, as in 0.9.11
+G.mbStaleSay = function(origin)
+	G.coSay(C.Tf("Éditeur de modules de %s : une autre construction est arrivée pendant le clic. La gare a été désélectionnée pour éviter un plantage : sélectionnez-la de nouveau et vérifiez le module.",
+		"%s's module editor: another build arrived during the click. The station was deselected to avoid a crash: please select it again and check the module.", tostring(origin)))
+end
+G.mbStale = function(id)
+	G.mbStaled = (G.mbStaled or 0) + 1
+	log("native build " .. tostring(id) .. " (module editor): another build went to the engine while it was held: the tool let its station go (#635), "
+		.. G.mbStaled .. " so far")
+	-- (at most one line a second on the chat: a burst of builds in a pause)
+	local now = os.clock()
+	if G.mbStaleAt and now - G.mbStaleAt < 1 then return end
+	G.mbStaleAt = now
+	send("mb_stale", { origin = G.me, id = id })
+	G.mbStaleSay(G.me)
+end
 G.restaleBody = function(r, at)
 	-- (MPFEVER_RESTALELOG=1, tests: why a held build is or is not replayed here)
 	if os.getenv("MPFEVER_RESTALELOG") == "1" then
@@ -11241,6 +11266,12 @@ local function expireShipIds()
 		end
 	end
 	G.natShipIds = keep
+end
+
+-- (0.9.12, #635) another player's module editor let its station go, see G.mbStale
+H.mb_stale = function(from, p)
+	if p.origin == G.me then return end
+	G.mbStaleSay(p.origin)
 end
 
 H.nat_cancel = function(from, p)
