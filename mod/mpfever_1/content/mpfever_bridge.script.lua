@@ -5884,6 +5884,28 @@ end
 
 H.chat = function(from, p) log("chat " .. tostring(from) .. ": " .. tostring(p.text)) end
 
+-- (0.9.13, #633, #644) The tutorial in a session. Its script (mission_sim.script, state "mission") counts its own time,
+-- guiTimeSeconds, in its postUpdate: dt / the game's speed, and 0.2 s a call while the speed is 0. Each game of a session has
+-- its OWN engine speed (the steps' pacing sets it game by game: 0 to stand, 1 to 4 to run) and makes its own number of calls
+-- while it stands: 15 s apart after 9 minutes on gorik's and Sentinel's games (#633: guiTimeSeconds 650.0 / 635.6, then
+-- 680.6 / 655.6, and with it lastCompletedTime and every task's guiSpawnTime), "script:mission" differed at each check and
+-- the games reloaded four times in the first ten minutes; a reload does not help, the count parts again at once. That time
+-- is not only display: the tutorial's guides and waits fire on it and its subsidies draw from math.randomseed(guiTimeSeconds).
+-- And its tasks are validated by each game's own interface. The host's game ends the tutorial as its own « abort » button
+-- does (the script event MissionWindow / abortMission), sent as a window's command is: stamped and applied by every game at
+-- the same step, right after the load, when every game still holds the host's state. The script then gives the contracts and
+-- the industries' closures back, makes its buildings bulldozable again and keeps an empty, finished state: the same on every
+-- game. MPFEVER_TUTORIALKEEP=1: the tutorial is left running and the players are told, as before
+G.tutorialOff = function(found)
+	if not found then return false end
+	if os.getenv("MPFEVER_TUTORIALKEEP") == "1" then return false end
+	G.tutorialReq = (G.tutorialReq or 0) + 1
+	C.appendFile(C.DIR .. BS .. "ui.log", C.line("act_req", { tok = "tutorial", id = G.tutorialReq, fn = "makeScriptingSendEventCmd",
+		args = { n = 4, [1] = "", [2] = "MissionWindow", [3] = "abortMission", [4] = true } }))
+	log("tutorial in this game: ended for the session on every game (the game's own abort event, sent as a window's command; MPFEVER_TUTORIALKEEP=1 to keep it)")
+	return true
+end
+
 H.session = function(from, p)
 	if p.cmode ~= nil then G.cmode = p.cmode; G.coStart = p.cstart; G.coOwner = p.owner; G.coBankrupt = p.bankrupt; G.coAuction = p.auction end
 	-- (0.5.14: the sharing rules between companies on or off, the host's choice; none: on)
@@ -5905,7 +5927,10 @@ H.session = function(from, p)
 	G.session.speedFrom = tonumber(p.speedFrom)
 	-- the tutorial: its missions are validated by each game's own interface, so they diverge (a unique building the client
 	-- built for its task stays a task on the host's game...): the players are told, once per game loaded
-	if G.session.started and C.ROLE == "host" and not G.tutorialChecked then
+	-- (0.9.13: looked at again 30 s after the tutorial was ended, see G.tutorialOff: a command refused in the first seconds of a
+	-- session, its company not ready, is sent again, three times at most)
+	if G.session.started and C.ROLE == "host" and not G.tutorialChecked
+		and (G.tutorialSentAt == nil or (G.frames or 0) - G.tutorialSentAt > 1800) then
 		G.tutorialChecked = true
 		pcall(function()
 			local found, where = false, {}
@@ -5928,7 +5953,16 @@ H.session = function(from, p)
 				found = type(c.state) == "table" and c.state.isTutorialActive == true and c.state.isComplete ~= true
 			end
 			log("tutorial in this game: " .. tostring(found) .. " (mentions: " .. table.concat(where, " ; "):sub(1, 300) .. ")")
-			if found then send("notice", { what = "tutorial" }) end
+			if found then
+				-- (0.9.13: ended on every game, see G.tutorialOff; "tutoff": the launcher's chat line says so)
+				local first = G.tutorialSentAt == nil
+				if (G.tutorialReq or 0) < 3 and G.tutorialOff(found) then
+					G.tutorialSentAt, G.tutorialChecked = G.frames or 0, false
+					if first then send("notice", { what = "tutoff" }) end
+				else
+					send("notice", { what = "tutorial" })
+				end
+			end
 		end)
 	end
 	if p.pauseAt ~= G.session.pauseAt then

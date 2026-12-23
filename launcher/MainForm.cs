@@ -5747,7 +5747,15 @@ namespace MPFever
                         }
                     }
                     // something every player must know, told in the chat (it shows for a few seconds on every game)
-                    if (m.Payload.Contains("tutorial"))
+                    // (0.9.13, #633 #644) the host's game ended the tutorial for the session (G.tutorialOff of the bridge)
+                    if (m.Payload.Contains("tutoff"))
+                    {
+                        string text = T("Le tutoriel n'est pas pris en charge en multijoueur (les parties divergent) : MPFever l'a arrêté pour cette session, comme le bouton « abandonner » du tutoriel. La partie continue normalement.",
+                                        "The tutorial is not supported in multiplayer (the games diverge): MPFever ended it for this session, as the tutorial's own abort button does. The game goes on normally.");
+                        Log.Warn(text);
+                        HostChat("msg", "MPFever", text);
+                    }
+                    else if (m.Payload.Contains("tutorial"))
                     {
                         string text = T("Le tutoriel n'est pas pris en charge en multijoueur : ses missions se valident sur chaque jeu séparément et les parties divergent. Jouez une partie sans tutoriel.",
                                         "The tutorial is not supported in multiplayer: its missions are validated on each game separately and the games diverge. Play a game without the tutorial.");
