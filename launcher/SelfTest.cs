@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -1050,6 +1050,58 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                     C(names.Contains("report.txt") && names.Contains("players/Jakob/session/Jakob-1/mod.log"), "a player's report under players/<name>/ (" + string.Join(", ", names) + ")");
                     C(names.Contains("players/Bad_Name/report.zip"), "  a part that is not a zip kept as it came, its name made safe");
                     using (var r = new StreamReader(z.GetEntry("players.txt").Open())) C(r.ReadToEnd().Contains("Til: no answer"), "  players.txt says who did not answer");
+                }
+                // (0.9.13, DRIFTSHARE) the drift files of a kept check, sent when the drift is kept and stored for a report
+                {
+                    var cdir = Path.Combine(root, "Client-ds"); var hdir = Path.Combine(root, "Host-ds");
+                    Directory.CreateDirectory(cdir); Directory.CreateDirectory(hdir);
+                    File.WriteAllText(Path.Combine(cdir, "sdump_drift_c23.txt"), "t = 174733000 check 23\ntowns.x = 1\nmail somebody@example.com\n");
+                    File.WriteAllText(Path.Combine(cdir, "drift_23_ops.txt"), "873711 +99368 AnimalMoveSystem.ecs 4ffa34a\n");
+                    File.WriteAllText(Path.Combine(cdir, "drift_23_steps.txt"), "step 0 queue 198\n");
+                    File.WriteAllText(Path.Combine(cdir, "ids_23.txt"), "99368 = ANIMAL\n");
+                    File.WriteAllText(Path.Combine(cdir, "sdump_drift_c22.txt"), "another check\n");
+                    File.WriteAllText(Path.Combine(cdir, "mod.log"), "drift parts check 23\n");
+                    File.WriteAllText(Path.Combine(cdir, "delta_base.sav"), "a savegame");
+                    C(MainForm.DriftShareWait(cdir, 23, 2), "drift share: the files of the check are waited for");
+                    var dz = MainForm.DriftSharePack(cdir, 23, MainForm.DriftShareMax);
+                    C(dz != null && MainForm.DriftSharePack(cdir, 99, MainForm.DriftShareMax) == null, "  packed (a check with no file: nothing)");
+                    using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(dz)))
+                    {
+                        var names = z.Entries.Select(e => e.FullName).OrderBy(x => x).ToList();
+                        C(string.Join(",", names) == "drift_23_ops.txt,drift_23_steps.txt,ids_23.txt,mod_tail.log,sdump_drift_c23.txt", "  that check's files and mod.log's end only (" + string.Join(",", names) + ")");
+                        using (var r = new StreamReader(z.GetEntry("sdump_drift_c23.txt").Open())) C(!r.ReadToEnd().Contains("somebody@example.com"), "  the personal data taken out as in a report");
+                    }
+                    var tiny = MainForm.DriftSharePack(cdir, 23, 300);
+                    using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(tiny)))
+                        C(z.GetEntry("left.txt") != null && z.Entries.Count < 6, "  over the budget: files left out, named in left.txt");
+                    C(MainForm.DriftShareStore(hdir, "Bob/..", 23, dz) == 5 && File.Exists(Path.Combine(hdir, "players_drift", Reporter.SafeName("Bob/.."), "c23", "ids_23.txt")), "  stored under players_drift/<name>/c<check>/, the name made safe");
+                    var evil = new MemoryStream();
+                    using (var z = new System.IO.Compression.ZipArchive(evil, System.IO.Compression.ZipArchiveMode.Create, true))
+                    {
+                        using (var w = new StreamWriter(z.CreateEntry("../../evil.txt").Open())) w.Write("x");
+                        using (var w = new StreamWriter(z.CreateEntry("sub/drift_1_ops.txt").Open())) w.Write("x");
+                        using (var w = new StreamWriter(z.CreateEntry("drift_1.exe").Open())) w.Write("x");
+                        using (var w = new StreamWriter(z.CreateEntry("mod.lua").Open())) w.Write("x");
+                    }
+                    C(MainForm.DriftShareStore(hdir, "Eve", 1, evil.ToArray()) == 0 && !File.Exists(Path.Combine(root, "evil.txt")) && !Directory.Exists(Path.Combine(hdir, "players_drift", "Eve", "c1")),
+                        "  a zip's other names (folders, .., other kinds) never written");
+                    foreach (var k in new[] { 30, 41, 52, 63 }) MainForm.DriftShareStore(hdir, "Bob", k, dz);
+                    var keptDirs = Directory.GetDirectories(Path.Combine(hdir, "players_drift", "Bob")).Select(Path.GetFileName).OrderBy(x => x).ToList();
+                    C(string.Join(",", keptDirs) == "c30,c41,c52,c63", "  a player's first check and last three kept (" + string.Join(",", keptDirs) + ")");
+                    MainForm.DriftShareStore(hdir, "Bob", 74, dz);
+                    keptDirs = Directory.GetDirectories(Path.Combine(hdir, "players_drift", "Bob")).Select(Path.GetFileName).OrderBy(x => x).ToList();
+                    C(string.Join(",", keptDirs) == "c30,c52,c63,c74", "    the first one stays when a fifth comes (" + string.Join(",", keptDirs) + ")");
+                    var note = MainForm.DriftShareNote(true, new[] { hdir });
+                    C(note != null && note.Contains("could not be asked for") && note.Contains("Bob (c30, c52, c63, c74)"), "  a report with nobody left to ask says so and names the drift files it has");
+                    C(MainForm.DriftShareNote(false, new[] { hdir }) == null && MainForm.DriftShareNote(true, new[] { cdir }).Contains("No drift files"), "    nothing said in a live session; none received: said too");
+                    // the host names the check every game keeps
+                    int fN = int.MinValue, kR = int.MinValue;
+                    var seq = new List<string>();
+                    foreach (var q in new[] { new[] { 16, 1 }, new[] { 22, 2 }, new[] { 23, 2 }, new[] { 24, 2 }, new[] { 25, 3 }, new[] { 28, 3 } }) seq.Add(q[0] + MainForm.DriftKeepField(q[0], q[1], ref fN, ref kR).Replace(",[\"dkeep\"]=", ":"));
+                    C(string.Join(" ", seq) == "16:1 22:1 23:0 24:0 25:1 28:1", "the host names the check to keep: the first of a run and the first after a resynchronisation (" + string.Join(" ", seq) + ")");
+                    Environment.SetEnvironmentVariable("MPFEVER_DRIFTSAME", "0");
+                    C(MainForm.DriftKeepField(40, 3, ref fN, ref kR) == "", "  MPFEVER_DRIFTSAME=0: nothing said");
+                    Environment.SetEnvironmentVariable("MPFEVER_DRIFTSAME", null);
                 }
                 // (REPORTUPLOAD) the body of POST /api/report
                 var b = Reporter.UploadBody("Problem (MPFever 0.7.9)", "line 1\nline \"2\"", new byte[] { (byte)'P', (byte)'K', 3, 4, 9 });

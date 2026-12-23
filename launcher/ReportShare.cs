@@ -122,6 +122,13 @@ namespace MPFever
                 // the other players' reports (a session with others)
                 var notes = new List<string>();
                 var others = GatherOthers(notes);
+                // (0.9.13) nobody left to ask (#637, #641: the host's game crashed, the session was left before the report): said in
+                // players.txt, with the drift files the players sent during the session (see DriftShare.cs). MPFEVER_DRIFTSHARE=0: nothing
+                if (others.Count == 0 && notes.Count == 0 && Environment.GetEnvironmentVariable("MPFEVER_DRIFTSHARE") != "0")
+                {
+                    var note = DriftShareNote(leftSession != null && relay == null && clients.Count == 0, dirs);
+                    if (note != null) notes.Add(note);
+                }
                 if (others.Count > 0 || notes.Count > 0) Reporter.AddPlayers(zip, others, notes);
                 // (0.7.17, #195) over what the report service takes: its largest logs cut to their end until it fits
                 if (ReportUploadOn())
@@ -354,6 +361,19 @@ namespace MPFever
                 case "report_work":
                     FeedGather(m);
                     return true;
+                // (0.9.13) the drift files of the check the host named, see DriftShare.cs: this game's asked for, the host's stored
+                case "drift_req":
+                    {
+                        var h = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
+                        var me = reportMe;
+                        if (h != null && me != null && DriftShareOn() && h.TryGetValue("check", out var cv)
+                            && int.TryParse(Convert.ToString(cv, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out var check) && check >= 0)
+                            SendDriftFiles(check, me, x => client.Send(x), false);
+                        return true;
+                    }
+                case "drift_bin":
+                    OnDriftPart(m, BaseName(m.From ?? ""), false);
+                    return true;
             }
             return false;
         }
@@ -380,6 +400,9 @@ namespace MPFever
                 new Thread(() => SendOwnReport(id, asker, hostName, x => { var p = relay?.Find(asker); if (p != null) relay.TrySend(p, x); })) { IsBackground = true, Name = "Report for " + asker }.Start();
                 return true;
             }
+            // (0.9.13) a player's drift files of a kept check: stored here, never passed on (see DriftShare.cs)
+            if (m.Kind == "drift_bin") { if (from != null) OnDriftPart(m, BaseName(from.Name), true); return true; }
+            if (m.Kind == "drift_req") return true;
             if (m.Kind == "report_bin" || m.Kind == "report_no" || m.Kind == "report_work")
             {
                 if (from == null) return true;

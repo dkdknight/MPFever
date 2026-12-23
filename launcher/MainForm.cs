@@ -3065,6 +3065,7 @@ namespace MPFever
             ForgetHostRules();
             lock (resyncParts) resyncParts.Clear();   // a host game half received in the session that ends
             hostSaveSha = ""; hostSaveState = ""; hostSaveLocal = null;   // (a lobby opened again is looked at again)
+            driftForcedN = driftKeptResync = int.MinValue;
             hashN = 0; syncText = "—"; actsRelayed = actRefused = actFails = desyncs = 0; actModSkipped = modActs = 0;
             lock (hashes) { hashCostRecent.Clear(); hashCostOf.Clear(); }
             hashApart = false;
@@ -5169,6 +5170,9 @@ namespace MPFever
             // (0.7.7: after a difference, this check's dump whole on every game, see WantsWorldDump; MPFEVER_SDUMPAFTER=0: not)
             string world = "";
             if (worldDumpNext) { worldDumpNext = false; if (Environment.GetEnvironmentVariable("MPFEVER_SDUMPAFTER") != "0") world = ",[\"world\"]=true"; }
+            // (0.9.13) and which of these checks every game keeps the dump of: see DriftKeepField
+            bool driftKeep = false;
+            if (world != "") { var dkf = DriftKeepField(n, resyncId, ref driftForcedN, ref driftKeptResync); world += dkf; driftKeep = dkf.EndsWith("=1", StringComparison.Ordinal); }
             if (p.HasValue && MaxClock() >= p.Value)
             {
                 // the games may have stopped a batch apart: the check is taken at the latest of their times (the others
@@ -5178,10 +5182,31 @@ namespace MPFever
             }
             else
                 HostSend(Msg.Make("hash", hostName, "{[\"n\"]=" + n + ",[\"at\"]=" + FutureStamp() + world + "}"));
+            // (0.9.13) the files of the check named to keep: every game's, on every PC (see DriftShare.cs)
+            if (driftKeep) DriftShareAsk(n);
         }
 
         // (0.7.7) set by a check that found the simulation apart: the next check's dump is whole on every game
         volatile bool worldDumpNext;
+
+        // (0.9.13) the last check asked whole, and the resynchronisation count when a check was last named to keep
+        int driftForcedN = int.MinValue, driftKeptResync = int.MinValue;
+
+        /// <summary>(0.9.13) THE SAME CHECK KEPT ON EVERY GAME. Which forced check's dump is kept (sdump_drift_*), and which one was
+        /// "the first", was each game's own count, started again by a reload at another moment on each game: night of 2026-12-23,
+        /// the host's first kept drift was check 23 and the client's check 22, check 16's dump on neither. The host names it, in the
+        /// "hash" message every game gets: dkeep=1 for the first check asked whole of a run of differing checks and for the first
+        /// one after a resynchronisation (so the first drift of every resynchronisation), dkeep=0 for the others; the games write
+        /// it under the check's number (see SDUMP.keepDrift in the mod). MPFEVER_DRIFTSAME=0: nothing said, each game's own
+        /// count as before.</summary>
+        internal static string DriftKeepField(int n, int resync, ref int forcedN, ref int keptResync)
+        {
+            if (Environment.GetEnvironmentVariable("MPFEVER_DRIFTSAME") == "0") return "";
+            bool keep = forcedN != n - 1 || keptResync != resync;
+            forcedN = n;
+            if (keep) keptResync = resync;
+            return ",[\"dkeep\"]=" + (keep ? "1" : "0");
+        }
 
         /// <summary>(0.7.7) Whether a part that differs asks for the whole dump at the next check: the simulation's parts, not money
         /// (corrected from the host at once), the names (a language's default names) nor the diagnostic ones.</summary>
@@ -5232,7 +5257,7 @@ namespace MPFever
         static readonly HashSet<string> HostOnlyKinds = new HashSet<string> { "modfile", "modoffer", "resync_file", "resync_bin",
             "resync_use", "delta_bin", "lobby", "mpstatus", "chatmsg", "welcome", "session", "peerclock", "auth", "aijournal", "namesync",
             "resync_save", "resync_load", "hash", "peerleft", "solo", "det_run", "test_save", "census_now", "tomenu", "camtour", "area_dump",
-            "report_req", "report_plan", "hoststate", "newworld_save" };
+            "report_req", "report_plan", "hoststate", "newworld_save", "drift_req" };
         DateTime hostOnlyWarned;
 
         void OnHostMessage(Msg m, Peer from)

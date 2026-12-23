@@ -236,9 +236,62 @@ end
 -- (0.8.2) the dump of a drift kept apart, in three slots by turn (sdump_drift_<0..2>.txt, the check's number on its first line),
 -- and the native module's rings asked for
 SDUMP.keptN = SDUMP.keptN or 0
+
+-- (0.9.13) the kept dumps' budget when the host names the check to keep (see SDUMP.keepDrift): the list of the checks kept in
+-- this session folder (sdump_drift_kept.txt, one number a line: it outlives a reload, which starts this script again), the
+-- session's first one never removed, then the last ones, `max` in all. Returns the new list and the checks to remove.
+function SDUMP.keepList(list, n, max)
+	local out, gone = {}, {}
+	for _, k in ipairs(list) do if k ~= n then out[#out + 1] = k end end
+	out[#out + 1] = n
+	if max < 2 then max = 2 end
+	while #out > max do gone[#gone + 1] = table.remove(out, 2) end
+	return out, gone
+end
+
+function SDUMP.keepBudget(n)
+	local path = C.DIR .. BS .. "sdump_drift_kept.txt"
+	local list = {}
+	local f = C.IO.open(path, "rb")
+	if f then
+		for l in (f:read("*a") or ""):gmatch("[^\r\n]+") do
+			local k = tonumber(l:match("^(%d+)"))
+			if k then list[#list + 1] = k end
+		end
+		f:close()
+	end
+	local gone
+	list, gone = SDUMP.keepList(list, n, tonumber(os.getenv("MPFEVER_DRIFTKEEPN") or "") or 4)
+	for _, k in ipairs(gone) do
+		for _, name in ipairs({ "sdump_drift_c" .. k .. ".txt", "sdump_epochs_c" .. k .. ".txt", "ids_" .. k .. ".txt" }) do
+			local p = C.DIR .. BS .. name
+			-- (removed; where the game's Lua has no os.remove, emptied)
+			if not (os.remove and pcall(os.remove, p) and not C.IO.open(p, "rb")) then
+				local e = C.IO.open(p, "rb")
+				if e then e:close(); local w = C.IO.open(p, "wb"); if w then w:close() end end
+			end
+		end
+	end
+	local w = C.IO.open(path, "wb")
+	if w then w:write(table.concat(list, NL), NL); w:close() end
+	return list, gone
+end
+
+-- (0.9.13) THE SAME CHECK KEPT ON EVERY GAME. Night of 2026-12-23 (two games, a paused session reloaded 4 times): the host's
+-- sdump_drift_first.txt was check 23, the client's check 22, slot 0 held check 23 on the host and 22 on the client, check 16's
+-- dump was on neither. Which check is kept, in which slot and which one is "the first" were each game's own count (SDUMP.keptN,
+-- SDUMP.firstKept, SDUMP.forcedN), and a reload starts this script again at another moment on each game. Now the host's
+-- MPFever names it: its "hash" message says dkeep=1 (keep this check's dump, with the persons) or dkeep=0 (a forced check not to
+-- keep), the same message for every game. A kept check is written under its number, sdump_drift_c<check>.txt (and
+-- sdump_epochs_c<check>.txt, ids_<check>.txt), never in a slot: the session's first one and the last 3 stay
+-- (MPFEVER_DRIFTKEEPN=4; a dump is 4 to 5 MB on a middle-sized world, 1 MB in a report's zip: 20 MB on the disk, 4 MB in the
+-- report at most), the list in sdump_drift_kept.txt. The host keeps one check a run of differing checks, so the first one of
+-- every resynchronisation. A host before 0.9.13 (no dkeep) or MPFEVER_DRIFTSAME=0: the three slots and "first", as before.
 function SDUMP.keepDrift(n, dump)
 	local slot = SDUMP.keptN % 3
 	SDUMP.keptN = SDUMP.keptN + 1
+	local named = SDUMP.driftNamed == true
+	if named then slot = "c" .. tostring(n) end
 	local f = C.IO.open(C.DIR .. BS .. "sdump_drift_" .. tostring(slot) .. ".txt", "wb")
 	if f then
 		f:write("t = " .. tostring(gameTime()) .. " check " .. tostring(n), NL, table.concat(dump, NL), NL)
@@ -247,7 +300,7 @@ function SDUMP.keepDrift(n, dump)
 	-- (0.8.4) the first drift since this game was loaded also kept apart, never overwritten by the three slots (in #255-#261 and the
 	-- test of 2026-11-12 the slots held checks 25, 27, 29 on one game and 25, 27, 30 on the other: the first drift was gone from
 	-- both reports). The native module keeps that check's rings too. MPFEVER_DRIFTFIRST=0: the three slots only, as before
-	if not SDUMP.firstKept and os.getenv("MPFEVER_DRIFTFIRST") ~= "0" then
+	if not SDUMP.firstKept and not named and os.getenv("MPFEVER_DRIFTFIRST") ~= "0" then
 		SDUMP.firstKept = true
 		local ff = C.IO.open(C.DIR .. BS .. "sdump_drift_first.txt", "wb")
 		if ff then
@@ -261,7 +314,150 @@ function SDUMP.keepDrift(n, dump)
 	-- same count, and no dump said which.) Each segment's stamp, by the places of its two ends (ids may differ between games), sorted,
 	-- in sdump_epochs_<slot>.txt: the two games' files compared line by line name the segments. MPFEVER_EPOCHDUMP=0: not written
 	if os.getenv("MPFEVER_EPOCHDUMP") ~= "0" then pcall(SDUMP.epochs, slot, n) end
-	log("drift diagnostic: check " .. tostring(n) .. " kept (sdump_drift_" .. tostring(slot) .. ".txt, the native module's rings asked for)")
+	if named then pcall(SDUMP.keepBudget, n) end
+	-- (0.9.13) what the entities of the rings' last steps are: ids_<check>.txt, written once the native module's file is there
+	if os.getenv("MPFEVER_IDS") ~= "0" then SDUMP.idsPending = { n = n, t0 = os.clock(), size = -1 } end
+	log("drift diagnostic: check " .. tostring(n) .. " kept (sdump_drift_" .. tostring(slot) .. ".txt, " .. (named and "the check the host named, " or "") .. "the native module's rings asked for)")
+end
+
+-- (0.9.13, #150's remaining cases) WHAT AN ENTITY OF THE RINGS IS. drift_<check>_ops.txt names an entity by its number and the
+-- engine's system that made or removed it; those of the game scripts come as "-" with a caller's address, and "entity 318702 on
+-- one game only" told nothing: a person, a cargo item, a town building, a vehicle? This game knows, at the moment of the dump:
+-- ids_<check>.txt, one line per entity: those made or removed outside the engine's systems ("-") then the game scripts', of
+-- the whole ring (night of 2026-12-23: the first step that differed was 1650 steps before the ring's end), then the systems'
+-- own of the last steps (MPFEVER_IDSSTEPS=300), MPFEVER_IDSMAX=4000 entities at most: whether it still exists, its components among those that tell what it is,
+-- its name, its construction's file, its model, its line, its place; then its last operations in the ring. Read from the
+-- game's state only (nothing changed), a second or two after the dump (the native module writes its file on a thread of its
+-- own: SDUMP.idsPoll, from the script's update, gives up after 30 s). An id may have been given to another entity since: the
+-- first line says at which game time the entities were read. MPFEVER_IDS=0: not written
+SDUMP.IDCOMPS = { "SIM_PERSON", "TRANSPORT_VEHICLE", "ANIMAL", "TOWN_BUILDING", "TOWN", "CONSTRUCTION", "INDUSTRY", "STATION_GROUP",
+	"LINE", "BASE_EDGE", "BASE_EDGE_STREET", "BASE_EDGE_TRACK", "BASE_NODE", "EDGE_OBJECT", "SIGNAL_LIST", "STOCK_LIST",
+	"PERSON_CAPACITY", "PLAYER", "PLAYER_OWNED", "ACCOUNT", "GAME_SCRIPT", "MOVE_PATH", "SIM_ENTITY_MOVING", "SIM_ENTITY_IDLE",
+	"SIM_ENTITY_AT_VEHICLE", "SIM_ENTITY_AT_TERMINAL", "SIM_ENTITY_AT_BUILDING", "EMISSION_EMITTER", "RAILROAD_CROSSING",
+	"MODEL_INSTANCE_LIST", "NAME" }
+
+-- the ring's text: its operations by entity; the order: "-" first, then the game scripts', then the systems' own of the last
+-- `steps` steps; in each the latest step first, then the entity's number
+function SDUMP.idsOf(text, steps, max)
+	local ops, seen, order = {}, {}, {}
+	local stepsSeen, nSteps, lastStep = {}, 0, nil
+	local lines = {}
+	for l in text:gmatch("[^\r\n]+") do lines[#lines + 1] = l end
+	for i = #lines, 1, -1 do
+		local st, sign, id, sys = lines[i]:match("^(%d+) ([%+%-])(%d+) (%S+)")
+		if st then
+			if not stepsSeen[st] then
+				stepsSeen[st] = true
+				nSteps = nSteps + 1
+			end
+			-- (outside the systems: 0, a game script's: 1, wherever in the ring; the systems' own: 2, the last steps only)
+			local rank = sys == "-" and 0 or (sys:find("GameScript", 1, true) and 1 or 2)
+			id = tonumber(id)
+			local e = seen[id]
+			if not e and (rank < 2 or nSteps <= steps) then
+				e = { id = id, step = tonumber(st), rank = rank, ops = {} }
+				seen[id] = e
+				order[#order + 1] = e
+			end
+			if e then
+				if rank < e.rank then e.rank = rank end
+				if #e.ops < 4 then e.ops[#e.ops + 1] = st .. sign .. sys end
+			end
+		end
+	end
+	table.sort(order, function(a, b)
+		if a.rank ~= b.rank then return a.rank < b.rank end
+		if a.step ~= b.step then return a.step > b.step end
+		return a.id < b.id
+	end)
+	local out = {}
+	for i = 1, math.min(#order, max) do out[i] = order[i] end
+	return out, #order, math.min(nSteps, steps)
+end
+
+-- what one entity is now, in a line
+function SDUMP.idLine(id)
+	local okE, there = pcall(api.engine.entityExists, id)
+	if not okE or not there then return "gone" end
+	local CT = api.type.ComponentType
+	local comps, got = {}, {}
+	for _, name in ipairs(SDUMP.IDCOMPS) do
+		local ct = CT[name]
+		if ct ~= nil then
+			local ok, c = pcall(api.engine.getComponent, id, ct)
+			if ok and c ~= nil then comps[#comps + 1] = name; got[name] = c end
+		end
+	end
+	local out = { #comps > 0 and table.concat(comps, ",") or "(none of the components looked at)" }
+	local function add(label, f)
+		local ok, v = pcall(f)
+		if ok and v ~= nil and tostring(v) ~= "" then out[#out + 1] = label .. " " .. tostring(v) end
+	end
+	if got.NAME then add("name", function() return string.format("%q", tostring(got.NAME.name)) end) end
+	if got.CONSTRUCTION then
+		add("file", function() return got.CONSTRUCTION.fileName end)
+		add("at", function() local p = R.matPos(got.CONSTRUCTION.transf); return p and string.format("%.0f,%.0f", p.x, p.y) or nil end)
+	end
+	if got.MODEL_INSTANCE_LIST then
+		add("model", function()
+			local fi = got.MODEL_INSTANCE_LIST.fatInstances
+			local m = fi and fi[1] and fi[1].modelId
+			return type(m) == "number" and m >= 0 and api.res.modelRep.getName(m) or nil
+		end)
+	end
+	if got.TRANSPORT_VEHICLE then
+		add("line", function()
+			local ln = got.TRANSPORT_VEHICLE.line
+			local nm = type(ln) == "number" and ln >= 0 and api.engine.getComponent(ln, CT.NAME)
+			return tostring(ln) .. (nm and (" " .. string.format("%q", tostring(nm.name))) or "")
+		end)
+	end
+	if got.SIM_PERSON then add("person at", function() return got.SIM_PERSON.targetOrAtEntity end) end
+	if got.TOWN_BUILDING then add("town", function() return got.TOWN_BUILDING.town end) end
+	if got.BASE_EDGE then add("nodes", function() return tostring(got.BASE_EDGE.node0) .. "-" .. tostring(got.BASE_EDGE.node1) end) end
+	if got.PLAYER_OWNED then add("owner", function() return got.PLAYER_OWNED.player end) end
+	return table.concat(out, " ; ")
+end
+
+function SDUMP.idsWrite(n, text)
+	local t0 = os.clock()
+	local steps = tonumber(os.getenv("MPFEVER_IDSSTEPS") or "") or 300
+	local max = tonumber(os.getenv("MPFEVER_IDSMAX") or "") or 4000
+	local list, all, nSteps = SDUMP.idsOf(text, steps, max)
+	local lines = {}
+	for i, e in ipairs(list) do
+		local ok, what = pcall(SDUMP.idLine, e.id)
+		lines[i] = tostring(e.id) .. " = " .. (ok and what or "?") .. " ; ops " .. table.concat(e.ops, " ")
+	end
+	local f = C.IO.open(C.DIR .. BS .. "ids_" .. tostring(n) .. ".txt", "wb")
+	if f then
+		f:write("ids of check " .. tostring(n) .. " read at t = " .. tostring(gameTime()) .. ": " .. #list .. " of " .. all .. " entities (outside the systems \"-\" and the game scripts' of the whole ring, the systems' own of the last "
+			.. nSteps .. " steps), what each is NOW (an id may have been given again since its operation)", NL,
+			table.concat(lines, NL), NL)
+		f:close()
+	end
+	log(string.format("drift diagnostic: check %s, %d entities named in ids_%s.txt in %.3f s", tostring(n), #list, tostring(n), os.clock() - t0))
+end
+
+-- from the script's update: the native module's file of the pending check, once it is whole (the same size at two looks)
+function SDUMP.idsPoll()
+	local p = SDUMP.idsPending
+	if not p then return end
+	p.tick = (p.tick or 0) + 1
+	if p.tick % 5 ~= 0 then return end
+	if os.clock() - p.t0 > 30 then SDUMP.idsPending = nil; return end
+	local f = C.IO.open(C.DIR .. BS .. "drift_" .. tostring(p.n) .. "_ops.txt", "rb")
+	if not f then return end
+	local size = f:seek("end") or 0
+	if size <= 0 or size ~= p.size then p.size = size; f:close(); return end
+	local tail = tonumber(os.getenv("MPFEVER_IDSTAIL") or "") or 8388608
+	f:seek("set", size > tail and (size - tail) or 0)
+	local text = f:read("*a") or ""
+	f:close()
+	SDUMP.idsPending = nil
+	-- (cut in the middle of a line: that line dropped)
+	if size > tail then text = text:gsub("^[^\n]*\n", "", 1) end
+	SDUMP.idsWrite(p.n, text)
 end
 
 -- (0.8.6, #150) the cargo waiting in each stock and the industries' production state, in the world part of the dump: #274's
@@ -524,10 +720,16 @@ local function extendedParts(parts, checkN)
 		-- person in a row held every game's check 2 to 4 times longer. SDUMP.forcedN: the last forced check's number, a field,
 		-- not a local of the main chunk. MPFEVER_SDUMPPERSONSAFTER=each: at every forced check, as before)
 		local pAfter = forced and os.getenv("MPFEVER_SDUMPPERSONSAFTER") ~= "0"
+		-- (0.9.13) the host names the check to keep (dkeep in its "hash" message, see SDUMP.keepDrift): its word, not this game's
+		-- own count of the forced checks, which a reload starts again. MPFEVER_DRIFTSAME=0 or no dkeep: this game's count, as before
+		local named = forced and type(checkN) == "number" and (SDUMP.keepAsk == 1 or SDUMP.keepAsk == 0) and os.getenv("MPFEVER_DRIFTSAME") ~= "0"
 		if forced and type(checkN) == "number" then
-			if pAfter and SDUMP.forcedN == checkN - 1 and os.getenv("MPFEVER_SDUMPPERSONSAFTER") ~= "each" then pAfter = false end
+			if named then
+				if pAfter and SDUMP.keepAsk == 0 and os.getenv("MPFEVER_SDUMPPERSONSAFTER") ~= "each" then pAfter = false end
+			elseif pAfter and SDUMP.forcedN == checkN - 1 and os.getenv("MPFEVER_SDUMPPERSONSAFTER") ~= "each" then pAfter = false end
 			SDUMP.forcedN = checkN
 		end
+		SDUMP.driftNamed = named and SDUMP.keepAsk == 1
 		-- (0.8.2, the drift diagnostic) the first forced check of a run, the same check on every game: kept apart from the ring
 		-- (sdump_drift_<check>.txt, the last 3) and the native module asked for its rings (native_drift.txt, see InstallDriftDiag),
 		-- so that a report made an hour later still holds the moment the games parted. MPFEVER_DRIFTKEEP=0: not
@@ -603,6 +805,7 @@ local function extendedParts(parts, checkN)
 			pcall(SDUMP.vehicles, SDUMP.driftN)
 			SDUMP.driftN = nil
 		end
+		SDUMP.driftNamed = nil
 		-- (0.9.7, #150 research; tests: MPFEVER_RINGDUMPAT=<check>[,<check>...]) the native module's rings asked for at these checks
 		-- without any drift, on every game at the same check: two games in sync compared over the same steps (which commands each
 		-- one applied, kinds 17/27/52 of #454), with tools/drift_diff.py. Nothing without the variable
@@ -2480,8 +2683,10 @@ local function simApplyDue(state)
 					if nameSync then R.nameCollect = {} end
 					R.namesStore = st
 					SDUMP.forceWorld = a.world == true
+					SDUMP.keepAsk = a.dkeep
 					st.hash = { n = a.n, parts = simHash(terrainSigAt(st, now), st.co, a.n, st.buildIds, now), cost = os.clock() - c0, auth = okA and auth or nil }
 					SDUMP.forceWorld = nil
+					SDUMP.keepAsk = nil
 					R.namesStore = nil
 					if nameSync then
 						local col = R.nameCollect
@@ -3627,6 +3832,7 @@ end
 local function update(userParams, state, dt)
 	if SIM.api == nil then pcall(SIM.installApi) end
 	if not C.ACTIVE then return end
+	if SDUMP.idsPending then pcall(SDUMP.idsPoll) end
 	if SIM.ksoQueue then
 		local okK, errK = pcall(SIM.keepStreetFlush)
 		if not okK then log("companies: street owners: " .. tostring(errK)) end
@@ -14635,9 +14841,11 @@ local function runPausedActions()
 				local nameSync = K.nameSyncOn()
 				if nameSync then R.nameCollect = {} end
 				SDUMP.forceWorld = a.world == true
+				SDUMP.keepAsk = a.dkeep
 				send("sync_hash", { n = a.n, parts = simHash(G.simTerrainSig, G.co, a.n, G.simBuildIds, now), cost = 0, auth = okA and auth or nil,
 					ptd = (G.ptOn and G.pt.seen) and G.pt.done or nil })
 				SDUMP.forceWorld = nil
+				SDUMP.keepAsk = nil
 				if nameSync then
 					local col = R.nameCollect
 					R.nameCollect = nil
