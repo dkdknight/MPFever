@@ -44,6 +44,18 @@ def pick(dir_a, dir_b, check=None):
     return (na, fa.get(na), nb, fb.get(nb))
 
 
+def ids_file(path):
+    """ids_<check>.txt: {entity id: what it is} (0.9.13); empty when the file is not there."""
+    out = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for l in f:
+                m = re.match(r"(\d+) = (.*)", l.rstrip("\r\n"))
+                if m:
+                    out[m.group(1)] = m.group(2)
+    return out
+
+
 STEP = re.compile(r"step (\d+) queue (\d+) (\d+) (\d+) adds (\d+) rems (\d+) set (\d+)")
 # (0.8.18) the batch the step was made in: this game's state (0/1, the first seen since the load), place in the batch, the loop's
 # commands applied in that batch
@@ -114,6 +126,14 @@ def compare(dir_a, dir_b, check=None, out=print):
             out("  (that step's operations are older than the rings: only the digests show it)")
         out("  on A only: " + (", ".join("%s by %s" % x for x in res["only_a"][:20]) or "-"))
         out("  on B only: " + (", ".join("%s by %s" % x for x in res["only_b"][:20]) or "-"))
+        # (0.9.13) what those entities are, from each game's ids_<check>.txt (the mod writes it at the dump: components, name,
+        # construction file, model, line, place of the entities of the ring's last steps)
+        for label, folder, n, only in (("A", pa, na, res["only_a"]), ("B", pb, nb, res["only_b"])):
+            names = ids_file(os.path.join(folder, "ids_%d.txt" % n))
+            for o, _ in only[:20]:
+                what = names.get(o.lstrip("+-"))
+                if what:
+                    out("    %s %s is: %s" % (label, o, what))
         systems = collections.Counter(s for _, s in res["only_a"] + res["only_b"])
         out("  systems involved: " + (", ".join("%s (%d)" % kv for kv in systems.most_common()) or "-"))
         # (0.8.6, #272) the same work in another order: both games made as many additions and removals from the same places
