@@ -36,6 +36,11 @@ MPFever - Changelog
     instead of the tool's order: 98 nodes of a station edited with its tool, 38 builds of 43 compared in the report). What the
     engine keeps by order of removal was then no longer alike on the two games. The replay now removes them in the tool's
     order. MPFEVER_RMORDER=0: as before.
+  - FIX (#645 #648): a mod with interface files only ("Grid Build Menu") was left out of the game of a player who did not
+    have it, and that game then loaded the savegame differently (110 entities removed at the load, every new entity under
+    another number): a resynchronisation every 5 minutes. Such a mod is no longer a personal mod: every player loads it, as
+    any mod of the savegame. A session that proves another mod of the kind notes it for the next sessions, on every PC, and
+    says so. MPFEVER_PERSONALUNSAFE=0: as before.
 
 0.9.12 - 2026-12-23
 
