@@ -28002,6 +28002,19 @@
       "ko": "여기서 꺼 둔 저장 파일의 모드를 이번 세션 동안 다시 불러옵니다(불러오기 결과가 달랐음): {0}",
       "zh-CN": "此处关闭的存档模组已为本次会话重新加载（加载结果不同）：{0}",
       "zh-TW": "此處關閉的存檔模組已為本次工作階段重新載入（載入結果不同）：{0}"
+    },
+    "The tutorial is not supported in multiplayer (the games diverge): MPFever ended it for this session, as the tutorial's own abort button does. The game goes on normally.": {
+      "de": "Das Tutorial wird im Mehrspielermodus nicht unterstützt (die Spiele laufen auseinander): MPFever hat es für diese Sitzung beendet, wie der Abbrechen-Knopf des Tutorials. Die Partie läuft normal weiter.",
+      "es": "El tutorial no es compatible con el multijugador (las partidas divergen): MPFever lo ha terminado para esta sesión, como el botón de abandonar del tutorial. La partida continúa con normalidad.",
+      "it": "Il tutorial non è supportato in multigiocatore (le partite divergono): MPFever l'ha terminato per questa sessione, come il pulsante di abbandono del tutorial. La partita continua normalmente.",
+      "nl": "De tutorial wordt in multiplayer niet ondersteund (de spellen lopen uiteen): MPFever heeft hem voor deze sessie beëindigd, zoals de afbreekknop van de tutorial. Het spel gaat gewoon verder.",
+      "pl": "Samouczek nie jest obsługiwany w trybie wieloosobowym (gry się rozjeżdżają): MPFever zakończył go na tę sesję, tak jak przycisk przerwania samouczka. Gra toczy się dalej normalnie.",
+      "pt-BR": "O tutorial não é compatível com o multijogador (os jogos divergem): o MPFever o encerrou para esta sessão, como o botão de abandonar do tutorial. O jogo continua normalmente.",
+      "ru": "Обучение не поддерживается в мультиплеере (игры расходятся): MPFever завершил его на эту сессию, как кнопка отмены самого обучения. Игра продолжается как обычно.",
+      "ja": "チュートリアルはマルチプレイに対応していません（ゲームがずれます）。MPFeverがこのセッションではチュートリアルを終了しました（チュートリアルの中止ボタンと同じ動作です）。ゲームはそのまま続きます。",
+      "ko": "튜토리얼은 멀티플레이에서 지원되지 않습니다(게임이 서로 어긋남). MPFever가 튜토리얼의 중단 버튼과 같은 방식으로 이번 세션에서 튜토리얼을 종료했습니다. 게임은 정상적으로 계속됩니다.",
+      "zh-CN": "多人游戏不支持教程（各游戏会出现偏差）：MPFever 已在本次会话中结束教程，与教程自带的放弃按钮效果相同。游戏照常继续。",
+      "zh-TW": "多人遊戲不支援教學（各遊戲會出現偏差）：MPFever 已在本次工作階段結束教學，與教學本身的放棄按鈕效果相同。遊戲照常繼續。"
     }
   }
 }
