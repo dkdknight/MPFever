@@ -22,6 +22,16 @@ MPFever - Changelog
   - DIAGNOSTIC (what an entity of the rings is, #150): ids_<check>.txt next to drift_<check>_ops.txt names the entities made or
     removed outside the engine's systems and by the game scripts ("-" until now): components, name, construction file, model,
     line, place. tools/drift_diff.py prints it for the entities one game alone has. MPFEVER_IDS=0: not written.
+  - FIX (#644): a burst of a mod's commands (Movable Switch Blades: 48 custom entities at a time) was counted as a build to
+    replay. The player's own track released at that step was taken for it, judged "built nowhere here" although it was built, and
+    the other game, which had built its copy, was reloaded. A batch counts only when one of its commands can build.
+    MPFEVER_BATCHCOUNT=1: as before.
+  - FIX (#646): a mod whose simulation script builds when its window sends an event (Network Build Tools, "insert a node"): every
+    game made the build and every game shipped it as its player's; each refused the other's copy and the games were reloaded
+    although alike. Such a build is now left to each game. MPFEVER_MODEVBUILD=0: as before.
+  - FIX (#646): a name or a colour given to a station, a stop, a depot or a construction went by its entity number, which is not
+    the same on every game: a mod naming a new stop (Organic Towns) reloaded the games ("unresolved: any#..."). It now goes as
+    the thing itself (its construction, or its road segment and side). MPFEVER_NAMEREF=0: as before.
 
 0.9.12 - 2026-12-23
 
