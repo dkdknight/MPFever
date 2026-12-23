@@ -9799,6 +9799,154 @@ H.latebuild = function(from, p)
 	end
 end
 
+-- (0.9.13, #658) The order a build's removed nodes leave a game in (MPFEVER_SCENARIO=rmorder). A tool's build names the nodes it
+-- takes away in its own order; a game that replays it took the order of the engine's removal proposal (ascending ids) until
+-- 0.9.13 (C.orderAsTool, MPFEVER_RMORDER=0: as before). A script cannot hold a tool, so this game makes the tool's shape itself:
+-- a road of MPFEVER_RMORDER_K (5) pieces of MPFEVER_RMORDER_LEN (18) m laid at a dead end, one build a piece, then ONE build that
+-- takes away all pieces but the last and joins the dead end to the last node kept with one new piece (the shape of a removal the
+-- bulldozer joins again, G.trackMergeNative: the other games replay it with the tool's own proposal, replayNativeStreet). That
+-- build is made as the replays make theirs (C.rebuildNativeWithConstruction on the engine's removal proposal), with its K - 2
+-- removed nodes and K - 1 removed segments put in DESCENDING ids, whatever MPFEVER_RMORDER says here: this game's engine removes
+-- them so. The other game's mod.log then says "native street: removal nodes tool {...} engine {...}" and, with the fix,
+-- "native street: removed in the tool's order: <K-2> node(s) and <K-1> segment(s)"; the native rings (MPFEVER_RINGDUMPAT) have
+-- the removals of that step at site 45f4bfa in the same order on both games, and in another order with MPFEVER_RMORDER=0.
+-- MPFEVER_RMORDER_MAPS=0: the build without its old-to-new maps (tried by itself when the engine refuses it with them).
+H.rmorder = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST rmorder " .. t); AUTO.results[#AUTO.results + 1] = "rmorder: " .. t end
+	local CT = api.type.ComponentType
+	local K = math.floor(math.max(3, math.min(8, tonumber(os.getenv("MPFEVER_RMORDER_K") or "") or 5)))
+	local LEN = tonumber(os.getenv("MPFEVER_RMORDER_LEN") or "") or 18
+	local withMaps = os.getenv("MPFEVER_RMORDER_MAPS") ~= "0"
+	local spots = 0
+	local function later(frames, fn) G.waits[#G.waits + 1] = { at = G.frames + frames, fn = fn } end
+	-- (an error in an answer of the engine would leave the scenario open until the launcher's timeout)
+	local function guard(what, fn)
+		return function(...)
+			local ok, err = pcall(fn, ...)
+			if not ok then say(what .. " failed: " .. shortErr(err)); AUTO.keep = nil; autoFinish() end
+		end
+	end
+	local function edgeSet() local s = {} for _, e in ipairs(R.allEdges()) do s[e] = true end return s end
+	local function ids(list)
+		local t = {}
+		for i = 1, #list do local x = list[i]; t[i] = tostring(type(x) == "number" and x or x.entity) end
+		return table.concat(t, ",")
+	end
+	local tryPlace
+	local merge
+	merge = function(n0, pn, nodes, segs, o, maps)
+		local keepNode = nodes[K - 1]
+		local rmSegs, rmNodes = {}, {}
+		for i = 1, K - 1 do rmSegs[i] = segs[i] end
+		for i = 1, K - 2 do rmNodes[i] = nodes[i] end
+		-- the order this build names them in: descending ids (the engine's own removal has them ascending)
+		table.sort(rmSegs, function(a, b) return a > b end)
+		table.sort(rmNodes, function(a, b) return a > b end)
+		local rm = api.engine.util.proposal.makeSegmentsRemoveProposal(rmSegs)
+		local engSegs, engNodes = ids(rm.proposal.removedSegments), ids(rm.proposal.removedNodes)
+		if #rm.proposal.removedSegments ~= #rmSegs or #rm.proposal.removedNodes ~= #rmNodes then
+			say("the engine's removal of segments {" .. ids(rmSegs) .. "} takes segments {" .. engSegs .. "} and nodes {" .. engNodes .. "}, not the "
+				.. #rmNodes .. " node(s) {" .. ids(rmNodes) .. "} alone: nothing built, nothing proven")
+			return autoFinish()
+		end
+		-- the new piece, from the dead end to the last node kept, as the pieces were made
+		local sp0 = buildMatrixProposal(o, n0, pn, nodePosition(keepNode))
+		local e = sp0.streetProposal.edgesToAdd[1]
+		local c = e.comp
+		c.node1 = keepNode
+		e.comp = c
+		e.entity = -1
+		-- the build in the form a capture ships it (see G.stopAlignProbe), its removed nodes and segments in this build's order
+		local m = { toAdd = {}, toRemove = {}, proposal = { addedNodes = {}, removedNodes = {}, addedSegments = { C.marshal(e) }, removedSegments = {},
+			edgeObjectsToAdd = {}, edgeObjectsToRemove = {}, nodeConfigsToAdd = {}, nodeConfigsToRemove = {} } }
+		for i, s in ipairs(rmSegs) do m.proposal.removedSegments[i] = { entity = s, type = 0, comp = C.marshal(api.engine.getComponent(s, CT.BASE_EDGE)) } end
+		for i, nd in ipairs(rmNodes) do m.proposal.removedNodes[i] = { entity = nd, comp = C.marshal(api.engine.getComponent(nd, CT.BASE_NODE)) } end
+		if maps then
+			local o2n, olds = {}, {}
+			for i, s in ipairs(rmSegs) do o2n[s] = { -1 }; olds[i] = s end
+			m.proposal.new2oldSegments = { [-1] = olds }
+			m.proposal.old2newSegments = o2n
+		end
+		C.errors = {}
+		local P = C.rebuildNativeWithConstruction(m, nil, rm, { noMaps = not maps })
+		-- (whatever MPFEVER_RMORDER says on this game: the builder's order is this scenario's, the switch is the replays')
+		local sp = P.proposal
+		for _, f in ipairs({ { "removedNodes", m.proposal.removedNodes }, { "removedSegments", m.proposal.removedSegments } }) do
+			local ord = C.orderAsTool(sp[f[1]], f[2])
+			if ord then sp[f[1]] = ord end
+		end
+		P.proposal = sp
+		local sentNodes, sentSegs = ids(P.proposal.removedNodes), ids(P.proposal.removedSegments)
+		say("ONE build takes " .. #rmSegs .. " pieces away and joins dead end " .. n0 .. " to node " .. keepNode .. (maps and "" or " (without maps)")
+			.. ": removed nodes sent {" .. sentNodes .. "}, the engine's own order {" .. engNodes .. "}; removed segments sent {" .. sentSegs
+			.. "}, the engine's {" .. engSegs .. "}" .. (#C.errors > 0 and (" [" .. table.concat(C.errors, " ; "):sub(1, 200) .. "]") or ""))
+		if sentNodes ~= ids(rmNodes) or sentNodes == engNodes then
+			say("the removed nodes could NOT be put in another order than the engine's in this proposal: nothing built, nothing proven")
+			return autoFinish()
+		end
+		-- (the engine's removal proposal holds the node and segment objects of this build: kept until it is applied, as G.convKeep)
+		AUTO.keep = { rm = rm, P = P, sp = sp }
+		local before = #R.allEdges()
+		deferredSend(G.wbp(P, playerContext(), false, true), guard("the removal's answer", function(res, success)
+			local why = ""
+			if not success and res then pcall(function() why = " " .. C.ser(C.marshal(res.resultProposalData.errorState.messages)):sub(1, 200) end) end
+			if not success and maps then
+				say("refused with its maps" .. why .. ": once more without them")
+				return later(90, guard("the removal without maps", function() merge(n0, pn, nodes, segs, o, false) end))
+			end
+			later(240, guard("the last look", function()
+				local left = 0
+				for _, nd in ipairs(rmNodes) do if api.engine.entityExists(nd) then left = left + 1 end end
+				say((success and "BUILT" or ("REFUSED" .. why .. ": nothing proven")) .. " at t=" .. tostring(gameTime()) .. ": segments " .. before .. " -> " .. #R.allEdges()
+					.. ", removed nodes still here " .. left .. (success and ("; the other game's mod.log: \"native street: removed in the tool's order: "
+						.. #rmNodes .. " node(s) and " .. #rmSegs .. " segment(s)\" (none with MPFEVER_RMORDER=0)") or ""))
+				AUTO.keep = nil
+				later(420, autoFinish)
+			end))
+		end), P)
+	end
+	tryPlace = function()
+		spots = spots + 1
+		if spots > 8 then say("no place for a road of " .. K .. " pieces (8 dead ends tried): nothing proven"); return autoFinish() end
+		local n, info, pn, a0 = matrixPlace((p.offset or 0) + (C.ROLE == "host" and 210 or 110) + spots * 7)
+		local dx, dy = (a0.x - pn.x) / 40, (a0.y - pn.y) / 40
+		local o = { tlanes = true, template = true, roadType = true, street = true, owner = true, positions = true, sharedIds = true,
+			tmpl = { roadTemplate = info.c.roadTemplate, roadStyle = info.c.roadStyle, roadType = info.c.roadType } }
+		local nodes, segs = {}, {}
+		local fromNode, fromPos = n, pn
+		local hop
+		hop = function(i)
+			if i > K then
+				AUTO.points[#AUTO.points + 1] = pn
+				say("road of " .. K .. " pieces at dead end " .. n .. ": nodes " .. table.concat(nodes, ",") .. ", segments " .. table.concat(segs, ","))
+				return merge(n, pn, nodes, segs, o, withMaps)
+			end
+			local a = { x = pn.x + dx * LEN * i, y = pn.y + dy * LEN * i }
+			a.z = groundZ(a.x, a.y, fromPos.z)
+			local before = edgeSet()
+			deferredSend(G.wbp(buildMatrixProposal(o, fromNode, fromPos, a), playerContext(), false, true), guard("piece " .. i, function(res, success)
+				local new = {}
+				for _, e in ipairs(R.allEdges()) do if not before[e] then new[#new + 1] = e end end
+				local c = (success and #new == 1) and api.engine.getComponent(new[1], CT.BASE_EDGE) or nil
+				if not c then
+					say("spot " .. spots .. ", piece " .. i .. ": " .. (success and (#new .. " new segments") or "refused") .. ": another dead end")
+					return later(60, guard("the next spot", tryPlace))
+				end
+				segs[i] = new[1]
+				nodes[i] = (c.node0 == fromNode) and c.node1 or c.node0
+				fromNode, fromPos = nodes[i], nodePosition(nodes[i]) or a
+				later(90, guard("piece " .. (i + 1), function() hop(i + 1) end))
+			end))
+		end
+		hop(1)
+	end
+	guard("the first spot", tryPlace)()
+end
+
 H.autotest_done = function(from, p)
 	G.autoPoints = G.autoPoints or {}
 	for _, q in ipairs(p.points or {}) do G.autoPoints[#G.autoPoints + 1] = q end
