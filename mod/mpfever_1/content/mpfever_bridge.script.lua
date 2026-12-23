@@ -2543,7 +2543,7 @@ local function simApplyDue(state)
 					-- mark the replay so that onPreBuildProposal does not ship it again
 					SIM.sigListed = nil
 					if C.makesProposal(a.fn) then
-						st.replay = { at = now, n = ((st.replay and st.replay.at == now) and st.replay.n or 0) + 1 }
+						st.replay = { at = now, n = ((st.replay and st.replay.at == now) and st.replay.n or 0) + 1, nt = ((st.replay and st.replay.at == now) and st.replay.nt or 0) + 1 }
 						-- (and what it builds: the engine's second application of the same build is not shipped either)
 						if a.fn == "makeWorldBuildProposalCmd" then
 							if not (st.replaySigs and st.replaySigs.at == now) then st.replaySigs = { at = now, list = {} } end
@@ -4222,6 +4222,40 @@ SIM.idResolve = function(state, force)
 	SIM.idChecks = (#keep > 0) and keep or nil
 end
 
+-- A proposal that only raises or lowers the ground (a terrain tool's stroke, or its replay: replayTerrain): a height grid and nothing
+-- else a script can see.
+SIM.terrainOnly = function(proposal)
+	local g = proposal.terrain and proposal.terrain.baseHeightMod
+	if not g or (g.width or 0) * (g.height or 0) <= 0 then return false end
+	if #proposal.toAdd > 0 or #proposal.toRemove > 0 then return false end
+	local sp = proposal.proposal
+	for _, k in ipairs({ "nodesToAdd", "nodesToRemove", "edgesToAdd", "edgesToRemove", "edgeObjectsToAdd", "edgeObjectsToRemove" }) do
+		local v = sp[k]
+		if v ~= nil and #v > 0 then return false end
+	end
+	return true
+end
+
+-- (0.9.13, #638: nikla's host, 2026-12-19 18:09:35, a pause. BigManni edited a station with the module editor, each edit replayed
+-- on the host by the engine's conversion: a dry run, then the build, each announced to the simulation ("replaying"). nikla was
+-- using a terrain tool meanwhile; the terrain tools cannot be held, their stroke is made here at once. One stroke (costs 265712,
+-- alignment 78.774/46678.887) landed between the dry run's announcement and its refusal: the simulation took it for the replay
+-- of BigManni#1:46. The stroke was never shipped (the other game's ground stayed as it was), its numbers were added to the
+-- station edit's town statistics ("TOWN STATS DIFFER ... (2 proposal(s) here): al 0.000/78.774, ar 432.637/47111.524", where
+-- 47111.524 = 46678.887 + the edit's own 432.637), and every game was reloaded. The interface holds this game's HELD builds
+-- while a replay is in the engine's hands (0.7.13, MPFEVER_OWNAFTERREPLAY); a terrain stroke cannot be held.)
+-- Now a proposal that only changes the ground, made by a player, is never taken for the replay when every replay expected at
+-- this time was announced with town statistics of its own (rp.tok and rp.nt == 0: a street, a track, a construction; none of
+-- them is replayed as a height grid alone, and a terrain edit's replay announces none, see replayTerrain: while one of those is
+-- expected, as before): it is this game's own stroke and is shipped as one. The replay's count stays for the replay.
+-- MPFEVER_OWNSTROKE=0: as before.
+SIM.ownStrokeOn = os.getenv("MPFEVER_OWNSTROKE") ~= "0"
+SIM.ownStroke = function(rp, proposal, playerInitiated)
+	if not SIM.ownStrokeOn or type(rp) ~= "table" or rp.tok == nil or (rp.nt or 0) > 0 then return false end
+	if proposal == nil or playerInitiated == false then return false end
+	return SIM.terrainOnly(proposal) == true
+end
+
 local function captureNativeBuild(state, param)
 	-- (before this build changes the world: the ids of the builds before it, see SIM.idResolve)
 	if SIM.idChecks and os.getenv("MPFEVER_IDREADEARLY") ~= "0" then pcall(SIM.idResolve, state, true) end
@@ -4281,8 +4315,23 @@ local function captureNativeBuild(state, param)
 			SIM.idChecks[#SIM.idChecks + 1] = { at = now, segs = segs, nodes = nodes, ticks = 0 }
 		end
 	end)
+	-- (0.9.13, #638, see SIM.ownStroke) this game's own stroke of a terrain tool is never the replay of another player's build
+	local ownStroke = false
 	if st.replay and st.replay.at == now and st.replay.n > 0 then
+		local okO, o = pcall(SIM.ownStroke, st.replay, param[1], param[4])
+		ownStroke = okO and o == true
+		if ownStroke then
+			log("build at t=" .. tostring(now) .. ": a terrain stroke of this game while a replay is expected (" .. st.replay.n .. " at this time): not taken as the replay, shipped as this game's")
+		end
+	end
+	if not ownStroke and st.replay and st.replay.at == now and st.replay.n > 0 then
 		st.replay.n = st.replay.n - 1     -- our own replay of a shipped action
+		-- (0.9.13: a ground-only one was a replay announced without statistics, see SIM.ownStroke)
+		if (st.replay.nt or 0) > 0 then
+			local okN, tn = pcall(SIM.terrainOnly, param[1])
+			if okN and tn == true then st.replay.nt = st.replay.nt - 1 end
+		end
+		if (st.replay.nt or 0) > st.replay.n then st.replay.nt = st.replay.n end
 		SIM.replayBuildAt = now
 		-- (what it costs here, for the refund of a shipped native build: see REFUND.book)
 		local rc = st.rcost and st.rcost[#st.rcost]
@@ -4307,17 +4356,7 @@ local function captureNativeBuild(state, param)
 	-- the native module copies them (terrain_out_<n>.txt, announced in native_events.log) when the engine applies the
 	-- command; the other games get them back through an empty grid of the same size (replayTerrain). The terrain tools cannot
 	-- be held like the others: the edit is made here at once and the others make it at the same game time when they can.
-	local okt, terrainOnly = pcall(function()
-		local g = proposal.terrain and proposal.terrain.baseHeightMod
-		if not g or (g.width or 0) * (g.height or 0) <= 0 then return false end
-		if #proposal.toAdd > 0 or #proposal.toRemove > 0 then return false end
-		local sp = proposal.proposal
-		for _, k in ipairs({ "nodesToAdd", "nodesToRemove", "edgesToAdd", "edgesToRemove", "edgeObjectsToAdd", "edgeObjectsToRemove" }) do
-			local v = sp[k]
-			if v ~= nil and #v > 0 then return false end
-		end
-		return true
-	end)
+	local okt, terrainOnly = pcall(SIM.terrainOnly, proposal)
 	if okt and terrainOnly then
 		local dims = nil
 		pcall(function()
@@ -5119,6 +5158,7 @@ local function handleEvent(userParams, state, src, id, name, param)
 			-- (a counted replay the engine refused: no build of it will come, see replaySend)
 			if st.replay and st.replay.at == gameTime() and st.replay.n > 0 then
 				st.replay.n = st.replay.n - 1
+				if (st.replay.nt or 0) > st.replay.n then st.replay.nt = st.replay.n end
 				log("replay refused here: " .. st.replay.n .. " build(s) still expected at t=" .. tostring(st.replay.at))
 			end
 			-- (0.9.12, #656: and what it would have built, see SIM.dropReplaySigs)
@@ -5127,7 +5167,10 @@ local function handleEvent(userParams, state, src, id, name, param)
 			-- (tok: the mark of the replay announced with its town statistics, whose next command this event precedes; none for a
 			-- replay without statistics of its own (nots), see SIM.townTag)
 			local tok = (type(param) == "table" and param.nots ~= true and type(param.tok) == "string") and param.tok or nil
-			st.replay = { at = gameTime(), n = ((st.replay and st.replay.at == gameTime()) and st.replay.n or 0) + 1, tok = tok }
+			local same = st.replay and st.replay.at == gameTime()
+			-- (nt, 0.9.13: how many of the replays expected at this time were announced without statistics, a terrain edit's among
+			-- them, see SIM.ownStroke)
+			st.replay = { at = gameTime(), n = (same and st.replay.n or 0) + 1, tok = tok, nt = (same and st.replay.nt or 0) + (tok == nil and 1 or 0) }
 			-- (what it builds, when known: see C.buildSig)
 			if type(param) == "table" and type(param.sig) == "string" then
 				if not (st.replaySigs and st.replaySigs.at == gameTime()) then st.replaySigs = { at = gameTime(), list = {} } end
