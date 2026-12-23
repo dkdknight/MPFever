@@ -384,6 +384,14 @@ namespace MPFever
         readonly Dictionary<int, Dictionary<string, double>> hashTurns = new Dictionary<int, Dictionary<string, double>>();
         string syncText = "—";
         int actsRelayed, actRefused, actFails, desyncs;
+        // (0.9.13, #657) a simulation mod's commands skipped alike on every game ("act_modskip"), and the mod actions relayed
+        int actModSkipped, modActs;
+        internal static bool ModSkipLogOld() { return Environment.GetEnvironmentVariable("MPFEVER_MODSKIPLOG") == "1"; }
+        /// <summary>(0.9.13, #657) Whether a relayed action gets its line in the log: every action of a player; of a mod's own
+        /// commands the first 20, then one in 500.</summary>
+        internal static bool ModActLogged(bool modAct, int count) { return !modAct || count <= 20 || count % 500 == 0 || ModSkipLogOld(); }
+        /// <summary>(0.9.13, #657) The report header's count of the mod commands skipped on every game ("" when none).</summary>
+        internal static string ModSkippedText(int n) { return n > 0 ? ", mod commands skipped on every game " + n : ""; }
         double lastLoadOrder = -1000;   // when this machine's game was last told to load a game (a load may pass through the main menu)
         volatile bool resyncDropping;   // from the host's save to the end of the loads: actions are not relayed
         double lastActRelayed;   // when the last action was relayed (the checks of a paused session wait for quiet)
@@ -3057,7 +3065,7 @@ namespace MPFever
             ForgetHostRules();
             lock (resyncParts) resyncParts.Clear();   // a host game half received in the session that ends
             hostSaveSha = ""; hostSaveState = ""; hostSaveLocal = null;   // (a lobby opened again is looked at again)
-            hashN = 0; syncText = "—"; actsRelayed = actRefused = actFails = desyncs = 0;
+            hashN = 0; syncText = "—"; actsRelayed = actRefused = actFails = desyncs = 0; actModSkipped = modActs = 0;
             lock (hashes) { hashCostRecent.Clear(); hashCostOf.Clear(); }
             hashApart = false;
             resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; planDropsOff = false; lock (partStreak) partStreak.Clear();
@@ -5654,7 +5662,27 @@ namespace MPFever
                         string fn = t != null && t.TryGetValue("fn", out var f) ? f.ToString() : "?";
                         string at = t != null && t.TryGetValue("at", out var a) ? LuaLit.Show(a) : "?";
                         string native = t != null && t.ContainsKey("native") ? T(" (construction native)", " (native build)") : "";
-                        Log.Dim(F("Action {0} de {1} au temps {2}{3} ({4} octets)", "Action {0} by {1} at time {2}{3} ({4} bytes)", fn, m.From, at, native, m.Payload.Length));
+                        // (0.9.13, #657: a mod's own commands, 40 a second from one mod, each had its line here: the first 20, then
+                        // one in 500 with the count. MPFEVER_MODSKIPLOG=1: every one, as before)
+                        bool modAct = t != null && t.TryGetValue("tok", out var tk) && tk as string == "mod";
+                        if (modAct) modActs++;
+                        if (ModActLogged(modAct, modActs))
+                            Log.Dim(F("Action {0} de {1} au temps {2}{3} ({4} octets)", "Action {0} by {1} at time {2}{3} ({4} bytes)", fn, m.From, at, native, m.Payload.Length)
+                                + (modAct && modActs >= 20 && !ModSkipLogOld() ? " [mod x" + modActs + "]" : ""));
+                        break;
+                    }
+
+                case "act_modskip":
+                    {
+                        // (0.9.13, #657) a game's count of a simulation mod's commands that every game skips alike (an entity without
+                        // a colour or a name there): counted apart from the refusals, one line per lot
+                        var t = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
+                        int n = t != null && t.TryGetValue("n", out var nv2) && nv2 is double nd2 ? (int)nd2 : 1;
+                        // (every game reports the same skips: the host's own game's are the count, a client's when there is none)
+                        if (from == null || hostGame == null) actModSkipped += n;
+                        string mod = t != null && t.TryGetValue("mod", out var mv) ? mv.ToString() : "?";
+                        string fn = t != null && t.TryGetValue("fn", out var fv) ? fv.ToString() : "?";
+                        Log.Dim(F("{0} : {1} commande(s) {2} du mod {3} ignorée(s) (rien à modifier sur l'entité visée, pareil sur chaque jeu)", "{0}: {1} {2} command(s) of the mod {3} skipped (nothing to change on the entity named, the same on every game)", m.From, n, fn, mod));
                         break;
                     }
 

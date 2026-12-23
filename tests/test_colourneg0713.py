@@ -52,6 +52,7 @@ ENTS = { [108805] = { TRANSPORT_VEHICLE = {}, NAME = {} }, [400] = { LINE = {}, 
 api = { type = { ComponentType = setmetatable({}, { __index = function(_, k) return k end }) },
   engine = { entityExists = function(e) return ENTS[e] ~= nil end, getComponent = function(e, ct) return ENTS[e] and ENTS[e][ct] or nil end } }
 C = {}
+''' + src[src.index("C.modSkipN = {}\nC.modSkipNote = function(a, result)"):src.index("\nend\n", src.index("C.modSkipNote = function(a, result)")) + 5] + '''
 ''' + nce + '''
 function guard(a)
 	local result = { success = false }

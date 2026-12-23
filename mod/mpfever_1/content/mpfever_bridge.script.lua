@@ -1442,6 +1442,27 @@ local function nameStemOk(e, force)
 	if type(se) ~= "number" or se < 0 or not api.engine.entityExists(se) then return false end
 	return true, kind
 end
+-- (0.9.13, #657: CF and Domenik, 2026-12-22, 111 mods) The MI2N pack's destination signs (mi2n_girouette.script.lua) colour every
+-- vehicle again and again, about 40 commands a second, each with another colour. A vehicle's Color component is one the scripts
+-- cannot read, so every game skipped every one of them (the check below, the same on every game): 146907 commands in two hours,
+-- one mod.log line per command on each game (125000 lines each), and for the launcher one "action" line and one "refused by the
+-- engine" line per game and command (a 58 MB log, "refused 249576" in the report's header). Nothing of it changes a game, it
+-- only costs. A simulation mod's command (tok "mod") skipped here is now said 3 times per mod and command, then once every
+-- 500 with the count, and its result carries modSkip: the interface half counts those apart (G.reportResult, "act_modskip")
+-- instead of one "act_refused" each. What is applied is unchanged. MPFEVER_MODSKIPLOG=1: one line and one refusal each, as before
+C.modSkipN = {}
+C.modSkipNote = function(a, result)
+	if os.getenv("MPFEVER_MODSKIPLOG") == "1" or type(a) ~= "table" or a.tok ~= "mod" then return false end
+	result.modSkip = tostring(a.mod or "?")
+	local key = result.modSkip .. "|" .. tostring(a.fn)
+	local n = (C.modSkipN[key] or 0) + 1
+	C.modSkipN[key] = n
+	if n <= 3 or n % 500 == 0 then
+		log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. tostring(result.err) .. " [" .. n .. " of " .. result.modSkip
+			.. " skipped so far" .. (n == 3 and ": from now on one line every 500" or "") .. "]")
+	end
+	return true
+end
 local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	local result = { tok = a.tok, id = a.id, uid = a.uid, fn = a.fn, success = false }
 	-- companies mode: a new line takes its company's colour (a little darker for each line the company already has), so that the
@@ -1542,7 +1563,9 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 		end
 		if not (okL and has) then
 			result.err = "mod command on entity " .. tostring(a.args[1]) .. ", which is not " .. what .. " here"
-			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err)
+			-- (0.9.13, #657: a simulation mod's command skipped alike on every game is said once in a while and counted apart,
+			-- see C.modSkipNote)
+			if not C.modSkipNote(a, result) then log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err) end
 			return result
 		end
 	end
@@ -7584,6 +7607,18 @@ function G.reportResult(r)
 		pcall(G.gsAnswer, r)
 	end
 	if r.success then return end
+	-- (0.9.13, #657, see C.modSkipNote) a simulation mod's command skipped alike on every game: counted, and told to the launcher
+	-- by the lot (the first one, then every 200 or after a minute), not one refusal each
+	if r.modSkip ~= nil and os.getenv("MPFEVER_MODSKIPLOG") ~= "1" then
+		local ms = G.modSkipRep or { n = 0, total = 0, at = os.clock() }
+		G.modSkipRep = ms
+		ms.n, ms.total = ms.n + 1, ms.total + 1
+		if ms.total == 1 or ms.n >= 200 or os.clock() - ms.at >= 60 then
+			send("act_modskip", { n = ms.n, total = ms.total, fn = r.fn, mod = tostring(r.modSkip), err = r.err })
+			ms.n, ms.at = 0, os.clock()
+		end
+		return
+	end
 	-- (0.7.13, #148: a purchase's reason and figures too, in the launcher's log and the reports; none without them)
 	send("act_refused", { uid = r.uid, fn = r.fn, err = r.err, why = r.why, price = r.price, balance = r.balance })
 	if tostring(r.err or ""):find("^DESYNC") then replayFailed(r, r.err) end
@@ -10101,6 +10136,36 @@ G.modPingPong = function(p, now)
 		return true
 	end
 	return false
+end
+
+-- (0.9.13, #657, see C.modSkipNote) A simulation mod's colour on an entity whose colour the scripts cannot read (a vehicle) is
+-- skipped by every game at its step (executeActionOnce: "not something with a colour here"), whatever the colour: the MI2N signs
+-- sent 40 a second, each one shipped, stamped, relayed and skipped everywhere. Only the host ships these commands, so one it
+-- does not ship is applied on no game, exactly what the skip did. For an entity that exists on the host's game and has no
+-- readable colour there, the first colour is still shipped (its skip at the step is the proof, in every game's mod.log), the
+-- next ones are not, for 10 minutes of game time; then one more is shipped, and so on. An entity with a colour, one that is
+-- gone, another command: as before. Not when MPFEVER_MODANYTARGET=0 (the step then asks for a line, not a colour).
+-- hasColour(entity): true / false, nil when the entity is not there. MPFEVER_MODNOTARGET=0: every one shipped, as before
+G.modNoT = {}
+G.modNoTarget = function(p, now, hasColour)
+	if os.getenv("MPFEVER_MODNOTARGET") == "0" or os.getenv("MPFEVER_MODANYTARGET") == "0" then return false end
+	if type(p) ~= "table" or p.fn ~= "makeEntitySetColorCmd" or type(p.args) ~= "table" or type(hasColour) ~= "function" then return false end
+	local e = p.args[1]
+	if type(e) ~= "number" then return false end
+	local okH, has = pcall(hasColour, e)
+	if not okH or has ~= false then G.modNoT[e] = nil return false end
+	now = tonumber(now) or 0
+	local s = G.modNoT[e]
+	if s == nil or now < s.t or now - s.t >= 600000 then
+		G.modNoT[e] = { t = now }
+		return false
+	end
+	G.modNoTargets = (G.modNoTargets or 0) + 1
+	if G.modNoTargets <= 3 or G.modNoTargets % 1000 == 0 then
+		log("mod command " .. tostring(p.fn) .. " of " .. tostring(p.mod) .. " on " .. e .. ": nothing with a colour the scripts can set, every game "
+			.. "would skip it: not shipped (one in 10 minutes of game time is, as the proof) [" .. G.modNoTargets .. " so far]")
+	end
+	return true
 end
 
 
@@ -13162,7 +13227,11 @@ local function stampHeld()
 			-- (during a resynchronisation the launcher keeps no command: applied here only, the games would differ)
 			log("resynchronisation under way: mod command " .. tostring(p.fn) .. " of " .. tostring(p.mod) .. " dropped")
 		elseif G.modSkip(p, gameTime(), function(x) local n = api.engine.getComponent(x, api.type.ComponentType.NAME) return n and n.name end)
-			or G.modPingPong(p, gameTime()) then
+			or G.modPingPong(p, gameTime())
+			or G.modNoTarget(p, gameTime(), function(x)
+				if not api.engine.entityExists(x) then return nil end
+				return api.engine.getComponent(x, api.type.ComponentType.COLOR) ~= nil
+			end) then
 			-- (0.7.1, issue #128: a name it already has, the same command still on its way, or one that never takes, see G.modSkip;
 			-- (0.8.3, #232) two mods setting it in turn, see G.modPingPong)
 		else

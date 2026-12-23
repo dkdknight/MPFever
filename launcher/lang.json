@@ -28002,6 +28002,19 @@
       "ko": "여기서 꺼 둔 저장 파일의 모드를 이번 세션 동안 다시 불러옵니다(불러오기 결과가 달랐음): {0}",
       "zh-CN": "此处关闭的存档模组已为本次会话重新加载（加载结果不同）：{0}",
       "zh-TW": "此處關閉的存檔模組已為本次工作階段重新載入（載入結果不同）：{0}"
+    },
+    "{0}: {1} {2} command(s) of the mod {3} skipped (nothing to change on the entity named, the same on every game)": {
+      "de": "{0}: {1} {2}-Befehl(e) des Mods {3} übersprungen (am genannten Objekt gibt es nichts zu ändern, auf jedem Spiel gleich)",
+      "es": "{0}: {1} comando(s) {2} del mod {3} omitido(s) (nada que cambiar en la entidad indicada, igual en cada juego)",
+      "it": "{0}: {1} comando/i {2} del mod {3} saltato/i (niente da cambiare sull'entità indicata, uguale in ogni partita)",
+      "nl": "{0}: {1} {2}-opdracht(en) van de mod {3} overgeslagen (niets te wijzigen aan de genoemde entiteit, in elk spel hetzelfde)",
+      "pl": "{0}: pominięto {1} poleceń {2} moda {3} (nie ma czego zmieniać we wskazanym obiekcie, tak samo w każdej grze)",
+      "pt-BR": "{0}: {1} comando(s) {2} do mod {3} ignorado(s) (nada a alterar na entidade indicada, igual em todos os jogos)",
+      "ru": "{0}: пропущено команд {2} мода {3}: {1} (у указанного объекта нечего менять, одинаково во всех играх)",
+      "ja": "{0}: Mod {3} の {2} コマンド {1} 件をスキップしました（対象エンティティに変更できるものがなく、全ゲームで同じです）",
+      "ko": "{0}: 모드 {3}의 {2} 명령 {1}개를 건너뛰었습니다(지정된 개체에 바꿀 것이 없으며, 모든 게임에서 동일)",
+      "zh-CN": "{0}：已跳过模组 {3} 的 {1} 条 {2} 命令（指定实体上没有可更改的内容，各游戏相同）",
+      "zh-TW": "{0}：已略過模組 {3} 的 {1} 條 {2} 命令（指定實體上沒有可變更的內容，各遊戲相同）"
     }
   }
 }

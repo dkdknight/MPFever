@@ -75,7 +75,7 @@ namespace MPFever
             // (after the game closed: the session it left then, see LeaveOnGameExit)
             sb.AppendLine(leftSession ?? SessionLines(false));
             sb.AppendLine("Settings changed: " + Options.Changed() + (GameInstall.DiagOn() ? "; DIAGNOSTIC BUILD (free-id log, state dumps)" : ""));
-            sb.AppendLine("Sync: " + ReportSyncText(syncText, server == null && hostGame == null && clients.Count > 0) + "; desyncs " + desyncs + ", resynchronisations " + resyncId + ", actions relayed " + actsRelayed + ", refused " + actRefused);
+            sb.AppendLine("Sync: " + ReportSyncText(syncText, server == null && hostGame == null && clients.Count > 0) + "; desyncs " + desyncs + ", resynchronisations " + resyncId + ", actions relayed " + actsRelayed + ", refused " + actRefused + ModSkippedText(actModSkipped));
             sb.AppendLine("Processor: " + Reporter.Processor() + "; " + Reporter.WindowsVersion());
             // (0.6.9: the game's DLCs here, and what differs from the host's or a player's)
             sb.AppendLine("DLCs: " + Mods.InstalledDlcs() + (PlayerDlcWarn() != "" ? " | " + PlayerDlcWarn() : "") + (HostDlcWarn() != "" ? " | " + HostDlcWarn() : ""));

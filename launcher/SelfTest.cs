@@ -129,8 +129,32 @@ namespace MPFever
             ok &= RunLoadSplit098();
             ok &= RunLoadChk0912();
             ok &= RunPersonalOff0912();
+            ok &= RunModFlood0913();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.13, #657) A mod's own commands: their log lines thinned out, the skipped ones counted apart in the
+        /// report's header.</summary>
+        static bool RunModFlood0913()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.13 mod commands (#657): " + what); ok &= c; }
+            string before = Environment.GetEnvironmentVariable("MPFEVER_MODSKIPLOG");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_MODSKIPLOG", null);
+                C(MainForm.ModActLogged(false, 0) && MainForm.ModActLogged(false, 123456), "a player's action always has its log line");
+                C(MainForm.ModActLogged(true, 1) && MainForm.ModActLogged(true, 20), "a mod's first 20 commands have theirs");
+                C(!MainForm.ModActLogged(true, 21) && !MainForm.ModActLogged(true, 499) && MainForm.ModActLogged(true, 500) && !MainForm.ModActLogged(true, 501), "then one in 500");
+                int lines = 0; for (int i = 1; i <= 128797; i++) if (MainForm.ModActLogged(true, i)) lines++;
+                C(lines == 20 + 257, "the 128797 mod actions of #657: " + lines + " lines");
+                C(MainForm.ModSkippedText(0) == "" && MainForm.ModSkippedText(124888) == ", mod commands skipped on every game 124888", "the report's header: nothing when none, the count apart from \"refused\"");
+                Environment.SetEnvironmentVariable("MPFEVER_MODSKIPLOG", "1");
+                C(MainForm.ModActLogged(true, 21), "MPFEVER_MODSKIPLOG=1: every line, as in 0.9.12");
+            }
+            finally { Environment.SetEnvironmentVariable("MPFEVER_MODSKIPLOG", before); }
+            return ok;
         }
 
         /// <summary>(0.9.12, #647) "The games loaded the savegame differently" only when every game measured its load and the
