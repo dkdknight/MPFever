@@ -57,6 +57,16 @@ MPFever - Changelog
   - AUTOTEST: scenarios "townburst" (both games build around one town at the same game time, in a pause or running; the
     towns' lines and the persons' destinations of both games can be compared) and "latebuild" (two builds at one junction
     1 to 4 steps apart).
+  - FIX (drift, found with the autotest on Test Leawood): the game's balloons. The holiday balloon of the base game (only
+    between 2026-12-17 and 2027-01-06 of the real calendar) and the Deluxe pack's balloon are decided by each game's own
+    interface, which sent the event that makes the balloon to its own engine: each game made the balloon at its own step
+    (4 steps apart at speed x4 in the test). From there the games' free ids differed and the vehicles and persons made
+    next took other ids: "vehicles", "onboard", "script:towns" apart some minutes later. The host's game now ships that
+    event as an interface command, with the place the balloon starts from: every game makes the balloon at the same step,
+    and a client's game sends none. A session on a relay server (no host's game) has no balloon. MPFEVER_FUNLOCAL=1: as
+    before.
+  - AUTOTEST: scenario "funspawn" (each game sends the balloon's event from the game scripts' interface state, the client a
+    little later; MPFEVER_FUNSPAWN_N, _EVENT, _SOAK).
 
 0.9.11 - 2026-12-17
 
