@@ -760,11 +760,67 @@ namespace MPFever
             string key = Stamp(d);
             lock (infoCache)
             {
-                if (infoCache.TryGetValue(key, out var t)) return t;
-                t = Tuple.Create(Fingerprint(d), Kind(d), Personal(d));
-                infoCache[key] = t;
+                if (!infoCache.TryGetValue(key, out var t))
+                {
+                    t = Tuple.Create(Fingerprint(d), Kind(d), Personal(d));
+                    infoCache[key] = t;
+                }
+                // ((0.9.13, #645 #648) a mod whose absence changes how a savegame loads is never personal, see LoadUnsafe)
+                if (t.Item3 == "" && IsLoadUnsafe(id)) return Tuple.Create(t.Item1, t.Item2, LoadUnsafeWhy);
                 return t;
             }
+        }
+
+        // (0.9.13, #645 #648: lukas and Philipp, two evenings, 0.9.11) "Grid Build Menu" (grid_build_menu, mod.io 6428725) holds
+        // interface files only and was found personal: lukas, the host, had it in the savegame, Philipp did not have it at all, so
+        // his launcher left it out of his loads of lukas's game ("drop grid_build_menu"). Every such load made another world: at the
+        // load Philipp's game removed 110 entities lukas's kept (load_diag_1.txt: "- 2 1191066 110", free-id queue 362 against
+        // 252 with the same 194861 entities), at the first step its StockListSystem made its new entity at a freed number (10992)
+        // and lukas's at a new one, and from then on the games were reloaded every 5 minutes, both evenings. The 0.9.12 fallback
+        // (the mods a player TURNED OFF loaded again at the next resynchronisation) could not help: Philipp's PC did not have the
+        // mod. Other personal mods left out or added did not part the loads in the reports read since 0.9.8.
+        // Now such a mod is not personal: the host's list says so (no "auto" mark), every player needs it as any other mod of the
+        // savegame (the launcher gets it from the Mod Hub or the host as it does for those) and nobody adds it to a game without
+        // it. Known ones are listed here; a session that proves another (OnLoadSplit: the loads apart with a mod left out) notes
+        // it in the settings ("personal.unsafe") on every PC of that session. A mod taken for personal by hand (Forced) stays
+        // the player's own choice. MPFEVER_PERSONALUNSAFE=0: as in 0.9.12.
+        static readonly HashSet<string> LoadUnsafeKnown = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "grid_build_menu" };
+        /// <summary>The mods a session proved to change a load when left out (settings personal.unsafe, see MainForm).</summary>
+        public static HashSet<string> LoadUnsafeLearned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public const string LoadUnsafeWhy = "left out of one game, it changes how the savegame loads (#648)";
+
+        public static bool IsLoadUnsafe(string id)
+        {
+            if (string.IsNullOrEmpty(id) || Environment.GetEnvironmentVariable("MPFEVER_PERSONALUNSAFE") == "0") return false;
+            if (LoadUnsafeKnown.Contains(id)) return true;
+            lock (LoadUnsafeLearned) return LoadUnsafeLearned.Contains(id);
+        }
+
+        /// <summary>(0.9.13, #648) The mods left out of a game's load, from the games' "loadMods" texts ("-id,+id"): what a load
+        /// split teaches (see OnLoadSplit). Ids only (letters, digits, _ . -), without mpfever_1.</summary>
+        public static List<string> DroppedIds(IEnumerable<string> loadMods)
+        {
+            var r = new List<string>();
+            foreach (var v in loadMods ?? new string[0])
+                foreach (var t in (v ?? "").Trim().Trim('"').Split(','))
+                {
+                    string x = t.Trim();
+                    if (!x.StartsWith("-")) continue;
+                    x = x.Substring(1).Trim();
+                    if (x == "" || !Regex.IsMatch(x, @"^[A-Za-z0-9_.\-]{1,80}$") || x.Equals("mpfever_1", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!r.Contains(x, StringComparer.OrdinalIgnoreCase)) r.Add(x);
+                }
+            return r;
+        }
+
+        /// <summary>(0.9.13, #648) Notes mods as changing a load when left out; true when one is new.</summary>
+        public static bool LearnLoadUnsafe(IEnumerable<string> ids)
+        {
+            bool fresh = false;
+            lock (LoadUnsafeLearned)
+                foreach (var id in ids ?? new string[0])
+                    if (!string.IsNullOrWhiteSpace(id) && !LoadUnsafeKnown.Contains(id.Trim()) && LoadUnsafeLearned.Count < 200 && LoadUnsafeLearned.Add(id.Trim())) fresh = true;
+            return fresh;
         }
 
         static readonly Dictionary<string, string> sizeCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
