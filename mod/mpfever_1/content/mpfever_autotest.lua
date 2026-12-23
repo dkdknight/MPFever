@@ -1717,6 +1717,87 @@ H.gsburst = function(from, p)
 	if not ok then say("error " .. tostring(err)); autoFinish() end
 end
 
+-- (0.9.12, #638 #641) A game script's construction build (MPFEVER_SCENARIO=gscon): MPFEVER_GSCON_N (2) copies of a construction of
+-- the savegame (MPFEVER_GSCON_FILE, a farm by default) next to it, each written as a mod's game script sends a build: a
+-- makeWorldBuildProposalCmd in the game's own form (streetProposal, constructionsToAdd) with a "gsmod-" token, as Real Track
+-- Cant's devers_render.con pieces. Every game applies the action; the engine's second application of it must be taken for the
+-- same build (C.buildSig, MPFEVER_SIGRAW): mod.log "the same as the action just applied here ... not shipped" and ONE construction
+-- at each place on every game. With MPFEVER_SIGRAW=0 each game ships it again ("capture: build ... differs from the action(s)
+-- applied at this time (0/0/0/0/0/0/0/0/0/0)", "native build shipped"), the others build it a second time or, having built
+-- since, leave it out and the host's game reloads. With MPFEVER_TOGETHER=1 both games send at once, as two players' mods do.
+H.gscon = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST gscon " .. t); AUTO.results[#AUTO.results + 1] = t end
+	local ok, err = pcall(function()
+		local file = os.getenv("MPFEVER_GSCON_FILE") or "industries/farm/farm.con"
+		local n = tonumber(os.getenv("MPFEVER_GSCON_N") or "2") or 2
+		local CT = api.type.ComponentType
+		local src = {}
+		for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
+			local c = api.engine.getComponent(e, CT.CONSTRUCTION)
+			if c and tostring(c.fileName):find(file, 1, true) then src[#src + 1] = { e = e, c = c } end
+		end
+		table.sort(src, function(a, b) return a.e < b.e end)
+		if #src == 0 then say("no " .. file .. " on this map"); return autoFinish() end
+		-- (the host's copies east of the first one, the client's west of the last: never the same place)
+		local s = C.ROLE == "host" and src[1] or src[#src]
+		local sign = C.ROLE == "host" and 1 or -1
+		local places = {}
+		local function countAt(x, y)
+			local c = 0
+			for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
+				local cc = api.engine.getComponent(e, CT.CONSTRUCTION)
+				if cc and tostring(cc.fileName):find(file, 1, true) then
+					local m = R.matPos(cc.transf)
+					if math.abs(m.x - x) + math.abs(m.y - y) < 5 then c = c + 1 end
+				end
+			end
+			return c
+		end
+		local k = 0
+		local step
+		step = function()
+			k = k + 1
+			if k > n then
+				G.waits[#G.waits + 1] = { at = G.frames + 600, fn = function()
+					local parts, bad = {}, 0
+					for i, pl in ipairs(places) do
+						local c = countAt(pl[1], pl[2])
+						if c ~= 1 then bad = bad + 1 end
+						parts[#parts + 1] = string.format("place %d (%.0f,%.0f): %d", i, pl[1], pl[2], c)
+					end
+					say("constructions at the places: " .. table.concat(parts, ", ") .. (bad == 0 and " (one each: OK)" or " (NOT one each: " .. bad .. ")"))
+					autoFinish()
+				end }
+				return
+			end
+			local sp = C.newOf("SimpleProposal")
+			local ce = C.newOf("ConstructionEntity")
+			ce.fileName = s.c.fileName
+			local params = C.plain(s.c.params)
+			params.seed = 7000 + k
+			params.modules = nil
+			ce.params = params
+			local t = C.plain(s.c.transf)
+			t[13], t[14] = t[13] + sign * 700 * k, t[14] + sign * 350
+			ce.transf = t
+			ce.playerEntity = api.engine.util.getPlayer()
+			sp.constructionsToAdd = { ce }
+			places[#places + 1] = { t[13], t[14] }
+			AUTO.points[#AUTO.points + 1] = { x = t[13], y = t[14], z = t[15] or 0 }
+			C.appendFile(C.DIR .. BS .. "ui.log", C.line("act_req", { tok = "gsmod-auto-" .. C.ROLE, id = 7000 + k, fn = "makeWorldBuildProposalCmd",
+				args = { n = 4, [1] = C.marshal(sp), [3] = true, [4] = true } }))
+			say("build " .. k .. " of " .. n .. " written as a game script's (" .. tostring(s.c.fileName):match("[^/]*$") .. string.format(" at %.0f,%.0f)", t[13], t[14]))
+			G.waits[#G.waits + 1] = { at = G.frames + 180, fn = step }
+		end
+		step()
+	end)
+	if not ok then say("error " .. tostring(err)); autoFinish() end
+end
+
 -- Build and demolish scenario (MPFEVER_SCENARIO=dozenew): this game lays a road and demolishes its new segments a second after
 -- the engine's answer, three times, each sent like a tool's build (with MPFEVER_BUILDLEAD=1 once it leads, with the street tool
 -- in hand). The game gives money back for something just built; the costs of both are logged on every game ("build stats"),

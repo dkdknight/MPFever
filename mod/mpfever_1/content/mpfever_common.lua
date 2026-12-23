@@ -1349,9 +1349,23 @@ function C.buildSig(m)
 	if type(m) ~= "table" then return nil end
 	local st = m.proposal or m.streetProposal or {}
 	local function n(t) return type(t) == "table" and #t or 0 end
+	-- (0.9.12, #638 #641) the constructions of a build given in the game's own form (api.type.SimpleProposal: streetProposal,
+	-- constructionsToAdd, constructionsToRemove), which is how a mod's game script builds (Real Track Cant's devers_render.con
+	-- pieces, shipped as "gsmod" actions). Only toAdd / toRemove were read: such an action read "0/0/0/0/0/0/0/0/0/0" while the
+	-- engine's second application of it, captured, read ".../7/0/devers_render.con@...": never the same, so EVERY game shipped the
+	-- mod's build again as a build of its own ("native build shipped", "capture: build ... differs from the action(s) applied
+	-- at this time (0/0/0/0/0/0/0/0/0/0)"). The others got that copy 9 to 23 steps late: built a second time on top of the
+	-- first (constructions 1846 against 1792 at a check of #641), or left out when the game had built since ("LATE native
+	-- build ... not built here", "late build after another build") and the host's game reloaded: #638 once, #641 at least three
+	-- times in 65 minutes. MPFEVER_SIGRAW=0: toAdd / toRemove only, as before
+	local conAdd, conRm = m.toAdd, m.toRemove
+	if os.getenv("MPFEVER_SIGRAW") ~= "0" then
+		if conAdd == nil and type(m.constructionsToAdd) == "table" then conAdd = m.constructionsToAdd end
+		if conRm == nil and type(m.constructionsToRemove) == "table" then conRm = m.constructionsToRemove end
+	end
 	local parts = { n(st.addedNodes or st.nodesToAdd), n(st.removedNodes or st.nodesToRemove), n(st.addedSegments or st.edgesToAdd),
 		n(st.removedSegments or st.edgesToRemove), n(st.edgeObjectsToAdd), n(st.edgeObjectsToRemove), n(st.nodeConfigsToAdd),
-		n(st.nodeConfigsToRemove), n(m.toAdd), n(m.toRemove) }
+		n(st.nodeConfigsToRemove), n(conAdd), n(conRm) }
 	for _, c in ipairs(st.nodeConfigsToAdd or {}) do
 		local e = type(c) == "table" and c.entity or nil
 		local p = type(e) == "table" and e.p or nil
@@ -1379,7 +1393,7 @@ function C.buildSig(m)
 	-- application of the first, not shipped, and stood on its own game only (money, constructions and towns out of sync,
 	-- #102). MPFEVER_SIGCON=0: counts only, as before
 	if os.getenv("MPFEVER_SIGCON") ~= "0" then
-		for _, ce in ipairs(type(m.toAdd) == "table" and m.toAdd or {}) do
+		for _, ce in ipairs(type(conAdd) == "table" and conAdd or {}) do
 			local t = type(ce) == "table" and ce.transf or nil
 			parts[#parts + 1] = tostring(type(ce) == "table" and ce.fileName or "?"):match("[^/]*$") .. "@"
 				.. ((type(t) == "table" and type(t[13]) == "number") and string.format("%.0f,%.0f", t[13], t[14] or 0) or "?")
@@ -1390,9 +1404,9 @@ function C.buildSig(m)
 	-- replay, never shipped it, and kept one construction less than the other game (Creeper, 2026-11-13 00:20:26, a
 	-- resynchronisation). A removal whose construction is not known here gives "?", which C.sigSame takes for any.
 	-- MPFEVER_SIGRM=0: counts only, as before
-	if os.getenv("MPFEVER_SIGRM") ~= "0" and type(m.toRemove) == "table" and #m.toRemove > 0 then
+	if os.getenv("MPFEVER_SIGRM") ~= "0" and type(conRm) == "table" and #conRm > 0 then
 		local rms = {}
-		for i = 1, #m.toRemove do rms[i] = C.sigRemoved(m.toRemove[i]) end
+		for i = 1, #conRm do rms[i] = C.sigRemoved(conRm[i]) end
 		parts[#parts + 1] = "|rm|" .. table.concat(rms, ";")
 	end
 	return table.concat(parts, "/")
