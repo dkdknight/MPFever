@@ -510,6 +510,32 @@ static bool Mg2LetGo()
     return true;
 }
 
+// (0.9.12, autotest "modguard") MPFEVER_MG2TEST=1 only: the control line "mg2test <n>" makes the module believe a click of the
+// module editor is held (under the id 900000+n, which no real held build has) until "mg2test 0", and the control file's reader
+// then looks as the tool's Step does (Mg2LetGo): the builds given to the engine are counted on the real paths, "mbstale" goes
+// to the mod's script. The tool itself is not there: its site and what it does when it lets go are not what this proves
+static volatile long g_mg2Test = 0;
+static bool Mg2TestOn()
+{
+    static int on = -1;
+    if (on < 0) { char v[4] = {}; on = (GetEnvironmentVariableA("MPFEVER_MG2TEST", v, 3) == 1 && v[0] == '1') ? 1 : 0; }
+    return on == 1;
+}
+static void Mg2TestPoll(long want)
+{
+    if (!Mg2TestOn() || !Mg2On()) return;
+    long was = g_mg2Test;
+    if (want != was) {
+        g_mg2Test = want;
+        if (was > 0) Mg2Gone(&g_mg2, 900000 + was);
+        if (want > 0) Mg2Held(&g_mg2, 900000 + want, GetTickCount64());
+        Buf b; b.str("module builder TEST (MPFEVER_MG2TEST): ").str(want > 0 ? "a click held under " : "no click held (was ").dec(900000 + (want > 0 ? want : was)).str(want > 0 ? "" : ")")
+            .str(", builds given to the engine so far ").dec(g_mg2.world);
+        LogLine(b);
+    }
+    if (g_mg2Test > 0) Mg2LetGo();
+}
+
 // reads native_ctl.txt: "enable 0|1" and "release <n>" lines (the last value of each wins)
 static volatile long g_tinWant = 0, g_tinLoaded = 0;      // terrain edit sent by the mod, to be injected: id asked / id loaded
 static void TerrainLoadIn(long id);
@@ -782,6 +808,7 @@ static void ReadControl()
     CtlPlayers pk;
     CtlPickInit(&pk);
     long hudTok = 0, openTok = 0;
+    long mg2Want = -1;
     for (DWORD i = 0; i < got; ) {
         DWORD j = i;
         while (j < got && buf[j] != '\n') j++;
@@ -821,6 +848,10 @@ static void ReadControl()
             for (int k = 4; k < len && l[k] >= '0' && l[k] <= '9'; k++) v = v * 10 + (l[k] - '0');
             g_tinWant = v;
         }
+        else if (len >= 9 && memcmp(l, "mg2test ", 8) == 0) {
+            for (int k = 8; k < len && l[k] >= '0' && l[k] <= '9'; k++) v = v * 10 + (l[k] - '0');
+            mg2Want = v;
+        }
         else if (len >= 9 && memcmp(l, "release ", 8) == 0) {
             for (int k = 8; k < len && l[k] >= '0' && l[k] <= '9'; k++) v = v * 10 + (l[k] - '0');
             if (v > g_releaseTarget) g_releaseTarget = v;
@@ -840,6 +871,7 @@ static void ReadControl()
         i = j + 1;
     }
     { long want = g_tinWant; if (want && _InterlockedExchange(&g_tinLoaded, want) != want) TerrainLoadIn(want); }
+    if (mg2Want >= 0) Mg2TestPoll(mg2Want);
     // ((0.7.13, #171) a game began to load while the file was read: every line read is the game before's)
     if (!takeOld && g_ctlLoads != loads0) { pk.haveLocal = false; pk.haveCanon = false; pk.haveOthers = false; }
     if (pk.nOld && !takeOld && g_ctlOldSaid != loads0) {

@@ -8965,6 +8965,178 @@ H.funspawn = function(from, p)
 	G.waits[#G.waits + 1] = { at = G.frames + 120 + ((C.ROLE == "host") and 0 or 45), fn = one }
 end
 
+-- (0.9.12) The tutorial in a session (#633, see G.tutorialOff in the bridge). No test savegame has the tutorial running, so
+-- the host's game starts it in the game loaded: the game's own event ("", "", "initNewGame"), which the mission script takes as
+-- a new game's (isTutorialActive = true: the tutorial's resources are in every game), sent as an interface command, so applied
+-- by every game at the same step. The tutorial then runs MPFEVER_TUTORIAL_RUN seconds (45): its own time (guiTimeSeconds)
+-- counts on each game. Then the host's check of H.session is armed again (as after a load): the host must end the tutorial on
+-- every game. Every game writes "TUTORIAL state <phase> ..." lines (before, started, running, ended): after "ended" both games
+-- must read complete=true tasks=0; with MPFEVER_TUTORIALKEEP=1 the tutorial stays (active=true, the times of the two games
+-- part and the launcher's verdict names script:mission). The host's game drives; the client's part only notes its states.
+H.tutorial = function(from, p)
+	local run = tonumber(os.getenv("MPFEVER_TUTORIAL_RUN") or "") or 45
+	local function state(phase)
+		local txt = "unreadable"
+		pcall(function()
+			local e = api.engine.system.gameScriptSystem.getEntityForGameScript("::mission/mission.gs")
+			local c = e and e >= 0 and api.engine.getComponent(e, api.type.ComponentType.GAME_SCRIPT)
+			local s = c and c.state
+			if type(s) ~= "table" then txt = "no mission state (entity " .. tostring(e) .. ")"; return end
+			local tasks = 0
+			if type(s.tasks) == "table" then for _ in pairs(s.tasks) do tasks = tasks + 1 end end
+			txt = "active=" .. tostring(s.isTutorialActive) .. " complete=" .. tostring(s.isComplete) .. " tasks=" .. tasks
+				.. " guiTimeSeconds=" .. tostring(s.guiTimeSeconds)
+		end)
+		log("TUTORIAL state " .. phase .. " " .. C.ROLE .. ": " .. txt .. " t=" .. tostring(gameTime()))
+		return txt
+	end
+	local function later(sec, fn) G.waits[#G.waits + 1] = { at = G.frames + math.floor(sec * 60), fn = fn } end
+	if C.ROLE ~= "host" then
+		if p.role == C.ROLE then
+			-- (the launcher's turn of the client: nothing to drive from here)
+			if AUTO.running then return end
+			AUTO.running = true
+			AUTO.results = { "tutorial: client: driven by the host's game only; " .. state("client-turn") }
+			AUTO.points = {}
+			autoFinish()
+			return
+		end
+		state("before")
+		later(6, function() state("started") end)
+		later(6 + run, function() state("running") end)
+		later(6 + run + 40, function() state("ended") end)
+		return
+	end
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("TUTORIAL " .. t); AUTO.results[#AUTO.results + 1] = "tutorial: " .. t end
+	local keep = os.getenv("MPFEVER_TUTORIALKEEP") == "1"
+	state("before")
+	local ok, err = pcall(uiRequest, "makeScriptingSendEventCmd", { n = 4, [1] = "", [2] = "", [3] = "initNewGame", [4] = {} })
+	say("host: the game's new-game event sent to every game at t=" .. tostring(gameTime()) .. (ok and "" or (" FAILED " .. shortErr(err))))
+	later(6, function()
+		local s = state("started")
+		if not s:find("active=true", 1, true) then
+			say("host: the tutorial did NOT start in this savegame (" .. s .. "): nothing tested, start a new game with the tutorial by hand")
+			autoFinish()
+			return
+		end
+		later(run, function()
+			state("running")
+			-- as after a load: the check of H.session looks again at its next message
+			local req0 = 0
+			G.tutorialChecked, G.tutorialSentAt, G.tutorialReq = false, nil, 0
+			local waited = 0
+			local function ended()
+				later(30, function()
+					local e = state("ended")
+					local done = e:find("complete=true", 1, true) ~= nil
+					say("host: after the end: " .. e .. " -> " .. (keep and (done and "ENDED although MPFEVER_TUTORIALKEEP=1" or "kept running, as asked (MPFEVER_TUTORIALKEEP=1)")
+						or (done and "ended on this game (the client's TUTORIAL state ended line must read the same)" or "NOT ended")))
+					autoFinish()
+				end)
+			end
+			local function watch()
+				if (G.tutorialReq or 0) > req0 then
+					say("host: the session's check ended the tutorial (request " .. tostring(G.tutorialReq) .. ") " .. waited .. " s after it was armed")
+					return ended()
+				end
+				if keep and G.tutorialChecked then
+					say("host: the session's check saw the tutorial and left it (MPFEVER_TUTORIALKEEP=1)")
+					return ended()
+				end
+				waited = waited + 1
+				if waited >= 20 then
+					local sent = G.tutorialOff(true)
+					say("host: no session message in 20 s: G.tutorialOff called by the scenario itself -> " .. tostring(sent))
+					return ended()
+				end
+				later(1, watch)
+			end
+			later(1, watch)
+		end)
+	end)
+end
+
+-- (0.9.12) The module editor's held click (#635, native/mb_guard2.h). Nobody clicks in an autotest, so the native module is
+-- told to believe a click of the module editor is held on this game (control line "mg2test <n>", taken only with
+-- MPFEVER_MG2TEST=1 in the games' environment): from there everything is the real path. This game waits (no build: no event
+-- may come), then the OTHER game lays a road: its replay is a build given to this game's engine while the click "waits", the
+-- module must write "mbstale", the mod's script must tell the chat and the other game (H.mb_stale). Lines "MODGUARD ...".
+-- With MPFEVER_NOMODGUARD2=1 no event comes. What it does not prove: the tool's own site (which build is the module
+-- editor's) and that the tool letting its station go avoids the game's assertion: that needs a player's click.
+H.modguard = function(from, p)
+	local function later(sec, fn) G.waits[#G.waits + 1] = { at = G.frames + math.floor(sec * 60), fn = fn } end
+	if p.role ~= C.ROLE then
+		if G.modguardOther then return end
+		G.modguardOther = true
+		local told = 0
+		local say0 = G.mbStaleSay
+		G.mbStaleSay = function(origin) told = told + 1; log("MODGUARD " .. C.ROLE .. " (other game): told about " .. tostring(origin) .. "'s module editor"); return say0(origin) end
+		later(12, function()
+			local okr, errr = pcall(function()
+				local n, info, pn, a = matrixPlace((p.offset or 0) + 140)
+				local o = { tlanes = true, template = true, roadType = true, street = true, owner = true, positions = true, sharedIds = true,
+					tmpl = { roadTemplate = info.c.roadTemplate, roadStyle = info.c.roadStyle, roadType = info.c.roadType } }
+				local sp = buildMatrixProposal(o, n, pn, a)
+				local ctx = api.type.Context.new()
+				ctx.checkTerrainAlignment = true
+				ctx.gatherBuildings = true
+				ctx.gatherFields = true
+				ctx.player = api.engine.util.getPlayer()
+				local edges0 = edgeCount()
+				deferredSend(G.wbp(sp, ctx, false, true), function(res, success)
+					log("MODGUARD " .. C.ROLE .. " (other game) road from node " .. n .. ": " .. (success and "built" or "refused") .. ", edges " .. edges0 .. " -> " .. edgeCount()
+						.. " at t=" .. tostring(gameTime()))
+				end)
+			end)
+			if not okr then log("MODGUARD " .. C.ROLE .. " (other game) road failed: " .. shortErr(errr)) end
+		end)
+		later(40, function()
+			log("MODGUARD " .. C.ROLE .. " (other game): told " .. told .. " time(s) by the game with the held click")
+			G.mbStaleSay = say0
+			G.modguardOther = nil
+		end)
+		return
+	end
+	if AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("MODGUARD " .. t); AUTO.results[#AUTO.results + 1] = "modguard: " .. t end
+	local hook, off = os.getenv("MPFEVER_MG2TEST") == "1", os.getenv("MPFEVER_NOMODGUARD2") == "1"
+	if not hook then say(C.ROLE .. ": MPFEVER_MG2TEST=1 is not set in the games' environment: the native module will not take the test line") end
+	G.mg2TestN = (G.mg2TestN or 0) + 1
+	local k = G.mg2TestN
+	-- (no build of its own for a while: a build given less than a second before the click counts)
+	later(4, function()
+		local s0 = G.mbStaled or 0
+		nativeCtl("mg2test " .. k)
+		say(C.ROLE .. ": a click of the module editor held (test id " .. (900000 + k) .. ") at t=" .. tostring(gameTime()))
+		later(5, function()
+			local quiet = (G.mbStaled or 0) - s0
+			say(C.ROLE .. ": 5 s with no build: " .. quiet .. " event(s)" .. (quiet == 0 and " (as it must)" or " (NONE expected)"))
+			local waited = 0
+			local function watch()
+				local got = (G.mbStaled or 0) - s0 - quiet
+				if got > 0 or waited >= 30 then
+					nativeCtl("mg2test 0")
+					say(C.ROLE .. ": after the other game's build: " .. got .. " mbstale event(s) in " .. waited .. " s -> "
+						.. (off and (got == 0 and "none, as asked (MPFEVER_NOMODGUARD2=1)" or "EVENT although MPFEVER_NOMODGUARD2=1")
+							or (got > 0 and "the tool would have let its station go, the chat was told" or "NO event: the guard did not see the build")))
+					later(3, autoFinish)
+					return
+				end
+				waited = waited + 1
+				later(1, watch)
+			end
+			later(1, watch)
+		end)
+	end)
+end
+
 H.townburst_done = function(from, p)
 	if type(p) == "table" and p.role and p.role ~= C.ROLE then G.townBurstOther = (G.townBurstOther or 0) + 1 end
 end
