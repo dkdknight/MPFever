@@ -77,7 +77,8 @@ run("G.modSlots, G.modPing, NAMES = {}, {}, {} ENVV.MPFEVER_MODPINGPONG = '0'")
 n = run("local s = {} for i = 1, 300 do s[i] = (i % 2 == 0) and 'A' or 'B' end return run(s, 2000)")
 check("MPFEVER_MODPINGPONG=0: every turn shipped, as before (300)", n == 300, n)
 
-check("the host's mod commands go through G.modSkip, then G.modPingPong", "elseif G.modSkip(p, gameTime()," in src and "			or G.modPingPong(p, gameTime()) then" in src)
+# (0.9.13) G.modNoTarget comes after the two: the line no longer ends at G.modPingPong
+check("the host's mod commands go through G.modSkip, then G.modPingPong", "elseif G.modSkip(p, gameTime()," in src and "			or G.modPingPong(p, gameTime())\n			or G.modNoTarget(p, gameTime()," in src)
 
 print(f"\n{len(fails)} failure(s)" if fails else "\nall passed")
 sys.exit(1 if fails else 0)
