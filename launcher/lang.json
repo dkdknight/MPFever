@@ -27976,6 +27976,32 @@
       "ko": "건설이 취소되었습니다. 공유 상태가 아직 충분히 최신이 아니라서 판정할 수 없습니다. 잠시 후 다시 건설해 주세요.",
       "zh-CN": "您的建造已取消：共享状态还不够新，无法判断。请稍后再试一次。",
       "zh-TW": "您的建造已取消：共用狀態還不夠新，無法判斷。請稍後再試一次。"
+    },
+    "MPFever: a player had turned a mod of the savegame off for themselves, and their game loaded the savegame differently. That mod is loaded again on their game at the next resynchronisation of this session. From now on: do not turn a mod of the savegame off on the Multiplayer page.": {
+      "de": "MPFever: Ein Spieler hatte einen Mod des Spielstands für sich ausgeschaltet, und sein Spiel hat den Spielstand anders geladen. Dieser Mod wird bei ihm bei der nächsten Resynchronisation dieser Sitzung wieder geladen. Künftig: Schaltet auf der Mehrspieler-Seite keinen Mod des Spielstands aus.",
+      "es": "MPFever: un jugador había desactivado para sí un mod de la partida guardada, y su juego cargaba la partida de otra forma. Ese mod se volverá a cargar en su juego en la próxima resincronización de esta sesión. En adelante: no desactivéis un mod de la partida en la página Multijugador.",
+      "it": "MPFever: un giocatore aveva disattivato per sé un mod del salvataggio, e la sua partita caricava il salvataggio in modo diverso. Quel mod verrà ricaricato nella sua partita alla prossima risincronizzazione di questa sessione. D'ora in poi: non disattivate un mod del salvataggio nella pagina Multigiocatore.",
+      "nl": "MPFever: een speler had een mod van de opslag voor zichzelf uitgezet, en zijn spel laadde de opslag anders. Die mod wordt bij hem opnieuw geladen bij de volgende hersynchronisatie van deze sessie. Voortaan: zet op de Multiplayer-pagina geen mod van de opslag uit.",
+      "pl": "MPFever: jeden z graczy wyłączył u siebie mod zapisu i jego gra wczytywała zapis inaczej. Ten mod zostanie u niego wczytany ponownie przy następnej resynchronizacji tej sesji. Na przyszłość: nie wyłączajcie moda zapisu na stronie Multiplayer.",
+      "pt-BR": "MPFever: um jogador tinha desligado para si um mod do salvamento, e o jogo dele carregava o salvamento de forma diferente. Esse mod será carregado de novo no jogo dele na próxima ressincronização desta sessão. Daqui em diante: não desliguem um mod do salvamento na página Multijogador.",
+      "ru": "MPFever: один из игроков отключил у себя мод сохранения, и его игра загружала сохранение иначе. Этот мод будет снова загружен у него при следующей пересинхронизации этой сессии. В дальнейшем: не отключайте мод сохранения на странице «Мультиплеер».",
+      "ja": "MPFever: あるプレイヤーがセーブデータのModを自分用にオフにしていたため、そのゲームはセーブデータを異なる形で読み込んでいました。このModは、このセッションの次の再同期時にそのプレイヤーのゲームで再び読み込まれます。今後はマルチプレイヤーページでセーブデータのModをオフにしないでください。",
+      "ko": "MPFever: 한 플레이어가 저장 파일의 모드를 자신에게만 꺼 두어 그 게임이 저장 파일을 다르게 불러왔습니다. 이 모드는 이번 세션의 다음 재동기화 때 그 플레이어의 게임에서 다시 불러옵니다. 앞으로는 멀티플레이 페이지에서 저장 파일의 모드를 끄지 마세요.",
+      "zh-CN": "MPFever：有玩家为自己关闭了存档的一个模组，导致其游戏以不同方式加载存档。该模组将在本次会话的下一次重新同步时在其游戏中重新加载。今后请不要在多人游戏页面关闭存档的模组。",
+      "zh-TW": "MPFever：有玩家為自己關閉了存檔的一個模組，導致其遊戲以不同方式載入存檔。該模組將在本次工作階段的下一次重新同步時於其遊戲中重新載入。今後請不要在多人遊戲頁面關閉存檔的模組。"
+    },
+    "Mods of the savegame turned off here, loaded again for this session (the loads differed): {0}": {
+      "de": "Hier ausgeschaltete Mods des Spielstands, für diese Sitzung wieder geladen (die Ladevorgänge unterschieden sich): {0}",
+      "es": "Mods de la partida desactivados aquí, cargados de nuevo para esta sesión (las cargas diferían): {0}",
+      "it": "Mod del salvataggio disattivati qui, ricaricati per questa sessione (i caricamenti differivano): {0}",
+      "nl": "Mods van de opslag die hier uit stonden, opnieuw geladen voor deze sessie (de ladingen verschilden): {0}",
+      "pl": "Mody zapisu wyłączone tutaj, wczytane ponownie na tę sesję (wczytania się różniły): {0}",
+      "pt-BR": "Mods do salvamento desligados aqui, carregados de novo para esta sessão (os carregamentos diferiam): {0}",
+      "ru": "Моды сохранения, отключённые здесь, снова загружены на эту сессию (загрузки различались): {0}",
+      "ja": "ここでオフにされていたセーブデータのModを、このセッション用に再読み込みしました（読み込み結果が異なっていたため）: {0}",
+      "ko": "여기서 꺼 둔 저장 파일의 모드를 이번 세션 동안 다시 불러옵니다(불러오기 결과가 달랐음): {0}",
+      "zh-CN": "此处关闭的存档模组已为本次会话重新加载（加载结果不同）：{0}",
+      "zh-TW": "此處關閉的存檔模組已為本次工作階段重新載入（載入結果不同）：{0}"
     }
   }
 }
