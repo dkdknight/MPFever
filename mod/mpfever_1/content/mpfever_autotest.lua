@@ -8925,6 +8925,46 @@ end
 -- state, one line "TOWNBURST town <key> ..." (the score, every penalty by its reason, every cached rating, sorted): the lines
 -- of the two games' mod.log must be the same ("TOWNBURST0 town" lines: the same before the burst). The launcher's "sync:" line
 -- is the verdict; the scenario's result line counts the builds made and refused.
+-- (0.9.12) The game's balloons (see G.funEvent in the bridge): each game sends the spawn event from the game scripts' interface
+-- state, as the game's own guiUpdate does (holiday_balloon.script, the Deluxe pack's balloon.script), the client 45 frames
+-- after the host, MPFEVER_FUNSPAWN_N times (2), then waits MPFEVER_FUNSPAWN_SOAK seconds (60). With the fix only the host's
+-- events are shipped (one balloon each, at the same step on every game) and the client's are dropped: the games stay alike.
+-- With MPFEVER_FUNLOCAL=1 each game makes its own balloons at its own steps: the ids part. MPFEVER_FUNSPAWN_EVENT: the event
+-- (spawnHolidayBalloon; spawnBalloon needs the Deluxe pack). Run with MPFEVER_TOGETHER=1
+H.funspawn = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("FUNSPAWN " .. t); AUTO.results[#AUTO.results + 1] = "funspawn: " .. t end
+	local n = tonumber(os.getenv("MPFEVER_FUNSPAWN_N") or "") or 2
+	local ev = os.getenv("MPFEVER_FUNSPAWN_EVENT") or "spawnHolidayBalloon"
+	local soak = tonumber(os.getenv("MPFEVER_FUNSPAWN_SOAK") or "") or 60
+	local k = 0
+	local function counts()
+		local h = package.loaded["mpfever_gs_hook"]
+		local f = type(h) == "table" and h.fun or nil
+		return f and f.sent or 0, f and f.dropped or 0
+	end
+	local function one()
+		k = k + 1
+		if k > n then
+			G.waits[#G.waits + 1] = { at = G.frames + math.floor(soak * 60), fn = function()
+				local sent, dropped = counts()
+				say(C.ROLE .. ": " .. n .. " " .. ev .. " event(s) sent from this game's interface: " .. sent .. " shipped to every game, " .. dropped
+					.. " not sent from this game, " .. (n - sent - dropped) .. " left to this game alone; t=" .. tostring(gameTime()))
+				autoFinish()
+			end }
+			return
+		end
+		local ok, err = pcall(function() api.cmd.sendCommand(api.cmd.makeScriptingSendEventCmd("", "FunElements", ev, {})) end)
+		log("FUNSPAWN " .. C.ROLE .. " event " .. k .. " " .. ev .. " at t=" .. tostring(gameTime()) .. " speed " .. tostring(gameSpeed()) .. " [frame " .. G.frames .. "]"
+			.. (ok and "" or (" FAILED " .. tostring(err):sub(1, 120))))
+		G.waits[#G.waits + 1] = { at = G.frames + 300, fn = one }
+	end
+	G.waits[#G.waits + 1] = { at = G.frames + 120 + ((C.ROLE == "host") and 0 or 45), fn = one }
+end
+
 H.townburst_done = function(from, p)
 	if type(p) == "table" and p.role and p.role ~= C.ROLE then G.townBurstOther = (G.townBurstOther or 0) + 1 end
 end
