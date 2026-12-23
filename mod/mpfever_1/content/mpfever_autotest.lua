@@ -1026,6 +1026,9 @@ H.conedit = function(from, p)
 	tries = tries + 1
 	if tries > math.min(#cands, 4) then G.waits[#G.waits + 1] = { at = G.frames + 60, fn = autoFinish }; return end
 	local pick, pc = cands[tries].e, cands[tries].c
+	-- (0.9.13) the name is read NOW: pc is the engine's own component, gone with its construction once the edit is applied; reading
+	-- pc.fileName after the build read freed memory (an empty name on one game, the game closed on the other: conedit by both)
+	local pcName = tostring(pc.fileName)
 	-- what C.rebuildNativeWithConstruction writes on a native proposal for an edit (read back, nothing sent)
 	pcall(function()
 		local P = api.type.Proposal.new()
@@ -1052,7 +1055,7 @@ H.conedit = function(from, p)
 		local why = ""
 		if not success then pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end) end
 		G.waits[#G.waits + 1] = { at = G.frames + 20, fn = function()
-			local line = "conedit " .. tostring(pc.fileName) .. ": " .. (success and "built" or ("refused " .. why)) .. ", constructions " .. cons0 .. " -> " .. #R.entitiesWith("CONSTRUCTION")
+			local line = "conedit " .. pcName .. ": " .. (success and "built" or ("refused " .. why)) .. ", constructions " .. cons0 .. " -> " .. #R.entitiesWith("CONSTRUCTION")
 			log("AUTOTEST " .. line)
 			AUTO.results[#AUTO.results + 1] = line
 			if success then G.waits[#G.waits + 1] = { at = G.frames + 60, fn = autoFinish } else tryOne() end
@@ -8501,7 +8504,8 @@ H.conbulldoze = function(from, p)
 		local sp = api.type.SimpleProposal.new()
 		sp.constructionsToRemove = { pick }
 		local cons0, edges0 = #R.entitiesWith("CONSTRUCTION"), #R.allEdges()
-		log("AUTOTEST conbulldoze: construction " .. pick .. " " .. tostring(pc.fileName))
+		local pcName = tostring(pc.fileName)   -- (0.9.13) read before the build, see conedit
+		log("AUTOTEST conbulldoze: construction " .. pick .. " " .. pcName)
 		local ctx = api.type.Context.new()
 		ctx.checkTerrainAlignment = false
 		ctx.cleanupStreetGraph = true
@@ -8512,7 +8516,7 @@ H.conbulldoze = function(from, p)
 			local why = ""
 			if not success then pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end) end
 			G.waits[#G.waits + 1] = { at = G.frames + 20, fn = function()
-				local line = "conbulldoze " .. tostring(pc.fileName) .. ": " .. (success and "built" or ("refused " .. why)) .. ", constructions " .. cons0 .. " -> " .. #R.entitiesWith("CONSTRUCTION") .. ", edges " .. edges0 .. " -> " .. #R.allEdges()
+				local line = "conbulldoze " .. pcName .. ": " .. (success and "built" or ("refused " .. why)) .. ", constructions " .. cons0 .. " -> " .. #R.entitiesWith("CONSTRUCTION") .. ", edges " .. edges0 .. " -> " .. #R.allEdges()
 				log("AUTOTEST " .. line)
 				AUTO.results[#AUTO.results + 1] = line
 				G.waits[#G.waits + 1] = { at = G.frames + 60, fn = autoFinish }
