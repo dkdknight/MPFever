@@ -8907,6 +8907,517 @@ H.upgburst = function(from, p)
 	end
 end
 
+-- (0.9.12, plan 1.0, cause B: #658 Samu/Holzi, 5 reloads in 52 min on a game without mods) A burst of builds of BOTH players in
+-- and around one town, in a pause, all at the same game time (MPFEVER_SCENARIO=townburst with MPFEVER_TOGETHER=1): after some 30
+-- paused builds of the two players (underground stations, streets, town buildings taken away) town 7's TerrainModification
+-- penalty was 0.0035 on one game and 0.018 on the other, while every build's own town statistics were its builder's ("town stats
+-- of build ... as the builder's"): the towns script adds each build's penalty to the town's (town_util.applyEventStats, not
+-- linear), so the order the builds are applied in, or a build counted on one game only, changes the sum.
+-- Each game makes MPFEVER_TOWNBURST_N builds (15), one after the other, a build every MPFEVER_TOWNBURST_GAP frames (40) after
+-- the answer of the one before, around the same town (the place of the town street segment of the smallest id, within
+-- MPFEVER_TOWNBURST_RADIUS, 400 m), of four kinds in turn: a town street made wider with the tool's context (ground aligned,
+-- town buildings in the way taken away, as H.upgburst), a town building bulldozed (as H.housebulldoze), a new street from a
+-- dead end of the town with the ground aligned, a stop on a town street. MPFEVER_TOWNBURST_KINDS=<letters of u,h,r,s>: only
+-- those kinds (default "uhrs").
+-- MPFEVER_TOWNBURST_PAUSED=0: the session runs meanwhile; else (default) this game asks for the pause first (the players' own
+-- request, ui.log's speed_req) and, the bursts of both games over (townburst_done; alone: its own), for speed 1 again.
+-- Then the games run MPFEVER_TOWNBURST_SOAK seconds of game time (60) and each game logs, for every town of the towns script's
+-- state, one line "TOWNBURST town <key> ..." (the score, every penalty by its reason, every cached rating, sorted): the lines
+-- of the two games' mod.log must be the same ("TOWNBURST0 town" lines: the same before the burst). The launcher's "sync:" line
+-- is the verdict; the scenario's result line counts the builds made and refused.
+H.townburst_done = function(from, p)
+	if type(p) == "table" and p.role and p.role ~= C.ROLE then G.townBurstOther = (G.townBurstOther or 0) + 1 end
+end
+
+H.townburst = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST townburst " .. t); AUTO.results[#AUTO.results + 1] = "townburst: " .. t end
+	local CT = api.type.ComponentType
+	local n = tonumber(os.getenv("MPFEVER_TOWNBURST_N") or "") or 15
+	local gap = tonumber(os.getenv("MPFEVER_TOWNBURST_GAP") or "") or 40
+	local radius = tonumber(os.getenv("MPFEVER_TOWNBURST_RADIUS") or "") or 400
+	local soak = tonumber(os.getenv("MPFEVER_TOWNBURST_SOAK") or "") or 60
+	local paused = os.getenv("MPFEVER_TOWNBURST_PAUSED") ~= "0"
+	local together = os.getenv("MPFEVER_TOGETHER") == "1"
+	local kinds = tostring(os.getenv("MPFEVER_TOWNBURST_KINDS") or "uhrs")
+	if kinds == "" or kinds:find("[^uhrs]") then kinds = "uhrs" end
+	local function speedReq(s) pcall(function() C.appendFile(C.DIR .. BS .. "ui.log", C.line("speed_req", { speed = s })) end) end
+
+	-- every town of the towns script's state, one sorted line each
+	local function dumpTowns(prefix)
+		local ok, err = pcall(function()
+			local e = api.engine.system.gameScriptSystem.getEntityForGameScript("::/game_mechanics/towns/town.gs")
+			local c = e and e >= 0 and api.engine.getComponent(e, CT.GAME_SCRIPT)
+			local ts = c and type(c.state) == "table" and c.state.townStates
+			if type(ts) ~= "table" then log(prefix .. " none: the towns script's state has no townStates"); return end
+			local keys = {}
+			for k in pairs(ts) do keys[#keys + 1] = k end
+			table.sort(keys, function(x, y) return tostring(x) < tostring(y) end)
+			local function num(v) return type(v) == "number" and string.format("%.10g", v) or tostring(v) end
+			for _, k in ipairs(keys) do
+				local t = ts[k]
+				local parts = {}
+				local ef = type(t) == "table" and t.eventFactors
+				if type(ef) == "table" then
+					parts[#parts + 1] = "score=" .. num(ef.score)
+					local rs = {}
+					for r in pairs(type(ef.reasonToPenalty) == "table" and ef.reasonToPenalty or {}) do rs[#rs + 1] = tostring(r) end
+					table.sort(rs)
+					for _, r in ipairs(rs) do parts[#parts + 1] = "penalty." .. r .. "=" .. num(ef.reasonToPenalty[r]) end
+				end
+				local cr = type(t) == "table" and t.cachedRatings
+				if type(cr) == "table" then
+					local rk = {}
+					for r in pairs(cr) do rk[#rk + 1] = tostring(r) end
+					table.sort(rk)
+					for _, r in ipairs(rk) do
+						local v = cr[r]
+						parts[#parts + 1] = "rating." .. r .. "=" .. num(type(v) == "table" and v.value or v)
+					end
+				end
+				if type(t) == "table" and type(t.authorityScore) == "number" then parts[#parts + 1] = "authority=" .. num(t.authorityScore) end
+				log(prefix .. " " .. tostring(k) .. " " .. table.concat(parts, " "))
+			end
+			log(prefix .. " end: " .. #keys .. " town(s) at t=" .. tostring(gameTime()))
+		end)
+		if not ok then log(prefix .. " failed: " .. shortErr(err)) end
+	end
+
+	local ok, err = pcall(function()
+		-- the town streets, and the burst's town: around the town street segment of the smallest id (the same on every game)
+		local streets, templates, first = {}, {}, nil
+		for _, e in ipairs(R.allEdges()) do
+			local c = api.engine.getComponent(e, CT.BASE_EDGE)
+			local t = c and c.type == 0 and tostring(c.roadTemplate or "") or ""
+			if c and t:find("town", 1, true) and not t:find("entrance", 1, true) then
+				local a, b = nodePosition(c.node0), nodePosition(c.node1)
+				if a and b then
+					streets[#streets + 1] = { e = e, c = c, t = t, a = a, b = b, objs = #c.objects }
+					templates[t] = true
+					if not first or e < first.e then first = streets[#streets] end
+				end
+			end
+		end
+		if not first then error("no town street") end
+		local centre = first.a
+		local function near(q) return q and math.sqrt((q.x - centre.x) ^ 2 + (q.y - centre.y) ^ 2) <= radius end
+		local list = {}
+		for _, s in ipairs(streets) do if near(s.a) then list[#list + 1] = s end end
+		table.sort(list, function(x, y) return x.e < y.e end)
+		local names = {}
+		for t in pairs(templates) do names[#names + 1] = t end
+		table.sort(names)
+		local function wider(t)
+			if t:find("large", 1, true) then return nil end
+			for _, u in ipairs(names) do if u ~= t and u:find("large", 1, true) and not u:find("x_large", 1, true) then return u end end
+			return nil
+		end
+		local houses = {}
+		for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
+			local okc, c = pcall(function() return api.engine.getComponent(e, CT.CONSTRUCTION) end)
+			if okc and c and #c.townBuildings > 0 then
+				local q = nil
+				pcall(function() q = R.matPos(c.transf) end)
+				if type(q) ~= "table" or type(q.x) ~= "number" or near(q) then houses[#houses + 1] = e end
+			end
+		end
+		table.sort(houses)
+		local ends, edgeOf = deadEnds()
+		local townEnds = {}
+		for _, node in ipairs(ends) do
+			local info = edgeOf[node]
+			if info and tostring(info.c.roadTemplate or ""):find("town", 1, true) and near(nodePosition(node)) then townEnds[#townEnds + 1] = node end
+		end
+		say(C.ROLE .. ": " .. #list .. " town street segments, " .. #houses .. " town buildings and " .. #townEnds .. " dead ends within " .. radius
+			.. " m of " .. string.format("%.0f,%.0f", centre.x, centre.y) .. "; " .. n .. " builds of kinds " .. kinds .. (paused and ", in a pause" or ", the session running"))
+		AUTO.points[#AUTO.points + 1] = centre
+
+		local off = (p.offset or 0) + ((C.ROLE == "host") and 0 or 3)
+		local used = {}
+		local built, refused, skipped, tried = 0, 0, 0, 0
+		local byKind = {}
+		local finish
+
+		local function sendBuild(kind, what, P, ctx, flags, after)
+			local okc, errc = pcall(function()
+				deferredSend(G.wbp(P, ctx, false, true), function(res, success)
+					local why = ""
+					if not success then pcall(function() why = " " .. C.ser(C.marshal(res.resultProposalData.errorState.messages)):sub(1, 160) end) end
+					log("AUTOTEST townburst " .. C.ROLE .. " build " .. tried .. " (" .. kind .. ") " .. what .. ": " .. (success and "built" or ("refused" .. why))
+						.. " at t=" .. tostring(gameTime()) .. " [frame " .. G.frames .. "]")
+					if success then built = built + 1; byKind[kind] = (byKind[kind] or 0) + 1 else refused = refused + 1 end
+					G.waits[#G.waits + 1] = { at = G.frames + gap, fn = after }
+				end, P)
+				if flags then
+					G.natCtx = G.natCtx or {}
+					G.natCtx[100000 + G.autoBuildSeq] = flags
+				end
+			end)
+			if not okc then
+				log("AUTOTEST townburst command failed (" .. kind .. " " .. what .. "): " .. shortErr(errc))
+				refused = refused + 1
+				G.waits[#G.waits + 1] = { at = G.frames + 2, fn = after }
+			end
+		end
+
+		-- one build of the kind asked for; false: nothing of that kind left here
+		local makers = {}
+		makers.u = function(i, after)
+			for k = 1, #list do
+				local s = list[(off * 131 + i * 211 + k) % #list + 1]
+				local target = wider(s.t)
+				if target and s.objs == 0 and not used[s.e] and api.engine.entityExists(s.e) then
+					used[s.e] = true
+					local okp, P = pcall(function() return api.engine.util.proposal.replaceSegment(s.e, target) end)
+					if okp and P then
+						local ctx = playerContext()
+						ctx.checkTerrainAlignment = true
+						ctx.cleanupStreetGraph = true
+						ctx.gatherBuildings = true
+						sendBuild("u", "segment " .. s.e .. " -> " .. tostring(target:match("[^/]+$")), P, ctx, nil, after)
+						return true
+					end
+				end
+			end
+			return false
+		end
+		makers.h = function(i, after)
+			for k = 1, #houses do
+				local e = houses[(off * 37 + i * 53 + k) % #houses + 1]
+				if not used[e] and api.engine.entityExists(e) then
+					used[e] = true
+					local sp = api.type.SimpleProposal.new()
+					sp.constructionsToRemove = { e }
+					local ctx = api.type.Context.new()
+					ctx.checkTerrainAlignment = true
+					ctx.cleanupStreetGraph = false
+					ctx.gatherBuildings = false
+					ctx.gatherFields = true
+					ctx.player = api.engine.util.getPlayer()
+					-- (the bulldozer's flags: terrain aligned, known; as H.housebulldoze)
+					sendBuild("h", "town building " .. e, sp, ctx, 32 + 2, after)
+					return true
+				end
+			end
+			return false
+		end
+		makers.r = function(i, after)
+			for k = 1, #townEnds do
+				local node = townEnds[(off * 17 + i * 29 + k) % #townEnds + 1]
+				local info = edgeOf[node]
+				local pn, po = nodePosition(node), info and nodePosition(info.other)
+				if not used["n" .. node] and pn and po and api.engine.entityExists(node) then
+					used["n" .. node] = true
+					local dx, dy = pn.x - po.x, pn.y - po.y
+					local len = math.sqrt(dx * dx + dy * dy)
+					if len >= 1 then
+						dx, dy = dx / len, dy / len
+						local a = { x = pn.x + dx * 60, y = pn.y + dy * 60 }
+						a.z = groundZ(a.x, a.y, pn.z)
+						local tmpl = { roadTemplate = info.c.roadTemplate, roadStyle = info.c.roadStyle, roadType = info.c.roadType }
+						local okp, sp = pcall(roadProposal, node, pn, a, tmpl)
+						if okp and sp then
+							local ctx = playerContext()
+							ctx.checkTerrainAlignment = true
+							ctx.gatherBuildings = true
+							sendBuild("r", "street from dead end " .. node, sp, ctx, nil, after)
+							return true
+						end
+					end
+				end
+			end
+			return false
+		end
+		makers.s = function(i, after)
+			for k = 1, #list do
+				local s = list[(off * 71 + i * 97 + k) % #list + 1]
+				local len = math.sqrt((s.a.x - s.b.x) ^ 2 + (s.a.y - s.b.y) ^ 2)
+				if s.objs == 0 and len > 30 and not used[s.e] and api.engine.entityExists(s.e) then
+					used[s.e] = true
+					local okp, sp = pcall(stopProposal, s.e)
+					if okp and sp then
+						sendBuild("s", "stop on segment " .. s.e, sp, nil, nil, after)
+						return true
+					end
+				end
+			end
+			return false
+		end
+
+		local function nextOne()
+			if built + refused >= n or tried >= n * 3 then return finish() end
+			tried = tried + 1
+			-- (the kind of this turn, then the others in order: a town without dead ends still gets its n builds)
+			for j = 0, #kinds - 1 do
+				local k = kinds:sub((tried - 1 + j) % #kinds + 1, (tried - 1 + j) % #kinds + 1)
+				local okm, made = pcall(makers[k], tried, nextOne)
+				if not okm then log("AUTOTEST townburst kind " .. k .. " failed: " .. shortErr(made)) end
+				if okm and made then return end
+			end
+			skipped = skipped + 1
+			say(C.ROLE .. ": nothing left to build around this town after " .. (built + refused) .. " build(s)")
+			return finish()
+		end
+
+		finish = function()
+			local kk = {}
+			for k, v in pairs(byKind) do kk[#kk + 1] = k .. " " .. v end
+			table.sort(kk)
+			say(C.ROLE .. ": " .. built .. " built (" .. table.concat(kk, ", ") .. "), " .. refused .. " refused, at t=" .. tostring(gameTime()))
+			send("townburst_done", { role = C.ROLE })
+			local f0, t0 = G.frames, nil
+			-- (the other game's burst over too, or 90 s: then the session runs again, by the host's request, or this game's when alone)
+			local function run()
+				local otherDone = (not together) or (G.townBurstOther or 0) > 0
+				if not otherDone and G.frames - f0 < 5400 then G.waits[#G.waits + 1] = { at = G.frames + 10, fn = run }; return end
+				if not otherDone then say(C.ROLE .. ": the other game's burst not over after 90 s") end
+				if paused and (C.ROLE == "host" or not together) then speedReq(1) end
+				local f1 = G.frames
+				local function wait()
+					local now = gameTime()
+					t0 = t0 or now
+					-- (the soak in game time; 3 times that in frames at most: a session that does not run again ends the scenario too)
+					if now - t0 < soak * 1000 and G.frames - f1 < soak * 180 + 600 then G.waits[#G.waits + 1] = { at = G.frames + 30, fn = wait }; return end
+					if now - t0 < soak * 1000 then say(C.ROLE .. ": the session ran only " .. tostring(now - t0) .. " ms of game time after the burst") end
+					dumpTowns("TOWNBURST town")
+					G.townBurstOther = nil
+					autoFinish()
+				end
+				wait()
+			end
+			run()
+		end
+
+		dumpTowns("TOWNBURST0 town")
+		G.townBurstOther = nil
+		if paused then
+			speedReq(0)
+			local f0 = G.frames
+			local function waitPause()
+				if gameSpeed() > 0 and G.frames - f0 < 600 then G.waits[#G.waits + 1] = { at = G.frames + 5, fn = waitPause }; return end
+				if gameSpeed() > 0 then say(C.ROLE .. ": the session did not pause in 10 s, the burst is made running") end
+				log("AUTOTEST townburst " .. C.ROLE .. ": the burst starts at t=" .. tostring(gameTime()) .. ", speed " .. tostring(gameSpeed()))
+				-- (a moment for the pause to reach the other game before the first build)
+				G.waits[#G.waits + 1] = { at = G.frames + 60, fn = nextOne }
+			end
+			waitPause()
+		else
+			nextOne()
+		end
+	end)
+	if not ok then
+		log("AUTOTEST townburst failed: " .. tostring(err))
+		AUTO.results[#AUTO.results + 1] = "townburst error " .. tostring(err)
+		autoFinish()
+	end
+end
+
+-- (0.9.12, plan 1.0, cause A.1: "late build after another build", #638 nikla/BigManni, #641) Two players' builds at the same
+-- place a few steps apart (MPFEVER_SCENARIO=latebuild, best with MPFEVER_TOGETHER=1): in #638 nikla:576, stamped t=1678600,
+-- reached BigManni's game 23 steps late at x4 (t=1683200) after that game had built its own build at t=1680200 at the same
+-- place (G.lateSkip: "this game built at t=... since its t=...: not built here, the host's game is reloaded"); every later
+-- build of nikla was left out too until the reload.
+-- MPFEVER_LATEBUILD_N tries (10). At each try the host picks a junction of exactly two plain town street segments (as
+-- H.restale; another one each try) and a step T some 2 to 3 seconds ahead, and tells the client (latebuild_at): the host
+-- upgrades the first segment in a build held for T, the client the second one in a build held for T + k steps, k = 1 to 4 in
+-- turn (MPFEVER_LATEBUILD_K=<k>: always that one; 0: the same step, H.samestep's case). Both builds are prepared before the
+-- other's replay comes: each changes the junction the other was computed on.
+-- The first half of the tries at speed 1, the second half at x4 (the host's speed_req; MPFEVER_LATEBUILD_SPEED=<s>: every try
+-- at that speed, 0: the speed is left alone). For a build that really comes late as in #638, add MPFEVER_SLOWCAPTURE=<seconds>
+-- (each capture that much longer, as a big build's: the builds then reach the other game steps after their time).
+-- Each game logs "LATEBUILD try <i> ..." for its own build and, at the end, one line per junction "LATEBUILD junction <node>:
+-- <segments' templates>": the same lines in the two games' mod.log. Expected: no "LATE native build ... not built here", no
+-- reload (the launcher's "sync:" line, desyncs 0), each try's two builds built on both games or one cancelled on both
+-- ("nat_cancel samespot").
+H.latebuild_at = function(from, p)
+	if type(p) ~= "table" then return end
+	if C.ROLE == "host" then return end
+	G.lateBuildQ = G.lateBuildQ or {}
+	G.lateBuildQ[#G.lateBuildQ + 1] = p
+	if G.lateBuildRun then pcall(G.lateBuildRun) end
+end
+
+H.latebuild = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("LATEBUILD " .. t); AUTO.results[#AUTO.results + 1] = "latebuild: " .. t end
+	local CT = api.type.ComponentType
+	local n = tonumber(os.getenv("MPFEVER_LATEBUILD_N") or "") or 10
+	local fixK = tonumber(os.getenv("MPFEVER_LATEBUILD_K") or "")
+	local fixS = tonumber(os.getenv("MPFEVER_LATEBUILD_SPEED") or "")
+	local function speedReq(s) pcall(function() C.appendFile(C.DIR .. BS .. "ui.log", C.line("speed_req", { speed = s })) end) end
+	local seen = {}
+
+	local function segsOf(node)
+		local list = {}
+		pcall(function()
+			local m = api.engine.system.streetSystem.getNode2SegmentMap() or {}
+			local segs = m[node]
+			if segs then for i = 1, #segs do list[#list + 1] = segs[i] end end
+		end)
+		table.sort(list)
+		return list
+	end
+	local function otherTemplate(cur)
+		local target = nil
+		for _, e in ipairs(R.allEdges()) do
+			local c = api.engine.getComponent(e, CT.BASE_EDGE)
+			local t = c and tostring(c.roadTemplate) or ""
+			if t ~= cur and t:find("town", 1, true) and not t:find("entrance", 1, true) and (target == nil or t < target) then target = t end
+		end
+		return target
+	end
+	-- this game's build of a try: the segment of its rank at the junction, upgraded in a build held for the step given
+	local function build(try, node, at, after)
+		local segs = segsOf(node)
+		local E = segs[(C.ROLE == "host") and 1 or 2]
+		seen[#seen + 1] = node
+		if not E or not api.engine.entityExists(E) then say("try " .. try .. ": junction " .. tostring(node) .. " has no segment for the " .. C.ROLE .. " here"); return after() end
+		local cur = tostring(api.engine.getComponent(E, CT.BASE_EDGE).roadTemplate)
+		local target = otherTemplate(cur)
+		if not target then say("try " .. try .. ": no other town template"); return after() end
+		local q = nodePosition(node)
+		if q then AUTO.points[#AUTO.points + 1] = q end
+		local okb, errb = pcall(function()
+			local P = api.engine.util.proposal.replaceSegment(E, target)
+			local ctx = api.type.Context.new()
+			ctx.checkTerrainAlignment = false
+			ctx.cleanupStreetGraph = false
+			ctx.gatherBuildings = false
+			ctx.gatherFields = true
+			ctx.player = api.engine.util.getPlayer()
+			G.autoStampAt = at
+			log("LATEBUILD try " .. try .. " " .. C.ROLE .. ": segment " .. E .. " at junction " .. node .. " for t=" .. tostring(at) .. " (now " .. tostring(gameTime())
+				.. ", speed " .. tostring(gameSpeed()) .. ") [frame " .. G.frames .. "]")
+			deferredSend(G.wbp(P, ctx, false, true), function(res, success)
+				local why = ""
+				if not success and res then pcall(function() why = " " .. C.ser(C.marshal(res.resultProposalData.errorState.messages)):sub(1, 160) end) end
+				say("try " .. try .. " " .. C.ROLE .. ": segment " .. E .. " at junction " .. node .. " for t=" .. tostring(at) .. ": "
+					.. (success and "built" or ("refused" .. why)) .. " at t=" .. tostring(gameTime()))
+				G.waits[#G.waits + 1] = { at = G.frames + 150, fn = after }
+			end, P)
+			G.autoStampAt = nil
+		end)
+		G.autoStampAt = nil
+		if not okb then say("try " .. try .. " " .. C.ROLE .. ": error " .. shortErr(errb)); G.waits[#G.waits + 1] = { at = G.frames + 2, fn = after } end
+	end
+	-- the junctions built at, as this game has them now
+	local function dump()
+		table.sort(seen)
+		local last = nil
+		for _, node in ipairs(seen) do
+			if node ~= last then
+				last = node
+				local parts = {}
+				for _, s in ipairs(segsOf(node)) do
+					local okc, c = pcall(api.engine.getComponent, s, CT.BASE_EDGE)
+					parts[#parts + 1] = (okc and c) and tostring(tostring(c.roadTemplate):match("[^/]+$")) or "?"
+				end
+				table.sort(parts)
+				log("LATEBUILD junction " .. tostring(node) .. ": " .. #parts .. " segment(s) " .. table.concat(parts, ", "))
+			end
+		end
+		log("LATEBUILD junction end at t=" .. tostring(gameTime()))
+	end
+
+	local ok, err = pcall(function()
+		if C.ROLE ~= "host" then
+			-- the client: its builds at the host's tries (which may have come before this message: one game after the other)
+			local busy, over = false, false
+			local f0 = G.frames
+			local function pump()
+				if busy or over then return end
+				local q = G.lateBuildQ and table.remove(G.lateBuildQ, 1)
+				if not q then return end
+				if q.done then
+					over = true
+					G.lateBuildRun = nil
+					G.waits[#G.waits + 1] = { at = G.frames + 200, fn = function() dump(); G.lateBuildQ = nil; autoFinish() end }
+					return
+				end
+				local at = (q.at or gameTime()) + (q.k or 0) * STEP
+				-- (its step gone by already: the games ran the scenario one after the other; it needs MPFEVER_TOGETHER=1)
+				if at <= gameTime() + STEP then
+					say("try " .. tostring(q.try) .. " client: its step t=" .. tostring(at) .. " is gone by (now " .. tostring(gameTime()) .. "): not built; run with MPFEVER_TOGETHER=1")
+					return pump()
+				end
+				busy = true
+				build(q.try or 0, q.node, at, function() busy = false; pump() end)
+			end
+			G.lateBuildRun = pump
+			pump()
+			-- (no host's try in 10 minutes: the scenario ends)
+			local function guard()
+				if over then return end
+				if G.frames - f0 > 36000 then over = true; G.lateBuildRun = nil; say("client: the host's tries did not end in 10 minutes"); dump(); return autoFinish() end
+				pump()
+				G.waits[#G.waits + 1] = { at = G.frames + 60, fn = guard }
+			end
+			guard()
+			return
+		end
+		-- the host: the junctions of exactly two plain town street segments, in a fixed order
+		local nodes = {}
+		for node, segs in pairs(api.engine.system.streetSystem.getNode2SegmentMap() or {}) do
+			local list = {}
+			pcall(function() for i = 1, #segs do list[#list + 1] = segs[i] end end)
+			if #list == 2 then
+				local good = true
+				for _, e in ipairs(list) do
+					local c = api.engine.getComponent(e, CT.BASE_EDGE)
+					if not (c and c.type == 0 and #c.objects == 0 and tostring(c.roadTemplate):find("town", 1, true)) then good = false end
+				end
+				if good then nodes[#nodes + 1] = node end
+			end
+		end
+		table.sort(nodes)
+		if #nodes == 0 then error("no junction of two town streets") end
+		say("host: " .. #nodes .. " junctions of two town streets, " .. n .. " tries")
+		local usedNode = {}
+		local try = 0
+		local per = 10 * STEP
+		local function nextTry()
+			try = try + 1
+			if try > n then
+				send("latebuild_at", { done = true })
+				if fixS ~= 0 then speedReq(1) end
+				G.waits[#G.waits + 1] = { at = G.frames + 300, fn = function() dump(); autoFinish() end }
+				return
+			end
+			local want = fixS or ((try <= math.ceil(n / 2)) and 1 or 4)
+			if want > 0 and gameSpeed() ~= want and (try == 1 or try == math.ceil(n / 2) + 1 or fixS) then speedReq(want) end
+			local node = nil
+			for j = 1, #nodes do
+				local cand = nodes[(try * 37 + j * 101) % #nodes + 1]
+				if not usedNode[cand] and api.engine.entityExists(cand) and #segsOf(cand) == 2 then node = cand; break end
+			end
+			if not node then say("host: no junction left at try " .. try); try = n; return nextTry() end
+			usedNode[node] = true
+			local k = fixK or ((try - 1) % 4 + 1)
+			-- (the speed's change given 60 frames; T far enough for the message to reach the client: some 2.5 s of game time at the
+			-- speed wanted, on a multiple of 10 steps)
+			G.waits[#G.waits + 1] = { at = G.frames + 60, fn = function()
+				local ahead = math.max(1, gameSpeed()) * 2500
+				local T = (math.floor((gameTime() + ahead) / per) + 1) * per
+				send("latebuild_at", { try = try, node = node, at = T, k = k })
+				build(try, node, T, function() G.waits[#G.waits + 1] = { at = G.frames + 120, fn = nextTry } end)
+			end }
+		end
+		nextTry()
+	end)
+	if not ok then
+		log("LATEBUILD failed: " .. tostring(err))
+		AUTO.results[#AUTO.results + 1] = "latebuild error " .. tostring(err)
+		G.lateBuildRun = nil
+		autoFinish()
+	end
+end
+
 H.autotest_done = function(from, p)
 	G.autoPoints = G.autoPoints or {}
 	for _, q in ipairs(p.points or {}) do G.autoPoints[#G.autoPoints + 1] = q end
