@@ -9,6 +9,32 @@ MPFever - Changelog
     the boarding walks, its lookup now inline in the stop system) and the persons and vehicles on each road edge (a vehicle's
     edges are now added by a static function that reads its path from the vehicle itself) are kept in entity order again, as
     on the earlier builds. Every place's bytes are checked first. MPFEVER_NOSTOPORDER=1 / MPFEVER_NOROADORDER=1: each off.
+  - FIX (#635, #642, #655, #659): the game stopped in the station module editor ("GetComponentDataIndex: Assertion 'it !=
+    components.end()' failed", BaseParallelStrip, 4 reports on 0.9.11, two of them on games without any mod). A click in the
+    module window is held until its step like every tool's build; when another build went to the engine meanwhile (the
+    player's own bulldozer released just then, another player's station, signal or street), the tool's next look at its
+    station read track strips that were gone. The native module now counts the builds given to the engine while a click of
+    the module editor is held (and the one given less than a second before it): the tool then lets its station go, as it
+    does since 0.7.11 when the station itself is gone, and the chat tells the player to select the station again. The held
+    click itself is applied or left out as before. Nothing changes while nobody else builds. MPFEVER_NOMODGUARD2=1: off.
+  - FIX: A mod of the savegame that one player had turned off for themselves made that player's game load the savegame differently:
+    the games resynchronised every few minutes, the whole evening (#645, #648). MPFever now says so in the chat and loads that
+    mod again on that player's game at the next resynchronisation of the session. (MPFEVER_NOPERSONALOFF=1: told only.)
+  - FIX: The chat no longer says "the games loaded the savegame differently" when no game had measured its load: it was a false alarm
+    on games that stayed in sync (#647). (MPFEVER_LOADCHKSTRICT=1: as before.)
+  - FIX: Towns: the passengers' happiness rating in steps of 1/64 (#658, Samu and Holzi: four reloads on "script:towns" in 52
+    minutes; in the last one the only values apart were two towns' happiness, 0.9456360284 / 0.9455208505 and 0.9989526654 /
+    0.9989534327). As pollution (0.7.1), noise and traffic (0.7.5). MPFEVER_HAPPINESSQ=0: the engine's value, as before;
+    =<n>: steps of 1/n. Test: tests/test_happinessq0912.py.
+  - FIX: Drift diagnostic: every vehicle written before the reload (#657: three reloads for "vehicles" and no file told which
+    vehicle or value had parted). When a drift is kept, vdump_drift_<check % 8>.txt holds one line per vehicle (entity, name,
+    line, cargo on board, state, its whole place on its path and that text's hash); the check after the reload takes another
+    file. Reports carry it. MPFEVER_VDUMP=0: not written; MPFEVER_VDUMPMAX=<n>: at most n vehicles (4000).
+    Test: tests/test_vdump0912.py.
+  - FIX: A build refused in a pause no longer stays listed for its game time (#656: six refused tries of a mod's wall gave 40
+    to 52 "capture: build ... differs from the action(s) applied at this time" lines until the pause ended, and a later build
+    alike could have been taken for one already applied and not shipped). MPFEVER_KEEPREFUSED=1: kept, as before.
+    Test: tests/test_refusedsig0912.py.
 
 0.9.11 - 2026-12-17
 
