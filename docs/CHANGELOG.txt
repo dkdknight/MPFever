@@ -35,6 +35,21 @@ MPFever - Changelog
     to 52 "capture: build ... differs from the action(s) applied at this time" lines until the pause ended, and a later build
     alike could have been taken for one already applied and not shipped). MPFEVER_KEEPREFUSED=1: kept, as before.
     Test: tests/test_refusedsig0912.py.
+  - FIX (#633, #644): a game started with the tutorial resynchronised again and again for "script:mission" (four times in the
+    first ten minutes of #633), and a reload did not help. The tutorial's script counts its own time from each game's engine
+    speed (0.2 s a call while a game stands), which the steps' pacing sets game by game: 650.0 s on one game and 635.6 s on the
+    other after nine minutes, and its guides, waits and subsidies follow that time. Its tasks are also validated by each
+    game's own interface. The host's game now ends the tutorial for the session, as the tutorial's own abort button does, at
+    the same step on every game: contracts and industry closures come back, the tutorial's buildings can be bulldozed again,
+    and the chat says so. MPFEVER_TUTORIALKEEP=1: the tutorial is left running (the players are told, as before).
+  - FIX (#657, CF and Domenik, 111 mods): the MI2N pack's destination signs colour every vehicle about 40 times a second. A
+    vehicle has no colour a script can set, so every game skipped every one of these commands, but each was still stamped,
+    relayed, skipped and written down on every game: 146,907 commands in two hours, 125,000 lines in each game's mod.log, a
+    58 MB launcher log, "refused 249,576" in the report. The host no longer ships a mod's colour for an entity that has no
+    colour to set (one in 10 minutes of game time still goes, as the proof); a mod's command skipped on every game is said 3
+    times, then once in 500, and counted apart from the refusals ("mod commands skipped on every game" in the report's
+    header); the launcher writes a mod's first 20 actions, then one in 500. What the games apply is unchanged.
+    MPFEVER_MODNOTARGET=0: every command shipped; MPFEVER_MODSKIPLOG=1: every line and one refusal each, as before.
 
 0.9.11 - 2026-12-17
 
