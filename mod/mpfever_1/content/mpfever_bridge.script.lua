@@ -8541,6 +8541,7 @@ local function replayNativeConstruction(a)
 				for _, e in ipairs(C.errors) do if not tostring(e):find("no writable member 'params'", 1, true) then notes[#notes + 1] = e end end
 				if #notes > 0 then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: rebuild notes " .. table.concat(notes, "; ")) end
 				log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: frozen nodes of the first construction " .. tostring(C.frozenHow))
+				if C.rmOrder then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: removed in the tool's order: " .. C.rmOrder) end
 				if C.replacedCons then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: replaced as the engine replaces them: " .. C.replacedCons) end
 			end
 			if not cmd then okk, cmd = pcall(function() return api.cmd.makeWorldBuildProposalCmd(P, ctx2, false, true) end) end

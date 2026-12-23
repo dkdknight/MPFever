@@ -2046,6 +2046,35 @@ function C.setEdgeObjectParams(eo, o)
 	return (pcall(function() eo.params = p end))
 end
 
+-- (0.9.13, #658) The engine's own list of removed nodes or segments (list: its objects, or a table of them), put in the order the
+-- tool's build names them (tool: the capture's list, this game's ids). The builder's game removes them in its tool's order; a
+-- replay took the order of the engine's removal proposal (ascending ids), so the same nodes left each game in another order
+-- (report #658: 98 nodes of a station edited by its tool, 38 builds of 43 compared), and what the engine keeps by order of removal
+-- was no longer alike. nil when there is nothing to change: another set of entities, fewer than two, or the same order already.
+function C.orderAsTool(list, tool)
+	if type(tool) ~= "table" or list == nil then return nil end
+	local n = #list
+	if n < 2 or #tool ~= n then return nil end
+	local at = {}
+	for i = 1, n do
+		local e = list[i].entity
+		if type(e) ~= "number" or at[e] ~= nil then return nil end
+		at[e] = list[i]
+	end
+	local out, same = {}, true
+	for i = 1, n do
+		local t = tool[i]
+		local id = type(t) == "table" and t.entity or t
+		local x = id ~= nil and at[id] or nil
+		if x == nil then return nil end
+		at[id] = nil
+		if list[i].entity ~= id then same = false end
+		out[i] = x
+	end
+	if same then return nil end
+	return out
+end
+
 function C.rebuildNativeWithConstruction(m, conv, rm, opts)
 	opts = opts or {}
 	local st = m.proposal
@@ -2197,6 +2226,30 @@ function C.rebuildNativeWithConstruction(m, conv, rm, opts)
 			end
 		end)
 		if not ok2 then C.errors[#C.errors + 1] = "removedNodes: " .. tostring(e2):sub(1, 100) end
+		-- (0.9.13, #658) both lists in the tool's order, as the builder's game removes them (C.orderAsTool; the tool's own nodes
+		-- above are in it already). MPFEVER_RMORDER=0: the engine's order, as before
+		C.rmOrder = nil
+		if os.getenv("MPFEVER_RMORDER") ~= "0" then
+			local ok3, e3 = pcall(function()
+				local nn, ns = 0, 0
+				if not opts.toolNodes then
+					local o = C.orderAsTool(rsp.removedNodes, st.removedNodes)
+					if o then sp.removedNodes = o; nn = #o end
+				end
+				local segs = rsp.removedSegments
+				if opts.rmOnly then
+					segs = {}
+					for i = 1, #rsp.removedSegments do
+						local sg = rsp.removedSegments[i]
+						if opts.rmOnly[sg.entity] then segs[#segs + 1] = sg end
+					end
+				end
+				local o = C.orderAsTool(segs, st.removedSegments)
+				if o then sp.removedSegments = o; ns = #o end
+				if nn + ns > 0 then C.rmOrder = nn .. " node(s) and " .. ns .. " segment(s)" end
+			end)
+			if not ok3 then C.errors[#C.errors + 1] = "removal order: " .. tostring(e3):sub(1, 100) end
+		end
 		-- the stops and signals the tool removed (it re-creates them on a new segment, placed afterwards here, see
 		-- placeStopsAfter in the bridge): this game's ids, found by their rank on the removed segments. Only the tool's
 		-- list: the removal proposal's own would also remove the objects the build moves to its new segments (issue #28)
