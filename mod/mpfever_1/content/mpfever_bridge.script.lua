@@ -8853,6 +8853,13 @@ local function replayNativeStreet(a)
 		return
 	end
 	local toolNodes = nNodes ~= capNodes
+	-- (0.9.13, #658: both orders of a build that takes several nodes away, for the reports and the autotest rmorder)
+	if capNodes > 1 then
+		local tl, el = {}, {}
+		for i, nd in ipairs(m.proposal.removedNodes) do tl[i] = tostring(type(nd) == "table" and nd.entity or nd) end
+		pcall(function() for i = 1, #rm.proposal.removedNodes do el[i] = tostring(rm.proposal.removedNodes[i].entity) end end)
+		log("NATIVE REPLAY " .. tostring(a.uid) .. " native street: removal nodes tool {" .. table.concat(tl, ","):sub(1, 600) .. "} engine {" .. table.concat(el, ","):sub(1, 600) .. "}")
+	end
 	local ctx = api.type.Context.new()
 	ctx.checkTerrainAlignment = true
 	ctx.cleanupStreetGraph = false
@@ -8899,6 +8906,7 @@ local function replayNativeStreet(a)
 	end
 	if (not okk or not cmd) and eoUsed then return G.eoAsBefore(a, "native street command with its edge objects " .. shortErr(cmd)) end
 	if not okk or not cmd then failed("native street command") return end
+	if C.rmOrder then log("NATIVE REPLAY " .. tostring(a.uid) .. " native street: removed in the tool's order: " .. C.rmOrder) end
 	local edgesBefore = #R.allEdges()
 	local objsBefore = eoUsed and G.eoCount() or nil
 	toSim("replaying", { tok = a.tsTok })
@@ -15420,7 +15428,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
 	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
-	"replayfile restale roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
+	"replayfile restale rmorder roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainsoak test_save tlphase townburst townburst_done towncross " ..
 	"trackmerge trackmergeui tradetest tramstop treeerase treeprobe treeremove treescan tutorial uiedit upgburst upgowner upgrade " ..
 	"wait waypoint wintabs " ):gmatch("%S+") do G.AUTOTEST_KINDS[n] = true end
