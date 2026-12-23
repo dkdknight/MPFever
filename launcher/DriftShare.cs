@@ -39,7 +39,7 @@ namespace MPFever
             var names = new[]
             {
                 "sdump_drift_c" + check + ".txt", "drift_" + check + "_steps.txt", "drift_" + check + "_ops.txt", "ids_" + check + ".txt",
-                "vdump_drift_" + (check % 8) + ".txt", "sdump_epochs_c" + check + ".txt",
+                "vdump_drift_c" + check + ".txt", "sdump_epochs_c" + check + ".txt",
             };
             return names.Select(n => Path.Combine(dir, n)).Where(File.Exists).ToList();
         }

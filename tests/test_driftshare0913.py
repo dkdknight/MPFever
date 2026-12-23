@@ -70,6 +70,8 @@ check("switches: MPFEVER_DRIFTSHARE=0, and off with the reports' sharing (report
       and "if (!DriftShareOn() || m.Data == null" in ds and "&& DriftShareOn() &&" in cl)
 check("the host's and a player's folders told apart (the autotest runs both games in one MPFever)",
       "return games.Select(g => g.Dir).FirstOrDefault(d => d != null && Directory.Exists(d) && (asHost || d != host));" in ds)
+check("the files sent are those of the check's number: the mod's dump first, the vehicles too",
+      '"sdump_drift_c" + check + ".txt", "drift_" + check + "_steps.txt"' in ds and '"vdump_drift_c" + check + ".txt"' in ds and "check % 8" not in ds)
 check("the texts cleaned before they leave the PC, as in a report", "Redact.Copy(src, dst);" in ds)
 check("the parts' count bounded by the budget (8 MB a check)", "n > DriftShareMax / ReportPart + 1" in ds and "DriftShareMax = 8L * 1024 * 1024" in ds)
 check("a stopped session sends nothing more", "if (bytes == null || gen != sessionGen) return;" in ds)

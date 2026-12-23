@@ -263,7 +263,7 @@ function SDUMP.keepBudget(n)
 	local gone
 	list, gone = SDUMP.keepList(list, n, tonumber(os.getenv("MPFEVER_DRIFTKEEPN") or "") or 4)
 	for _, k in ipairs(gone) do
-		for _, name in ipairs({ "sdump_drift_c" .. k .. ".txt", "sdump_epochs_c" .. k .. ".txt", "ids_" .. k .. ".txt" }) do
+		for _, name in ipairs({ "sdump_drift_c" .. k .. ".txt", "sdump_epochs_c" .. k .. ".txt", "ids_" .. k .. ".txt", "vdump_drift_c" .. k .. ".txt" }) do
 			local p = C.DIR .. BS .. name
 			-- (removed; where the game's Lua has no os.remove, emptied)
 			if not (os.remove and pcall(os.remove, p) and not C.IO.open(p, "rb")) then
@@ -601,6 +601,8 @@ function SDUMP.vehicles(n)
 	end
 	if left > 0 then lines[#lines + 1] = "(" .. left .. " more vehicle(s) not written: MPFEVER_VDUMPMAX)" end
 	local name = "vdump_drift_" .. tostring(n % 8) .. ".txt"
+	-- (0.9.13) the check the host named: under its number, like its dump (check 8 was vdump_drift_0.txt next to ids_8.txt)
+	if SDUMP.driftNamed == true then name = "vdump_drift_c" .. tostring(n) .. ".txt" end
 	local f = C.IO.open(C.DIR .. BS .. name, "wb")
 	if not f then return end
 	f:write("t = " .. tostring(gameTime()) .. " check " .. tostring(n) .. " vehicles " .. #list, NL, table.concat(lines, NL), NL)
@@ -13234,13 +13236,16 @@ local function runNativeReplays()
 	G.nativeQueue = keep
 end
 
+-- (0.9.13: dkeep, the host's word on which forced check every game keeps, see SDUMP.keepDrift. First run in a game, 12-23
+-- 11:51: the message had dkeep and the games kept their own slots, the field was not carried from here to the simulation)
 H.hash = function(from, p)
 	-- (0.7.7: world, the launcher asks every game for the dump's world part at this check, see SDUMP.forceWorld)
 	local w = p.world == true or nil
+	local dk = (p.dkeep == 1 or p.dkeep == 0) and p.dkeep or nil
 	if p.paused then
-		G.pendingPaused[#G.pendingPaused + 1] = { kind = "hash", n = p.n, at = p.at, origin = "", oseq = -1, world = w }
+		G.pendingPaused[#G.pendingPaused + 1] = { kind = "hash", n = p.n, at = p.at, origin = "", oseq = -1, dkeep = dk, world = w }
 	else
-		toSim("queue", { kind = "hash", n = p.n, at = p.at, origin = "", oseq = -1, world = w })
+		toSim("queue", { kind = "hash", n = p.n, at = p.at, origin = "", oseq = -1, dkeep = dk, world = w })
 	end
 end
 
