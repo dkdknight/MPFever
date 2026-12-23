@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-0.9.12 - (in progress)
+0.9.12 - 2026-12-23
 
   - FIX (#631, game build 40464): two of the order fixes stayed off on 40464 since 0.9.11, and two different PCs then put
     vehicles in another order: the first two-PC session on 40464 stayed in sync 23 minutes, then needed 3 resynchronisations
