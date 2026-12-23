@@ -72,7 +72,7 @@ def main():
     L.execute(m_sig.group(0))
     L.execute(m_vh.group(0) + "\nVH = valueHash\n")
     # the capture's block, as a function: "kept" when it returned (not shipped), "shipped" when it went on
-    L.execute("function CAPTURE(st, compact, now)\n" + m_blk.group(0) + "\treturn 'shipped'\nend\n")
+    L.execute("SIM = SIM or {}\nfunction CAPTURE(st, compact, now)\n" + m_blk.group(0) + "\treturn 'shipped'\nend\n")
     # the call of extendedParts, with the script's name
     L.execute("function SCRIPTHASH(name, state) return tostring(VH(state, 0, " + m_call.group(1) + ")) end")
     run = L.eval("function(code) return assert(load(code))() end")

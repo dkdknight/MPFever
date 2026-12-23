@@ -127,7 +127,7 @@ function boot(cfg)
   ST = deepcopy(cfg.st or { q = {}, doneUid = {} })
   VIS = deepcopy(ST)
   SIM = {}
-  C = { ROLE = "client", DIR = "D", copy = deepcopy, makesProposal = function() return false end, appendFile = function() end,
+  C = { ROLE = "client", DIR = "D", copy = deepcopy, makesProposal = function() return false end, actionMakesProposal = function() return false end, appendFile = function() end,
     line = function() return "" end }
   O = { event = function(a, b, name, p) return { name = name, p = p } end,
     sendCommand = function(cmd, cb)

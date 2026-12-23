@@ -83,7 +83,7 @@ K = { nameSyncOn = function() return false end }
 SDUMP = {}
 R = {}
 H = {}
-C = { DIR = "D", makesProposal = function() return false end, appendFile = function() end, line = function() return "" end, buyNote = function() return "" end }
+C = { DIR = "D", makesProposal = function() return false end, actionMakesProposal = function() return false end, appendFile = function() end, line = function() return "" end, buyNote = function() return "" end }
 BS, NL = "/", "\n"
 '''
 

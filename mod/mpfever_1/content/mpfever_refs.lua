@@ -335,6 +335,35 @@ describe = function(kind, e, kept)
 end
 R.describe = describe
 
+-- (0.9.13, #646: Bryvi and zombified, 2026-12-20 20:06) What a name or a colour is put on (makeEntitySetNameCmd,
+-- makeEntitySetColorCmd: "any") went by its id alone, { k = "any", id = 85893 }. The host placed a cargo stop by a road and a
+-- mod's game script (Organic Towns) named its new station "Naabplatz" a moment later; the two games had numbered their new things
+-- differently since the first build after the load (build ids 1/492808654 against 1/4006319346), the station had another id on
+-- the other game, and the name was "DESYNC unresolved: any#85893" there: a resynchronisation for a name. Where the ids agreed by
+-- chance on something else, the name went on that. A station, a stop, a depot or a construction is now described as the lines'
+-- stops are (its construction's file and place, or the ends and side of its road segment), and found by that on every game. A
+-- line or a vehicle keeps its creation key, anything else its id. MPFEVER_NAMEREF=0: by the id alone, as before
+function R.describeAny(e)
+	if type(e) ~= "number" or e < 0 or os.getenv("MPFEVER_NAMEREF") == "0" then return nil end
+	if comp(e, "STATION_GROUP") then
+		local d = describe("sg", e)
+		if d and type(d.st) == "table" and (d.st.con or d.st.edge) then return d end
+		return nil
+	end
+	if comp(e, "STATION") then
+		local d = describe("station", e)
+		if d and (d.con or d.edge) then return d end
+		return nil
+	end
+	if comp(e, "VEHICLE_DEPOT") then
+		local d = describe("depot", e)
+		if d and d.con then return d end
+		return nil
+	end
+	if comp(e, "CONSTRUCTION") then return describeCon(e) end
+	return nil
+end
+
 -- ------------------------------------------------------------------ resolve (every game)
 
 -- Every entity with a component. forEachEntityWithComponent refuses some types ("Cannot loop over this component type":
@@ -843,7 +872,7 @@ function R.translateOut(fn, margs, rev)
 		local co = R.coIdOf and R.coIdOf(e) or nil
 		if co then return { __ref = true, k = "player", id = e, co = co } end
 		if rev[e] then return { __ref = true, key = rev[e], id = e, k = kind } end
-		local d = (kind == "player") and { k = "player", id = e } or describe(kind, e)
+		local d = (kind == "player") and { k = "player", id = e } or (kind == "any" and R.describeAny(e)) or describe(kind, e)
 		d = d or { k = kind, id = e }
 		d.__ref = true
 		return d
