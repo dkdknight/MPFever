@@ -50,6 +50,13 @@ MPFever - Changelog
     times, then once in 500, and counted apart from the refusals ("mod commands skipped on every game" in the report's
     header); the launcher writes a mod's first 20 actions, then one in 500. What the games apply is unchanged.
     MPFEVER_MODNOTARGET=0: every command shipped; MPFEVER_MODSKIPLOG=1: every line and one refusal each, as before.
+  - DIAGNOSTIC (#658): each check that follows a difference now writes one line "drift parts check <n> ..." in mod.log, on
+    every game: order-free digests of the towns' penalties, of the people's happiness, of the other ratings, of the rest of
+    the towns' state, of the persons and of the town buildings, and one short digest per town. A report now tells for every
+    drift of a session which part went apart (only the last drift's dump is kept). MPFEVER_DRIFTPARTS=0: no line.
+  - AUTOTEST: scenarios "townburst" (both games build around one town at the same game time, in a pause or running; the
+    towns' lines and the persons' destinations of both games can be compared) and "latebuild" (two builds at one junction
+    1 to 4 steps apart).
 
 0.9.11 - 2026-12-17
 
