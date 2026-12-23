@@ -129,6 +129,7 @@ namespace MPFever
             ok &= RunLoadSplit098();
             ok &= RunLoadChk0912();
             ok &= RunPersonalOff0912();
+            ok &= RunLoadUnsafe0913();
             ok &= RunModFlood0913();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
@@ -180,6 +181,47 @@ namespace MPFever
                 C(!MainForm.LoadSplitProven(new[] { "off", "off" }), "  the same text: none, as in 0.9.11");
             }
             finally { Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", before); }
+            return ok;
+        }
+
+        /// <summary>(0.9.13, #645 #648) A mod whose absence changes how the savegame loads is not personal: the host's list does not
+        /// mark it, a player's plan neither leaves it out nor adds it; a proven load split teaches the others.</summary>
+        static bool RunLoadUnsafe0913()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.13 mod that changes the load when left out (#648): " + what); ok &= c; }
+            string sw = Environment.GetEnvironmentVariable("MPFEVER_PERSONALUNSAFE");
+            var learned = new HashSet<string>(Mods.LoadUnsafeLearned, StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_PERSONALUNSAFE", null);
+                lock (Mods.LoadUnsafeLearned) Mods.LoadUnsafeLearned.Clear();
+                C(Mods.IsLoadUnsafe("grid_build_menu") && Mods.IsLoadUnsafe("GRID_BUILD_MENU"), "grid_build_menu is known (report #648)");
+                C(!Mods.IsLoadUnsafe("bobdike_achievements_unbound") && !Mods.IsLoadUnsafe("") && !Mods.IsLoadUnsafe(null), "  another personal mod is not");
+                // lukas's list as his 0.9.11 launcher sent it (report #648): the mod marked "auto"
+                string old = "grid_build_menu|Grid Build Menu - See more, scroll less|mod.io|5281ae9e8b7f|ui|auto|6428725|0.1|0";
+                C(Mods.LoadPlan(old).Contains("drop\tgrid_build_menu") || Mods.Dir("grid_build_menu") != null, "an older host that still marks it personal: left out as before on a PC without it (that host decides)");
+                // ... and as a 0.9.13 host sends it: no personal mark, so no drop line on any PC
+                string now = "grid_build_menu|Grid Build Menu - See more, scroll less|mod.io|5281ae9e8b7f|ui||6428725|0.1|0";
+                C(!Mods.LoadPlan(now).Contains("grid_build_menu"), "a 0.9.13 host's list (no personal mark): the plan does not leave it out");
+                C(Mods.RiskyPlan(now).Count == 0, "  nothing risky to tell");
+                // what a load split teaches
+                var ids = Mods.DroppedIds(new[] { "none", "\"-grid_build_menu\"", "+mine_1,-other_ui_1", "off", null, "-mpfever_1", "-bad id;x", "-other_ui_1" });
+                C(ids.Count == 2 && ids[0] == "grid_build_menu" && ids[1] == "other_ui_1", "the mods left out of the loads, once each: " + string.Join(",", ids));
+                C(Mods.DroppedIds(null).Count == 0 && Mods.DroppedIds(new[] { "+a,+b" }).Count == 0, "  added mods only: none");
+                C(Mods.LearnLoadUnsafe(ids) && Mods.IsLoadUnsafe("other_ui_1"), "a proven split: the other mod is noted");
+                C(!Mods.LearnLoadUnsafe(ids), "  told twice: nothing new");
+                bool onlyOther; lock (Mods.LoadUnsafeLearned) onlyOther = Mods.LoadUnsafeLearned.Count == 1;
+                C(onlyOther, "  a known one is not written again to the settings");
+                Environment.SetEnvironmentVariable("MPFEVER_PERSONALUNSAFE", "0");
+                C(!Mods.IsLoadUnsafe("grid_build_menu") && !Mods.IsLoadUnsafe("other_ui_1"), "MPFEVER_PERSONALUNSAFE=0: as in 0.9.12");
+            }
+            catch (Exception ex) { C(false, "exception: " + ex.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_PERSONALUNSAFE", sw);
+                lock (Mods.LoadUnsafeLearned) { Mods.LoadUnsafeLearned.Clear(); foreach (var x in learned) Mods.LoadUnsafeLearned.Add(x); }
+            }
             return ok;
         }
 

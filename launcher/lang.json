@@ -28028,6 +28028,19 @@
       "ko": "{0}: 모드 {3}의 {2} 명령 {1}개를 건너뛰었습니다(지정된 개체에 바꿀 것이 없으며, 모든 게임에서 동일)",
       "zh-CN": "{0}：已跳过模组 {3} 的 {1} 条 {2} 命令（指定实体上没有可更改的内容，各游戏相同）",
       "zh-TW": "{0}：已略過模組 {3} 的 {1} 條 {2} 命令（指定實體上沒有可變更的內容，各遊戲相同）"
+    },
+    "MPFever: the mod {0} changes how the savegame loads when one game runs without it. It now counts as a mod of the savegame: at the next session every player loads it.": {
+      "de": "MPFever: Der Mod {0} verändert das Laden des Spielstands, wenn ein Spiel ohne ihn läuft. Er zählt jetzt als Mod des Spielstands: In der nächsten Sitzung laden ihn alle Spieler.",
+      "es": "MPFever: el mod {0} cambia la carga de la partida cuando un juego funciona sin él. Ahora cuenta como un mod de la partida: en la próxima sesión todos los jugadores lo cargan.",
+      "it": "MPFever: il mod {0} cambia il caricamento della partita quando un gioco ne è privo. Ora conta come un mod della partita: alla prossima sessione tutti i giocatori lo caricano.",
+      "nl": "MPFever: de mod {0} verandert hoe de savegame laadt wanneer één spel zonder die mod draait. Hij telt nu als een mod van de savegame: bij de volgende sessie laadt elke speler hem.",
+      "pl": "MPFever: mod {0} zmienia wczytywanie zapisu, gdy jedna gra działa bez niego. Od teraz liczy się jako mod zapisu: w następnej sesji wczytują go wszyscy gracze.",
+      "pt-BR": "MPFever: o mod {0} muda o carregamento do jogo salvo quando um jogo roda sem ele. Agora ele conta como um mod do jogo salvo: na próxima sessão todos os jogadores o carregam.",
+      "ru": "MPFever: мод {0} меняет загрузку сохранения, если одна из игр запущена без него. Теперь он считается модом сохранения: в следующей сессии его загружают все игроки.",
+      "ja": "MPFever: MOD {0} は、いずれかのゲームがそれなしで動いていると、セーブデータの読み込み方を変えます。今後はセーブデータのMODとして扱われ、次のセッションでは全プレイヤーが読み込みます。",
+      "ko": "MPFever: 모드 {0}은(는) 한 게임이 이 모드 없이 실행되면 저장 게임의 로드 방식을 바꿉니다. 이제 저장 게임의 모드로 취급됩니다. 다음 세션에서는 모든 플레이어가 이 모드를 로드합니다.",
+      "zh-CN": "MPFever：当某个游戏未加载模组 {0} 时，它会改变存档的加载方式。它现在算作存档的模组：下一次会话中所有玩家都会加载它。",
+      "zh-TW": "MPFever：當某個遊戲未載入模組 {0} 時，它會改變存檔的載入方式。它現在算作存檔的模組：下一次工作階段中所有玩家都會載入它。"
     }
   }
 }

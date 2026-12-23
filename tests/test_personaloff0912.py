@@ -36,11 +36,11 @@ m = re.search(r"void OnLoadSplit\(List<string> names, Dictionary<string, Diction
 body = m.group(1) if m else ""
 check("the host: a mod left out of a game's load is seen (LoadSplitDrops) unless MPFEVER_NOPERSONALOFF=1",
       'if (LoadSplitDrops(names, mods) && Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1")' in body)
-check("  the players are told to load it again (plandropsoff)", 'HostSend(Msg.Make("plandropsoff", hostName ?? "", "{}"));' in body and "planDropsOff = true;" in body)
+check("  the players are told to load it again (plandropsoff)", 'HostSend(Msg.Make("plandropsoff", hostName ?? "", ' in body and "planDropsOff = true;" in body)
 check("  and it is said in the chat and the log", body.count("HostChat(\"info\", \"MPFever\", back);") == 1 and "Log.Warn(back);" in body)
 check("  the added mods' fallback of 0.9.8 is still there", 'HostSend(Msg.Make("planaddsoff", hostName ?? "", "{}"));' in body)
 check("a player: the message sets the flag unless MPFEVER_NOPERSONALOFF=1",
-      'if (m.Kind == "plandropsoff") { if (Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1") planDropsOff = true; return; }' in mf)
+      __import__("re").search(r'if \(m\.Kind == "plandropsoff"\)\s*\{\s*if \(Environment\.GetEnvironmentVariable\("MPFEVER_NOPERSONALOFF"\) != "1"\) planDropsOff = true;', mf) is not None)
 m = re.search(r"var plan = Mods\.LoadPlan\(lobbyMods\);(.*?)File\.WriteAllText\(Path\.Combine\(game\.Dir, \"load_mods\.txt\"\), plan\);", mf, re.S)
 seg = m.group(1) if m else ""
 check("the plan written for the load loses the drops of the mods this PC has",

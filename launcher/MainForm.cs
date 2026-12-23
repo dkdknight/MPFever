@@ -790,6 +790,8 @@ namespace MPFever
             HashSet<string> Set(string k) => new HashSet<string>((st.TryGetValue(k, out var v) ? v : "").Split(',').Select(x => x.Trim()).Where(x => x != ""), StringComparer.OrdinalIgnoreCase);
             Mods.Forced = Set("personal.forced");
             Mods.Off = Set("personal.off");
+            // ((0.9.13, #648) the mods a session proved to change a load when left out, see Mods.LoadUnsafe)
+            Mods.LoadUnsafeLearned = Set("personal.unsafe");
         }
 
         static void SavePersonalMods()
@@ -4201,7 +4203,13 @@ namespace MPFever
                     // (0.9.8, #502) the loads made other worlds: this player's own personal mods left out of the next loads (OnLoadSplit)
                     if (m.Kind == "planaddsoff") { if (Environment.GetEnvironmentVariable("MPFEVER_PLANADDSOFF") != "0") planAddsOff = true; return; }
                     // (0.9.12, #645 #648) ... and the mods of the savegame this player turned off for themselves are loaded again
-                    if (m.Kind == "plandropsoff") { if (Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1") planDropsOff = true; return; }
+                    if (m.Kind == "plandropsoff")
+                    {
+                        if (Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1") planDropsOff = true;
+                        // ((0.9.13, #648) ... and the host names the mods left out: no longer personal on this PC either)
+                        try { if (LuaLit.Parse(m.Payload) is Dictionary<object, object> pd && pd.TryGetValue("ids", out var pv) && pv is string ps) NoteLoadUnsafe(Mods.DroppedIds(new[] { ps }), false); } catch { }
+                        return;
+                    }
                     if (m.Kind == "dlcoff")
                     {
                         var dd = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
@@ -4738,12 +4746,30 @@ namespace MPFever
             if (LoadSplitDrops(names, mods) && Environment.GetEnvironmentVariable("MPFEVER_NOPERSONALOFF") != "1")
             {
                 planDropsOff = true;
-                HostSend(Msg.Make("plandropsoff", hostName ?? "", "{}"));
+                // ((0.9.13, #648) the mods left out travel with it ("-id,-id"): every PC of the session notes them, NoteLoadUnsafe)
+                var dropped = Mods.DroppedIds(mods.Values);
+                HostSend(Msg.Make("plandropsoff", hostName ?? "", "{[\"ids\"]=" + LuaLit.Quote(string.Join(",", dropped.Select(x => "-" + x))) + "}"));
+                NoteLoadUnsafe(dropped, true);
                 string back = T("MPFever : un joueur avait désactivé pour lui un mod de la partie, et son jeu chargeait la partie autrement. Ce mod sera rechargé chez lui à la prochaine resynchronisation de cette session. Pour la suite : ne désactivez pas un mod de la partie sur la page Multijoueur.",
                                 "MPFever: a player had turned a mod of the savegame off for themselves, and their game loaded the savegame differently. That mod is loaded again on their game at the next resynchronisation of this session. From now on: do not turn a mod of the savegame off on the Multiplayer page.");
                 Log.Warn(back);
                 HostChat("info", "MPFever", back);
             }
+        }
+
+        /// <summary>(0.9.13, #645 #648) A session proved that these mods, left out of one game, change how the savegame loads: kept
+        /// in the settings ("personal.unsafe"), they are no longer personal on this PC (Mods.IsLoadUnsafe): the next time this PC
+        /// hosts, every player needs them; the next time it joins, it does not add its own copy. MPFEVER_PERSONALUNSAFE=0: not
+        /// noted.</summary>
+        void NoteLoadUnsafe(List<string> ids, bool chat)
+        {
+            if (ids == null || ids.Count == 0 || Environment.GetEnvironmentVariable("MPFEVER_PERSONALUNSAFE") == "0") return;
+            bool fresh = Mods.LearnLoadUnsafe(ids);
+            if (fresh) { string all; lock (Mods.LoadUnsafeLearned) all = string.Join(",", Mods.LoadUnsafeLearned); try { SaveSetting("personal.unsafe", all); } catch { } }
+            string note = F("MPFever : le mod {0} change le chargement de la partie quand un jeu ne l'a pas. Il compte désormais comme un mod de la partie : à la prochaine session, tous les joueurs le chargent.",
+                            "MPFever: the mod {0} changes how the savegame loads when one game runs without it. It now counts as a mod of the savegame: at the next session every player loads it.", string.Join(", ", ids));
+            Log.Warn(note);
+            if (chat) HostChat("info", "MPFever", note);
         }
 
         /// <summary>(0.9.8, #502) A load plan without its "add" lines (the player's own personal mods), see OnLoadSplit.</summary>
