@@ -55,6 +55,14 @@ check("  a new session starts the count again", "driftForcedN = driftKeptResync 
 check("the mod reads dkeep where a check is taken (both places), and forgets it after",
       bridge.count("SDUMP.keepAsk = a.dkeep") == 2 and bridge.count("SDUMP.keepAsk = nil") == 2
       and "SDUMP.forceWorld = a.world == true\n\t\t\t\tSDUMP.keepAsk = a.dkeep\n\t\t\t\tsend(\"sync_hash\"" in bridge)
+hh = bridge[bridge.index("H.hash = function(from, p)"):]
+hh = hh[:hh.index("\nend\n")]
+check("  H.hash carries dkeep to the simulation, in a pause too (missed in the first game run: the slots stayed)",
+      "local dk = (p.dkeep == 1 or p.dkeep == 0) and p.dkeep or nil" in hh and hh.count("dkeep = dk, world = w }") == 2)
+check("  the vehicles' file under the check's number too, removed with its dump",
+      'if SDUMP.driftNamed == true then name = "vdump_drift_c" .. tostring(n) .. ".txt" end' in bridge
+      and '"vdump_drift_c" .. k .. ".txt" }' in bridge
+      and bridge.index("pcall(SDUMP.vehicles, SDUMP.driftN)") < bridge.index("SDUMP.driftNamed = nil"))
 check("  the host's word decides, not this game's count of the forced checks (MPFEVER_DRIFTSAME=0 or no dkeep: the count)",
       'local named = forced and type(checkN) == "number" and (SDUMP.keepAsk == 1 or SDUMP.keepAsk == 0) and os.getenv("MPFEVER_DRIFTSAME") ~= "0"' in bridge
       and "if pAfter and SDUMP.keepAsk == 0 and os.getenv(\"MPFEVER_SDUMPPERSONSAFTER\") ~= \"each\" then pAfter = false end" in bridge
