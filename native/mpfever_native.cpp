@@ -465,6 +465,51 @@ static void AppendEvent(Buf& b)
     CloseHandle(f);
 }
 
+// ---------------------------------------------------------------- (0.9.12, #635 #642 #655 #659) the module editor's held click
+// See mb_guard2.h: while a build of the module editor is held, another build given to the engine makes the tool let its station
+// go at its next read (ModuleBuilderGuard, ModuleBuilderGuard464) instead of the game stopping on a strip that is gone. The
+// module editor's Add site is known on the builds with a list of sites (not on a build found by its signatures: off there).
+// "mbstale <id>" in native_events.log: the mod's script tells the player. MPFEVER_NOMODGUARD2=1: off, as in 0.9.11.
+#include "mb_guard2.h"
+static bool Readable(const void* p, u64 n);
+static Mg2State g_mg2 = { 0, 0, 0, 0, 0 };
+static volatile long g_mg2Let = 0;
+static bool Mg2On()
+{
+    static int on = -1;
+    if (on < 0) { char v[4] = {}; on = (GetEnvironmentVariableA("MPFEVER_NOMODGUARD2", v, 3) == 1 && v[0] == '1') ? 0 : 1; }
+    return on == 1;
+}
+static bool IsModuleBuilderSite(u32 rva)
+{
+    if (UI_ADD_SITES == UI_SITES_40464) return rva == 0x73e76a;
+    if (UI_ADD_SITES == UI_SITES_40420) return rva == 0x542eba;
+    if (UI_ADD_SITES == UI_SITES_40408) return rva == 0x543b2a;
+    return false;
+}
+// a command given to the engine through CommandList::Add that is not the module editor's own held build
+static void Mg2NoteBuild(void* cmd)
+{
+    if (!Mg2On()) return;
+    u8* pay = cmd ? *(u8**)cmd : 0;
+    if (!pay || !Readable(pay, 0x9c0) || *(u8*)(pay + 0x9b8) != g_kindBuild) return;
+    Mg2Build(&g_mg2, GetTickCount64());
+}
+// (the tool's guard) true: the tool lets its station go now
+static bool Mg2LetGo()
+{
+    if (!Mg2On()) return false;
+    long id = Mg2Stale(&g_mg2);
+    if (!id) return false;
+    if (Mg2Tell(&g_mg2)) {
+        _InterlockedIncrement(&g_mg2Let);
+        Buf b; b.str("module builder: another build went to the engine while its click (held build ").dec(id).str(") waits for its step: the tool lets its station go instead of the game stopping (#635)");
+        LogLine(b);
+        Buf e; e.str("mbstale ").dec(id); AppendEvent(e);
+    }
+    return true;
+}
+
 // reads native_ctl.txt: "enable 0|1" and "release <n>" lines (the last value of each wins)
 static volatile long g_tinWant = 0, g_tinLoaded = 0;      // terrain edit sent by the mod, to be injected: id asked / id loaded
 static void TerrainLoadIn(long id);
@@ -2467,6 +2512,8 @@ static void ReleaseOne()
     if (g_heldHead == g_heldTail) return;
     Held* h = g_held[g_heldHead % 64];
     g_heldHead++;
+    // (0.9.12, #635) the module editor's own build leaves: its watch ends; any other one is a build that passes it
+    if (g_mg2.heldId == h->id) Mg2Gone(&g_mg2, h->id); else Mg2NoteBuild(h->cmd);
     alignas(16) u8 out[0x10];
     memset(out, 0, sizeof(out));
     g_addOrig(h->list, out, h->cmd, h->done, h->progress);
@@ -2500,6 +2547,7 @@ static void DropOne()
     if (g_heldHead == g_heldTail) return;
     Held* h = g_held[g_heldHead % 64];
     g_heldHead++;
+    Mg2Gone(&g_mg2, h->id);
     ((Dtor)(g_base + RVA_CMD_DTOR))(h->cmd);
     Buf b; b.str("held build ").dec(h->id).str(" dropped (made during a resynchronisation)"); LogLine(b);
 }
@@ -2680,6 +2728,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
             if (g_dropHeld) {
                 while (g_heldHead != g_heldTail && g_held[g_heldHead % 64]->id <= g_dropId) g_heldHead++;
                 g_dropHeld = 0;
+                Mg2Reset(&g_mg2);
                 if (g_released < g_dropTarget) g_released = g_dropTarget;
             }
             g_inRelease = 1;
@@ -2700,6 +2749,11 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                 memset(out, 0, 0x10);
                 g_held[g_heldTail % 64] = h;
                 g_heldTail++;
+                // (0.9.12, #635) the module editor's click is held: the other builds given to the engine from now on are watched
+                if (Mg2On() && IsModuleBuilderSite(caller)) {
+                    u8* payM = *(u8**)h->cmd;
+                    if (payM && Readable(payM, 0x9c0) && *(u8*)(payM + 0x9b8) == g_kindBuild) Mg2Held(&g_mg2, h->id, GetTickCount64());
+                }
                 // (with the tool's Context flags: the other games rebuild it with the same ones, issue #20; 8: ignoreErrors, which a
                 // signal's own window sends its changes with)
                 u32 cbits = 0;
@@ -2752,6 +2806,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                 return out;
             }
         }
+        Mg2NoteBuild(cmd);
         return g_addOrig(list, out, cmd, done, progress);
     }
     // any other command (the mod's own commands included): the moment to release what the mod asked for
@@ -2763,6 +2818,7 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
             int n = 0;
             while (g_heldHead != g_heldTail && g_held[g_heldHead % 64]->id <= g_dropId) { g_heldHead++; n++; }
             g_dropHeld = 0;
+            Mg2Reset(&g_mg2);
             // (the new game's mod continues the count of the releases asked for: those of the previous game are done)
             if (g_released < g_dropTarget) g_released = g_dropTarget;
             Buf b; b.str("held build(s) of the previous game dropped: ").dec(n); LogLine(b);
@@ -2786,6 +2842,8 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
             g_inRelease = 0;
         }
     }
+    // (0.9.12, #635) a build of a script (another player's replay, a mod's window): it passes the module editor's held click
+    Mg2NoteBuild(cmd);
     return g_addOrig(list, out, cmd, done, progress);
 }
 
@@ -5650,7 +5708,11 @@ static void ModuleBuilderGuard(SavedRegs* r)
     if (!gs || !Readable((void*)(gs + 0x18), 8)) return;
     u64 eng = *(u64*)(gs + 0x18);
     if (!eng) return;
-    if (g_mbExists(eng, id) && g_mbHas(eng, id, &g_mbConType)) return;
+    if (g_mbExists(eng, id) && g_mbHas(eng, id, &g_mbConType)) {
+        // (0.9.12, #635) it exists, but another build passed the tool's held click: let go as well (see mb_guard2.h)
+        if (Mg2LetGo()) *(i32*)(self + 0x118) = -1;
+        return;
+    }
     *(i32*)(self + 0x118) = -1;
     long n = _InterlockedIncrement(&g_mbCleared);
     if (n <= 12) {
@@ -7889,7 +7951,11 @@ static void ModuleBuilderGuard464(SavedRegs* r)
     if (!gs || !Readable((void*)(gs + 0x18), 8)) return;
     u64 eng = *(u64*)(gs + 0x18);
     if (!eng) return;
-    if (g_mbExists(eng, id) && MbHasConstruction464(eng, id)) return;
+    if (g_mbExists(eng, id) && MbHasConstruction464(eng, id)) {
+        // (0.9.12, #635) it exists, but another build passed the tool's held click: let go as well (see mb_guard2.h)
+        if (Mg2LetGo()) *(i32*)(self + 0x4b0) = -1;
+        return;
+    }
     *(i32*)(self + 0x4b0) = -1;
     long n = _InterlockedIncrement(&g_mbCleared);
     if (n <= 12) {

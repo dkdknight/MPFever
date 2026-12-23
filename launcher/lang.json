@@ -10661,6 +10661,19 @@
       "zh-CN": "%s 的建造已取消:另一位玩家在同一时刻于同一地点建造。请重新建造。",
       "zh-TW": "%s 的建造已取消:另一位玩家在同一時刻於同一地點建造。請重新建造。"
     },
+    "%s's module editor: another build arrived during the click. The station was deselected to avoid a crash: please select it again and check the module.": {
+      "de": "Moduleditor von %s: Während des Klicks kam ein anderer Bau an. Der Bahnhof wurde abgewählt, um einen Absturz zu vermeiden: Bitte erneut auswählen und das Modul prüfen.",
+      "es": "Editor de módulos de %s: llegó otra construcción durante el clic. La estación se ha deseleccionado para evitar un cierre: selecciónala de nuevo y comprueba el módulo.",
+      "it": "Editor dei moduli di %s: è arrivata un'altra costruzione durante il clic. La stazione è stata deselezionata per evitare un crash: selezionala di nuovo e controlla il modulo.",
+      "nl": "Module-editor van %s: tijdens de klik kwam een andere bouw binnen. Het station is gedeselecteerd om een crash te voorkomen: selecteer het opnieuw en controleer de module.",
+      "pl": "Edytor modułów gracza %s: podczas kliknięcia nadeszła inna budowa. Stacja została odznaczona, aby uniknąć awarii: zaznacz ją ponownie i sprawdź moduł.",
+      "pt-BR": "Editor de módulos de %s: outra construção chegou durante o clique. A estação foi desselecionada para evitar um travamento: selecione-a de novo e confira o módulo.",
+      "ru": "Редактор модулей игрока %s: во время щелчка пришла другая постройка. Станция снята с выбора, чтобы игра не вылетела: выберите её снова и проверьте модуль.",
+      "ja": "%s のモジュールエディター: クリック中に別の建設が届きました。クラッシュを防ぐため駅の選択を解除しました。もう一度選択してモジュールを確認してください。",
+      "ko": "%s의 모듈 편집기: 클릭하는 동안 다른 건설이 도착했습니다. 충돌을 막기 위해 역 선택이 해제되었습니다. 다시 선택하고 모듈을 확인해 주세요.",
+      "zh-CN": "%s 的模块编辑器:点击期间有另一项建造到达。为避免崩溃,车站已取消选择:请重新选择并检查模块。",
+      "zh-TW": "%s 的模組編輯器:點擊期間有另一項建造到達。為避免當機,車站已取消選取:請重新選取並檢查模組。"
+    },
     "%s's build reached the host's game too late and was not kept. Please make it again.": {
       "de": "Der Bau von %s kam zu spät im Spiel des Hosts an und wurde nicht behalten. Bitte erneut bauen.",
       "es": "La construcción de %s llegó demasiado tarde a la partida del anfitrión y no se ha conservado. Vuelve a hacerla.",
