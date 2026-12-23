@@ -10394,6 +10394,102 @@ G.gsVerdict = function(tag, mods, ctx, MA, idle)
 	if verdict == "send" and ctx.resync then return "resync", "the resynchronisation is under way" end
 	return verdict, why
 end
+-- (0.9.12) The game's balloons. Two of the game's own scripts decide in their INTERFACE half (guiUpdate, each game on its own)
+-- when a balloon comes, and send the event that makes it from there: the holiday balloon of the base game
+-- (fun_elements/holiday_balloon/holiday_balloon.script: "FunElements" / "spawnHolidayBalloon", only between 2026-12-17 and
+-- 2027-01-06 of the REAL calendar) and the Deluxe pack's balloon (fun_elements/balloon.script: "spawnBalloon", all year). Both
+-- wait a random time (the interface state's own math.random) that starts again at every load: 0.2 to 0.8 year after EACH
+-- load, then every 5 to 8 years. The event went to the engine of that game alone, as a command of the game's loop: each game
+-- made its balloon at its own step (the autotest of 2026-12-23 on Test Leawood: entity 318702 at step 872063 on the host, at
+-- 872067 on the client; on two PCs with other random numbers, minutes apart, or on one game only when one player owns the
+-- Deluxe pack's script state and the other's date differs). From there the games' free ids are apart and what they make next
+-- (vehicles, persons) takes other ids: "vehicles", "onboard", "script:towns" some minutes after EVERY load, reload, and again.
+-- Now such an event of this state is not left to each game: the HOST's game ships its own as an interface command (an
+-- "act_req" of ui.log, stamped and applied by every game at the same step) with the place the balloon starts from drawn here
+-- (the script takes params.position as it is; without it each state of the simulation draws the place in the callback of its
+-- create command, see DET.EVENT_SCRIPTS for what that does in a pause), and a client's game sends none. A session without a
+-- host's game (a relay server) has no balloon. During a resynchronisation none is sent. MPFEVER_FUNLOCAL=1: as before
+G.funEvent = function(tag)
+	if os.getenv("MPFEVER_FUNLOCAL") == "1" or type(tag) ~= "table" or tag.name ~= "makeScriptingSendEventCmd" then return nil end
+	local a = tag.args
+	if type(a) ~= "table" or a[2] ~= "FunElements" or type(a[3]) ~= "string" then return nil end
+	return a[3]
+end
+G.funVerdict = function(role, resync)
+	if role ~= "host" then return "drop", "the host's game sends it" end
+	if resync then return "drop", "the resynchronisation is under way" end
+	return "send", "the host's game sends it"
+end
+-- the part of the map a balloon starts from (the scripts' boxScaleFactor01: the holiday balloon stays near the middle)
+G.FUN_SCALE = { spawnHolidayBalloon = 0.42 }
+-- the game's own getRandomEdge (balloon_util.tl): a point of the map's edge the wind blows in from. box: { minX, minY, maxX,
+-- maxY }; wind: { x, y } (unit); rnd(): a draw in [0, 1). nil when the game's own would find none (no wind along that axis)
+G.funEdge = function(box, wind, scale, rnd)
+	scale = math.max(0, math.min(1, scale or 1))
+	local minX, minY, maxX, maxY = scale * box[1], scale * box[2], scale * box[3], scale * box[4]
+	local u = rnd()
+	local x, y = nil, nil
+	if rnd() < 0.5 and (math.abs(wind.y) < 0.8 or math.abs(wind.x) > 0.8) then
+		if wind.x > 0 then x, y = minX, minY + u * (maxY - minY) elseif wind.x < 0 then x, y = maxX, minY + u * (maxY - minY) end
+	else
+		if wind.y > 0 then x, y = minX + u * (maxX - minX), minY elseif wind.y < 0 then x, y = minX + u * (maxX - minX), maxY end
+	end
+	if x == nil then
+		-- (the game's own would fail there: the middle of the edge the wind comes from, or of the west edge without wind)
+		if wind.x < 0 then x, y = maxX, (minY + maxY) / 2 elseif wind.y > 0 then x, y = (minX + maxX) / 2, minY
+		elseif wind.y < 0 then x, y = (minX + maxX) / 2, maxY else x, y = minX, (minY + maxY) / 2 end
+	end
+	-- (whole decimetres: the same text and the same number on every game)
+	return { x = math.floor(x * 10 + 0.5) / 10, y = math.floor(y * 10 + 0.5) / 10, z = 200 }
+end
+-- this game's map and wind, as balloon_util.tl reads them
+G.funWorld = function()
+	local b = api.engine.terrain.getBoundingBox()
+	local box = { b.min.x, b.min.y, b.max.x, b.max.y }
+	local wind = { x = 0.5, y = 0.5 }
+	pcall(function()
+		local e = api.engine.system.emissionGridSystem.getEmissionGridEntity(false)
+		local w = api.engine.getComponent(e, api.type.ComponentType.EMISSION_GRID).wind
+		local l = math.sqrt(w.x * w.x + w.y * w.y)
+		if l > 0.01 then wind = { x = w.x / l, y = w.y / l } end
+	end)
+	return box, wind
+end
+-- the event's arguments as they are shipped (param: the script's own, a table or nil); world(): G.funWorld
+G.funArgs = function(name, param, world, rnd)
+	local out = {}
+	if type(param) == "table" then for k, v in pairs(param) do if type(k) == "string" and (type(v) == "number" or type(v) == "string" or type(v) == "boolean") then out[k] = v end end end
+	local pos = nil
+	if type(param) == "table" and type(param.position) == "table" and type(param.position.x) == "number" and type(param.position.y) == "number" then
+		pos = { x = param.position.x, y = param.position.y, z = tonumber(param.position.z) or 200 }
+	else
+		pcall(function()
+			local box, wind = world()
+			pos = G.funEdge(box, wind, G.FUN_SCALE[name], rnd)
+		end)
+	end
+	out.position = pos
+	return { n = 4, [1] = "", [2] = "FunElements", [3] = name, [4] = out }, pos
+end
+-- a "FunElements" event sent by a game script's interface half on this game (h: the hook's table; send(line): to ui.log).
+-- Returns "send" or "drop"
+G.funShip = function(h, tag, ctx, L, send, world, rnd)
+	local name = tag.args[3]
+	local verdict, why = G.funVerdict(ctx.role, ctx.resync)
+	h.fun = h.fun or { sent = 0, dropped = 0 }
+	if verdict ~= "send" then
+		h.fun.dropped = h.fun.dropped + 1
+		if h.fun.dropped <= 5 or h.fun.dropped % 50 == 0 then L("fun elements: " .. name .. " of this game's interface not sent from this game: " .. why .. " x" .. h.fun.dropped) end
+		return "drop"
+	end
+	local margs, pos = G.funArgs(name, tag.args[4], world, rnd)
+	h.seq = h.seq + 1
+	h.fun.sent = h.fun.sent + 1
+	send(C.line("act_req", { tok = h.tok, id = h.seq, fn = "makeScriptingSendEventCmd", args = margs }))
+	L("fun elements: " .. name .. " of this game's interface shipped as " .. tostring(h.tok) .. "#" .. h.seq .. " (applied by every game at the same step; "
+		.. (pos and ("from " .. tostring(pos.x) .. "," .. tostring(pos.y)) or "its place drawn by the simulation") .. ") x" .. h.fun.sent)
+	return "send"
+end
 G.installGsMods = function()
 	local h = G.gsHook()
 	if not h then return end
@@ -10444,6 +10540,13 @@ G.installGsMods = function()
 			local tag = cmd ~= nil and tags[cmd] or nil
 			local ctx = tag and h.ctx and h.ctx() or nil
 			if tag == nil or not ctx or (ctx.role ~= "host" and ctx.role ~= "client") then return origSend(cmd, cb, progress) end
+			-- (0.9.12: the game's balloons, decided by each game's interface, see G.funEvent)
+			if G.funEvent(tag) then
+				local okF, errF = pcall(G.funShip, h, tag, ctx, h.log or log, function(line) C.appendFile(C.DIR .. BS .. "ui.log", line) end, G.funWorld, math.random)
+				if okF then return end
+				;(h.log or log)("fun elements: " .. tostring(tag.args[3]) .. " could not be shipped (" .. tostring(errF):sub(1, 120) .. "): applied here only (desync risk)")
+				return origSend(cmd, cb, progress)
+			end
 			local mods = G.gsSources(getinfo, MA.isModSource)
 			if #mods == 0 then return origSend(cmd, cb, progress) end
 			local L = h.log or log
@@ -14947,7 +15050,7 @@ G.AUTOTEST_KINDS = {}
 for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_done badui bridgestopprobe broke buildlead " ..
 	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
-	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn gsburst housebulldoze iterclock " ..
+	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst housebulldoze iterclock " ..
 	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
 	"replayfile restale roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
