@@ -32,6 +32,10 @@ MPFever - Changelog
   - FIX (#646): a name or a colour given to a station, a stop, a depot or a construction went by its entity number, which is not
     the same on every game: a mod naming a new stop (Organic Towns) reloaded the games ("unresolved: any#..."). It now goes as
     the thing itself (its construction, or its road segment and side). MPFEVER_NAMEREF=0: as before.
+  - FIX (#658): a game that replays a build removed its nodes in another order than the builder's game (ascending numbers
+    instead of the tool's order: 98 nodes of a station edited with its tool, 38 builds of 43 compared in the report). What the
+    engine keeps by order of removal was then no longer alike on the two games. The replay now removes them in the tool's
+    order. MPFEVER_RMORDER=0: as before.
 
 0.9.12 - 2026-12-23
 
