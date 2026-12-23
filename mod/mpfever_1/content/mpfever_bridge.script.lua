@@ -184,6 +184,55 @@ function SDUMP.epochs(slot, n)
 	end
 end
 
+-- (0.9.13, #658) what a forced check's dump holds, in one line of mod.log: "drift parts check <n> ...", the same check on every
+-- game. The dumps of a drift are kept for the last three checks only (sdump_drift_<0..2>.txt) and the ring's slots are each
+-- game's own count: in the report of #658 (5 reloads in 52 minutes, "script:towns" first in 4) only the last drift could be
+-- read, and two ring dumps of the same game time taken at two moments of a pause (6 builds apart) read as a difference of the
+-- towns' penalties that never was. This line says for every drift of a session which part went apart: the towns' penalties
+-- (eventFactors: what the builds cost the towns), the people's happiness (cachedRatings.people_happiness: it follows the
+-- persons, not the builds), the other ratings, the rest of the towns' state, the persons and the town buildings when the dump
+-- has them; then one short digest per town for the penalties and for the happiness. Order-free sums of the lines' hashes: two
+-- games' lines are compared as they are. It reads the dump's lines only (nothing of the game). MPFEVER_DRIFTPARTS=0: no line
+function SDUMP.parts(dump)
+	local sum = { pen = 0, hap = 0, rat = 0, rest = 0, per = 0, tb = 0 }
+	local cnt = { per = 0, tb = 0 }
+	local byTown = { pen = {}, hap = {} }
+	for i = 1, #dump do
+		local l = dump[i]
+		local k, town = nil, nil
+		if l:sub(1, 6) == "towns." then
+			town = l:match("^towns%.townStates%.([^%.]+)%.")
+			if town and l:find(".eventFactors.", 1, true) then k = "pen"
+			elseif town and l:find(".cachedRatings.people_happiness", 1, true) then k = "hap"
+			elseif town and l:find(".cachedRatings.", 1, true) then k = "rat"
+			else k = "rest" end
+		elseif l:sub(1, 8) == "~person " then k = "per"
+		elseif l:sub(1, 14) == "~townbuilding " then k = "tb" end
+		if k then
+			local h = C.hashStr(0, l)
+			sum[k] = (sum[k] + h) % 4294967296
+			if cnt[k] then cnt[k] = cnt[k] + 1 end
+			if byTown[k] and town then byTown[k][town] = ((byTown[k][town] or 0) + h) % 65536 end
+		end
+	end
+	local function towns(t)
+		local ks = {}
+		for town in pairs(t) do ks[#ks + 1] = town end
+		table.sort(ks, function(a, b)
+			local x, y = tonumber(a), tonumber(b)
+			if x and y then return x < y end
+			return tostring(a) < tostring(b)
+		end)
+		local out = {}
+		for _, town in ipairs(ks) do out[#out + 1] = town .. ":" .. string.format("%04x", t[town]) end
+		return #out > 0 and table.concat(out, " ") or "-"
+	end
+	return "towns penalties " .. sum.pen .. " | happiness " .. sum.hap .. " | other ratings " .. sum.rat .. " | rest " .. sum.rest
+		.. " ; persons " .. (cnt.per > 0 and (cnt.per .. "/" .. sum.per) or "-")
+		.. " ; town buildings " .. (cnt.tb > 0 and (cnt.tb .. "/" .. sum.tb) or "-")
+		.. " ; penalties by town " .. towns(byTown.pen) .. " ; happiness by town " .. towns(byTown.hap)
+end
+
 -- (0.8.2) the dump of a drift kept apart, in three slots by turn (sdump_drift_<0..2>.txt, the check's number on its first line),
 -- and the native module's rings asked for
 SDUMP.keptN = SDUMP.keptN or 0
@@ -545,6 +594,10 @@ local function extendedParts(parts, checkN)
 			f:write("t = " .. tostring(gameTime()), NL, table.concat(dump, NL), NL)
 			f:close()
 		end)
+		-- (0.9.13, #658) which part of a forced check's dump: one line a drift, on every game (see SDUMP.parts)
+		if forced and os.getenv("MPFEVER_DRIFTPARTS") ~= "0" then
+			pcall(function() log("drift parts check " .. tostring(checkN) .. " t=" .. tostring(gameTime()) .. ": " .. SDUMP.parts(dump)) end)
+		end
 		if SDUMP.driftN then
 			pcall(SDUMP.keepDrift, SDUMP.driftN, dump)
 			pcall(SDUMP.vehicles, SDUMP.driftN)

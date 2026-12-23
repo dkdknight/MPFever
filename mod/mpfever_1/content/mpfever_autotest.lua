@@ -8947,7 +8947,10 @@ H.townburst = function(from, p)
 	local function speedReq(s) pcall(function() C.appendFile(C.DIR .. BS .. "ui.log", C.line("speed_req", { speed = s })) end) end
 
 	-- every town of the towns script's state, one sorted line each
+	-- ((0.9.13) and what was read is given back: each town's line and how many have a score under 1, for the count at the
+	-- end, see townsCount)
 	local function dumpTowns(prefix)
+		local snap = { lines = {}, low = 0, n = 0 }
 		local ok, err = pcall(function()
 			local e = api.engine.system.gameScriptSystem.getEntityForGameScript("::/game_mechanics/towns/town.gs")
 			local c = e and e >= 0 and api.engine.getComponent(e, CT.GAME_SCRIPT)
@@ -8980,8 +8983,55 @@ H.townburst = function(from, p)
 				end
 				if type(t) == "table" and type(t.authorityScore) == "number" then parts[#parts + 1] = "authority=" .. num(t.authorityScore) end
 				log(prefix .. " " .. tostring(k) .. " " .. table.concat(parts, " "))
+				snap.lines[tostring(k)] = table.concat(parts, " ")
+				snap.n = snap.n + 1
+				if type(ef) == "table" and type(ef.score) == "number" and ef.score < 1 then snap.low = snap.low + 1 end
 			end
 			log(prefix .. " end: " .. #keys .. " town(s) at t=" .. tostring(gameTime()))
+		end)
+		if not ok then log(prefix .. " failed: " .. shortErr(err)) end
+		return snap
+	end
+	local snaps = {}
+	-- (0.9.13, #658) did the burst reach the towns at all: the builds are sent as a tool's (playerInitiated, G.wbp's last
+	-- argument), the only ones the towns script counts (town_util.getProposalStats). One line, "TOWNBURST towns: ...": how many
+	-- towns have a score under 1 before, at the end of the burst and after the soak, and how many towns' lines the burst
+	-- changed. 0 changed: the burst told nothing about the towns' penalties (a save where the builds cost the towns nothing)
+	local function townsCount()
+		local a, b, c = snaps["TOWNBURST0 town"], snaps["TOWNBURST1 town"], snaps["TOWNBURST town"]
+		if not (a and c) then return end
+		local changed, changedSoak = 0, 0
+		for k, l in pairs((b or c).lines) do if a.lines[k] ~= l then changed = changed + 1 end end
+		if b then for k, l in pairs(c.lines) do if b.lines[k] ~= l then changedSoak = changedSoak + 1 end end end
+		say(C.ROLE .. ": TOWNBURST towns: " .. a.low .. " of " .. a.n .. " under a score of 1 before, " .. (b and b.low or c.low) .. " at the burst's end, "
+			.. c.low .. " after the soak; the burst changed " .. changed .. " town(s)' line, the soak " .. changedSoak
+			.. (changed == 0 and " (THE BURST DID NOT REACH THE TOWNS)" or ""))
+	end
+	-- (0.9.13, #658: the last drift of that report was not the towns' penalties but the persons: at the first destination
+	-- updates after the pause, 400 ms to 8 s of game time, two persons got the one free place of a building in another order
+	-- on each game, the people's happiness of two towns followed 30 s later) every person's destinations, one digest
+	-- ("TOWNBURST persons <n> digest <d>", the same on every game) and one sorted line a person in townburst_persons.txt of
+	-- the session's folder, to compare the two games' files. MPFEVER_TOWNBURST_PERSONS=0: not
+	local function dumpPersons(prefix)
+		if os.getenv("MPFEVER_TOWNBURST_PERSONS") == "0" then return end
+		local ok, err = pcall(function()
+			local lines, d = {}, 0
+			for _, e in ipairs(R.entitiesWith("SIM_PERSON")) do
+				local sp = api.engine.getComponent(e, CT.SIM_PERSON)
+				if sp then
+					local ds = {}
+					pcall(function() for i = 1, #sp.destinations do ds[#ds + 1] = tostring(sp.destinations[i]) end end)
+					local l = tostring(e) .. " dest " .. table.concat(ds, ",") .. " at " .. tostring(sp.targetOrAtEntity) .. " upd " .. tostring(sp.lastDestinationUpdate)
+					lines[#lines + 1] = l
+					d = (d + C.hashStr(0, l)) % 4294967296
+				end
+			end
+			table.sort(lines)
+			log(prefix .. " " .. #lines .. " digest " .. d .. " at t=" .. tostring(gameTime()))
+			pcall(function()
+				local f = C.IO.open(C.DIR .. BS .. "townburst_persons.txt", "wb")
+				if f then f:write(prefix .. " " .. #lines .. " digest " .. d .. " at t=" .. tostring(gameTime()), NL, table.concat(lines, NL), NL); f:close() end
+			end)
 		end)
 		if not ok then log(prefix .. " failed: " .. shortErr(err)) end
 	end
@@ -9169,11 +9219,16 @@ H.townburst = function(from, p)
 			say(C.ROLE .. ": " .. built .. " built (" .. table.concat(kk, ", ") .. "), " .. refused .. " refused, at t=" .. tostring(gameTime()))
 			send("townburst_done", { role = C.ROLE })
 			local f0, t0 = G.frames, nil
+			local settled = false
 			-- (the other game's burst over too, or 90 s: then the session runs again, by the host's request, or this game's when alone)
 			local function run()
 				local otherDone = (not together) or (G.townBurstOther or 0) > 0
 				if not otherDone and G.frames - f0 < 5400 then G.waits[#G.waits + 1] = { at = G.frames + 10, fn = run }; return end
 				if not otherDone then say(C.ROLE .. ": the other game's burst not over after 90 s") end
+				-- ((0.9.13) the towns at the burst's end, before the soak's recovery of the reputation: in a pause, with the
+				-- other game's builds replayed here (3 s left to its last one), the same lines on every game)
+				if not settled then settled = true; G.waits[#G.waits + 1] = { at = G.frames + 180, fn = run }; return end
+				snaps["TOWNBURST1 town"] = dumpTowns("TOWNBURST1 town")
 				if paused and (C.ROLE == "host" or not together) then speedReq(1) end
 				local f1 = G.frames
 				local function wait()
@@ -9182,7 +9237,9 @@ H.townburst = function(from, p)
 					-- (the soak in game time; 3 times that in frames at most: a session that does not run again ends the scenario too)
 					if now - t0 < soak * 1000 and G.frames - f1 < soak * 180 + 600 then G.waits[#G.waits + 1] = { at = G.frames + 30, fn = wait }; return end
 					if now - t0 < soak * 1000 then say(C.ROLE .. ": the session ran only " .. tostring(now - t0) .. " ms of game time after the burst") end
-					dumpTowns("TOWNBURST town")
+					snaps["TOWNBURST town"] = dumpTowns("TOWNBURST town")
+					townsCount()
+					dumpPersons("TOWNBURST persons")
 					G.townBurstOther = nil
 					autoFinish()
 				end
@@ -9191,7 +9248,7 @@ H.townburst = function(from, p)
 			run()
 		end
 
-		dumpTowns("TOWNBURST0 town")
+		snaps["TOWNBURST0 town"] = dumpTowns("TOWNBURST0 town")
 		G.townBurstOther = nil
 		if paused then
 			speedReq(0)
