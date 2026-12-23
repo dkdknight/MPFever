@@ -3,6 +3,11 @@ MPFever - Changelog
 
 0.9.13 - (in progress)
 
+  - FIX (#638): in a pause, a stroke of a terrain tool made while another player's build was being replayed could be taken
+    for that replay: the stroke was not sent to the other games and its figures were counted into the other player's build
+    ("TOWN STATS DIFFER ... (2 proposal(s) here)"), which reloaded every game. A player's own terrain stroke is now always
+    sent as theirs. MPFEVER_OWNSTROKE=0: as before.
+
 0.9.12 - 2026-12-23
 
   - FIX (#631, game build 40464): two of the order fixes stayed off on 40464 since 0.9.11, and two different PCs then put
