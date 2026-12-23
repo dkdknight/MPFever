@@ -71,6 +71,13 @@ MPFever - Changelog
     session must end it on every game: TUTORIAL state lines) and "modguard" (with MPFEVER_MG2TEST=1 the DLL treats a module
     editor click as held, the other game builds, the "mbstale" event must reach the bridge, the chat and the other game).
     The native test hook does nothing without MPFEVER_MG2TEST=1.
+  - FIX (#638, #641, umbrella #261; Real Track Cant and any mod whose game script builds constructions): such a build was
+    applied by every game at the same step, then shipped AGAIN by each game as a build of its own, because its signature read as
+    "a build of nothing" (the constructions of the game's own proposal form were not read). The other games got that copy 9 to
+    23 steps late: the pieces were built twice, or, when the game had built since, the copy was left out ("X's build reached the
+    host's game too late and was not kept") and the host's game was reloaded: 3 to 5 of the 5 reloads of #641 in 65 minutes, one
+    of #638. The engine's second application of a mod's build is now recognised and not shipped. MPFEVER_SIGRAW=0: as before.
+  - AUTOTEST: scenario "gscon" (a construction built as a mod's game script builds it, by one game or both at once).
 
 0.9.11 - 2026-12-17
 
