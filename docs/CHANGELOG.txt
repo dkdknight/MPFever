@@ -67,6 +67,10 @@ MPFever - Changelog
     before.
   - AUTOTEST: scenario "funspawn" (each game sends the balloon's event from the game scripts' interface state, the client a
     little later; MPFEVER_FUNSPAWN_N, _EVENT, _SOAK).
+  - AUTOTEST: scenarios "tutorial" (the host starts the game's tutorial state with the game's own new-game event, then the
+    session must end it on every game: TUTORIAL state lines) and "modguard" (with MPFEVER_MG2TEST=1 the DLL treats a module
+    editor click as held, the other game builds, the "mbstale" event must reach the bridge, the chat and the other game).
+    The native test hook does nothing without MPFEVER_MG2TEST=1.
 
 0.9.11 - 2026-12-17
 
