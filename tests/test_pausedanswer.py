@@ -49,7 +49,7 @@ end
 O = { sendCommand = function() end }
 SDUMP = {}   -- (0.7.7: the dump's flag set around the paused checks, see SDUMP.forceWorld)
 K = { nameSyncOn = function() return false end }
-C = { makesProposal = function() return false end, appendFile = function() end, line = function() return "" end, DIR = "x" }
+C = { makesProposal = function() return false end, actionMakesProposal = function() return false end, appendFile = function() end, line = function() return "" end, DIR = "x" }
 G = { frames = 1000, pendingPaused = {}, nativeQueue = {}, session = {}, resultsSeen = {},
   actTurn = function() return nil end, nstopOk = function() return false end, isWorldAct = function() return false end,
   reportResult = function() end, rebind = function() end, me = "host" }

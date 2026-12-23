@@ -129,7 +129,7 @@ check(s.index("pcall(C.removeOnce, a.args[1], stepGone)") < s.index("buildComman
 check(s.index("pcall(C.removeOnce, a.args[1], stepGone)") > s.index("local okt, unresolved = pcall(R.translateIn"), "  after the references are this game's ids")
 check("refused on every game: \" .. result.err" in s[s.index("pcall(C.removeOnce"):][:900], "  nothing left: refused (its replay count given back by the callers, as for any refused build)")
 check("pcall(C.noteGone, a.args[1], stepGone)" in s, "  what each build demolishes noted for the next ones (C.noteGone)")
-check('if C.makesProposal(a.fn) and not r.success and st.replay and st.replay.at == now and st.replay.n > 0 then' in bridge
+check('if C.actionMakesProposal(a) and not r.success and st.replay and st.replay.at == now and st.replay.n > 0 then' in bridge
       and 'if not r.success then pcall(toSim, "replay_unused", { sigs = sigsSent }) end' in bridge, "the callers give the replay count back for a refused build (simulation and pause)")
 
 print(f"\n{len(fails)} failure(s)" if fails else "\nall passed")

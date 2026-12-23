@@ -122,7 +122,7 @@ check('pcall(toSim, "replay_unused", { sigs = sigOut and { sigOut } or nil })' i
       "a native replay refused (replaySend): the signature of its \"replaying\" event goes with the refusal")
 i = bridge.find("local sigsHere = { SIM.sigListed, r.rebuiltSig }")
 check(i > 0 and "if SIM.dropReplaySigs(st, now, sg) > 0 then changed = true end" in bridge[i:i + 900]
-      and "if C.makesProposal(a.fn) and not r.success then" in bridge[i:i + 700],
+      and "if C.actionMakesProposal(a) and not r.success then" in bridge[i:i + 700],
       "the simulation's own refused action drops its signatures")
 
 print(f"\n{len(fails)} failure(s)" if fails else "\nall passed")

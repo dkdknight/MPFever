@@ -1434,6 +1434,16 @@ function C.sigRemoved(r)
 	return f:match("[^/]*$") .. "@" .. string.format("%.0f,%.0f", x, y)
 end
 
+-- (0.9.13, #646, see SIM.modEvRun) the shape of a build from its signature: nodes and segments added and removed, constructions
+-- added and removed. The engine's own additions to a script's build (node configurations, edge objects) are left out.
+function C.sigShape(sig)
+	if type(sig) ~= "string" then return nil end
+	local f = {}
+	for part in (sig:gsub("/|rm|.*$", "") .. "/"):gmatch("([^/]*)/") do f[#f + 1] = part end
+	if #f < 10 then return nil end
+	return table.concat({ f[1], f[2], f[3], f[4], f[9], f[10] }, "/")
+end
+
 -- (0.8.6, #278) whether two signatures of C.buildSig name the same build: the same counts and places, and the same
 -- constructions taken away where both know them ("?" matches any; a signature without "|rm|" part, an older one, compares
 -- by its counts as before)
@@ -1496,6 +1506,22 @@ function C.makesProposal(fn)
 		if fn:sub(1, #p) == p then return false end
 	end
 	return true
+end
+-- (0.9.13, #644) An action as a whole. A burst of a game script's commands shipped as one action ("mpfBatch", 0.8.11) counted as
+-- one build whatever it held: 48 makeCustomEntityCreateCmd of a mod (Movable Switch Blades: 936 bursts in one session) left a
+-- replay count at their game time, the player's own held build landing at that time was taken as that replay, never
+-- acknowledged, judged "built nowhere here" and the others, who had built its copy, were resynchronised. A batch now counts only
+-- when one of its commands can make a build (none can today: a build never goes in a batch, see G.gsBatchable).
+-- MPFEVER_BATCHCOUNT=1: a batch always counts, as before.
+function C.actionMakesProposal(a)
+	if type(a) ~= "table" then return false end
+	if a.fn ~= "mpfBatch" or os.getenv("MPFEVER_BATCHCOUNT") == "1" then return C.makesProposal(a.fn) end
+	local list = type(a.args) == "table" and type(a.args[1]) == "table" and a.args[1] or nil
+	if list == nil then return false end
+	for _, item in ipairs(list) do
+		if type(item) == "table" and type(item.fn) == "string" and item.fn ~= "mpfBatch" and C.makesProposal(item.fn) then return true end
+	end
+	return false
 end
 
 -- (0.7.7) The edge objects of a script's street proposal (SimpleStreetProposal.EdgeObject: a mod's game script such as Auto

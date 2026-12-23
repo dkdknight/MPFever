@@ -2542,7 +2542,7 @@ local function simApplyDue(state)
 					end
 					-- mark the replay so that onPreBuildProposal does not ship it again
 					SIM.sigListed = nil
-					if C.makesProposal(a.fn) then
+					if C.actionMakesProposal(a) then
 						st.replay = { at = now, n = ((st.replay and st.replay.at == now) and st.replay.n or 0) + 1, nt = ((st.replay and st.replay.at == now) and st.replay.nt or 0) + 1 }
 						-- (and what it builds: the engine's second application of the same build is not shipped either)
 						if a.fn == "makeWorldBuildProposalCmd" then
@@ -2559,6 +2559,15 @@ local function simApplyDue(state)
 						if okD then SIM.featDg = dg end
 					end
 					SIM.actor = (st.co and a.co) and CO.entityOf(st.co, a.co) or nil
+					-- (0.9.13, #646: an event applied here as an action: a mod's builds for it are each game's own, see SIM.modEvRun)
+					if a.fn == "makeScriptingSendEventCmd" and type(a.args) == "table" then pcall(SIM.modEvNote, now, a.args[2], a.args[3]) end
+					if a.fn == "mpfBatch" and type(a.args) == "table" and type(a.args[1]) == "table" then
+						for _, item in ipairs(a.args[1]) do
+							if type(item) == "table" and item.fn == "makeScriptingSendEventCmd" and type(item.args) == "table" then
+								pcall(SIM.modEvNote, now, item.args[2], item.args[3])
+							end
+						end
+					end
 					local okx, r = pcall(executeAction, a, api.cmd.sendCommand, false, st.bind)
 					SIM.actor = nil
 					if not okx then error(r) end
@@ -2574,14 +2583,14 @@ local function simApplyDue(state)
 						changed = true
 					end
 					-- (0.9.12, #656: refused, its signatures are no build of this time, see SIM.dropReplaySigs)
-					if C.makesProposal(a.fn) and not r.success then
+					if C.actionMakesProposal(a) and not r.success then
 						local sg = {}
 						for i = 1, 2 do if sigsHere[i] then sg[#sg + 1] = sigsHere[i] end end
 						if SIM.dropReplaySigs(st, now, sg) > 0 then changed = true end
 					end
 					-- (not replayable here: no build of it comes, the count above is taken back. Else the player's own next
 					-- build in this step was taken as this replay and never shipped)
-					if C.makesProposal(a.fn) and not r.success and st.replay and st.replay.at == now and st.replay.n > 0 then
+					if C.actionMakesProposal(a) and not r.success and st.replay and st.replay.at == now and st.replay.n > 0 then
 						st.replay.n = st.replay.n - 1
 					end
 					-- (0.6) the game options' modules hear the action and the engine's verdict, on every game at this step (nothing
@@ -3030,6 +3039,85 @@ function DET.installTownRatings()
 	log("town ratings: " .. table.concat(said, ", "))
 end
 
+-- (0.9.13, #646: Bryvi and zombified, 2026-12-20 20:43:52) A mod's tool that builds from its SIMULATION script: Network Build
+-- Tools' window sends the event "network_build_tools.apply" (insert a node in a road), shipped as an action and applied by every
+-- game at the same step; the mod's worker script then builds, on every game, from its handleEvent. Each game took that build for
+-- a build of its own player and shipped it ("native build shipped Bryvi:85", "zombified#1:1", the same 4144 and the same town
+-- statistics), and each refused the other's copy, its segment being replaced already ("unresolved edge#89345" 12 steps late on
+-- one game, "native street refused {}" on the other): "build not reproduced", a resynchronisation of two games that were alike.
+-- The builds a mod's script sends while it handles an event applied here as an action of this game time are now noted (their
+-- signature, C.buildSig of the proposal it gave) and, captured, are left to each game: "made by a mod's script ... not shipped".
+-- A build the mod makes for an engine's event (a player's build, onPostBuildProposal: Auto Signals) is shipped as before, and so
+-- is any build whose shape (C.sigShape) is not the noted one. MPFEVER_MODEVBUILD=0: every such build shipped, as before
+SIM.modEvNote = function(now, id, name)
+	local m = SIM.modEv
+	if not (m and m.at == now) then m = { at = now, set = {} }; SIM.modEv = m end
+	m.set[tostring(id) .. "|" .. tostring(name)] = true
+end
+SIM.modEvHit = function(now, id, name)
+	local m = SIM.modEv
+	return m ~= nil and m.at == now and m.set[tostring(id) .. "|" .. tostring(name)] == true
+end
+-- (a build sent from the handler: its signature kept for this game time. In this Lua state, not in the script's state: the
+-- mod's handler runs with the mod's state, and the engine applies the build, captured here, later in the same step)
+SIM.modEvBuilt = function(k, sig)
+	local now = gameTime()
+	if not (SIM.modEvSigs and SIM.modEvSigs.at == now) then SIM.modEvSigs = { at = now, list = {} } end
+	local l = SIM.modEvSigs.list
+	if #l >= 50 then return end
+	l[#l + 1] = { s = sig, k = tostring(k) }
+	log("mod event build at t=" .. tostring(now) .. ": " .. tostring(k) .. " builds " .. tostring(sig) .. " for an event every game applies: each game builds it")
+end
+-- (the handler run with the mod's build commands watched; the mod's own functions are back in place whatever happens)
+SIM.modEvRun = function(k, orig, ...)
+	local mk, sc = nil, nil
+	pcall(function() mk, sc = api.cmd.makeWorldBuildProposalCmd, api.cmd.sendCommand end)
+	local wrapped = false
+	if mk ~= nil and sc ~= nil then
+		local tags = setmetatable({}, { __mode = "k" })
+		wrapped = pcall(function()
+			api.cmd.makeWorldBuildProposalCmd = function(proposal, ...)
+				local cmd = mk(proposal, ...)
+				if cmd ~= nil then
+					local okS, sig = pcall(function() return C.buildSig(C.marshal(proposal)) end)
+					if okS and type(sig) == "string" then tags[cmd] = sig end
+				end
+				return cmd
+			end
+			api.cmd.sendCommand = function(cmd, ...)
+				local sig = cmd ~= nil and tags[cmd] or nil
+				if sig then
+					tags[cmd] = nil
+					local okB, errB = pcall(SIM.modEvBuilt, k, sig)
+					if not okB then log("mod event build not noted: " .. tostring(errB)) end
+				end
+				return sc(cmd, ...)
+			end
+		end)
+	end
+	local r = table.pack(pcall(orig, ...))
+	-- (each one put back by itself: one of the two may have been set alone)
+	if mk ~= nil and sc ~= nil then
+		pcall(function() api.cmd.makeWorldBuildProposalCmd = mk end)
+		pcall(function() api.cmd.sendCommand = sc end)
+	end
+	if not r[1] then error(r[2], 0) end
+	return table.unpack(r, 2, r.n)
+end
+-- (captureNativeBuild) whether the build captured at `now` with signature sig is one noted above: taken once
+SIM.modEvTake = function(now, sig)
+	local m = SIM.modEvSigs
+	if type(sig) ~= "string" or not (m and m.at == now) then return nil end
+	local shape = C.sigShape(sig)
+	for i, x in ipairs(m.list or {}) do
+		if x.s == sig or C.sigSame(x.s, sig) or (shape ~= nil and C.sigShape(x.s) == shape) then
+			table.remove(m.list, i)
+			return x.k
+		end
+	end
+	return nil
+end
+
 -- A build replayed here for another player is announced by the engine to every script as made by a player (the replays
 -- pass playerInitiated, as the tools do). Mods that answer a player's build with builds of their own (Auto Signals adds
 -- signals after a signal is placed) then did it on every game, and each game shipped its own: the signals were built
@@ -3053,6 +3141,12 @@ function DET.wrapModEvents()
 						if SIM.modEvTold <= 10 then log("replayed build at t=" .. tostring(now) .. " announced to " .. k .. " as not made by a player here") end
 						return orig(u, st, src, id, name, p2, ...)
 					end
+				end
+				-- (0.9.13, #646: its builds for an event every game applies at this time are each game's own, see SIM.modEvRun)
+				if SIM.modEv ~= nil and name ~= "onPostBuildProposal" and name ~= "onPreBuildProposal" and os.getenv("MPFEVER_MODEVBUILD") ~= "0"
+					and (C.ROLE == "host" or C.ROLE == "client") then
+					local okT, now = pcall(gameTime)
+					if okT and SIM.modEvHit(now, id, name) then return SIM.modEvRun(k, orig, u, st, src, id, name, param, ...) end
 				end
 				return orig(u, st, src, id, name, param, ...)
 			end
@@ -4568,6 +4662,15 @@ local function captureNativeBuild(state, param)
 	-- every game makes by itself (shipped, each game replayed the other's copy late)
 	do
 		local okg, sig = pcall(C.buildSig, compact)
+		-- (0.9.13, #646: a build a mod's simulation script made for an event applied here at this time, see SIM.modEvRun)
+		if okg and sig and SIM.modEvSigs and SIM.modEvSigs.at == now then
+			local okM, by = pcall(SIM.modEvTake, now, sig)
+			if okM and by then
+				log("build at t=" .. now .. ": made by a mod's script (" .. tostring(by) .. ") for an event every game applies at this time: each game builds it, not shipped")
+				state:set(st)
+				return
+			end
+		end
 		if okg and sig and st.replaySigs and st.replaySigs.at == now then
 			for i, s in ipairs(st.replaySigs.list or {}) do
 				-- (0.8.6, #278: and the same constructions taken away, see C.sigSame; MPFEVER_SIGRM=0 makes no "|rm|" part)
@@ -5176,6 +5279,9 @@ local function handleEvent(userParams, state, src, id, name, param)
 				if not (st.replaySigs and st.replaySigs.at == gameTime()) then st.replaySigs = { at = gameTime(), list = {} } end
 				st.replaySigs.list[#st.replaySigs.list + 1] = param.sig
 			end
+		elseif name == "mod_event" then
+			-- (0.9.13, #646: an event applied in a pause by the interface, see SIM.modEvRun)
+			if type(param) == "table" then SIM.modEvNote(gameTime(), param.id, param.name) end
 		elseif name == "replay_sig" then
 			-- (0.7.7, issue #133: a paused action's rebuilt form builds something else than was shipped, see C.rebuiltSig)
 			if type(param) == "table" and type(param.sig) == "string" then SIM.addReplaySig(st, gameTime(), param.sig) end
@@ -5555,7 +5661,7 @@ end
 -- released at once must not land at one of them (buildLeadState).
 G.leadDueList = {}
 G.leadNoteDue = function(a)
-	if type(a) ~= "table" or type(a.at) ~= "number" or a.fn == nil or not C.makesProposal(a.fn) then return end
+	if type(a) ~= "table" or type(a.at) ~= "number" or a.fn == nil or not C.actionMakesProposal(a) then return end
 	local l = G.leadDueList
 	l[#l + 1] = a.at
 	if #l > 200 then table.remove(l, 1) end
@@ -14648,7 +14754,7 @@ local function runPausedActions()
 				toSim("co_apply", a)
 			else
 				local sigsSent = {}
-				if C.makesProposal(a.fn) then
+				if C.actionMakesProposal(a) then
 					local okg, sig = pcall(C.buildSig, a.fn == "makeWorldBuildProposalCmd" and type(a.args) == "table" and a.args[1] or nil)
 					toSim("replaying", { sig = okg and sig or nil, nots = true })
 					if okg and type(sig) == "string" then sigsSent[#sigsSent + 1] = sig end
@@ -14679,6 +14785,10 @@ local function runPausedActions()
 				end
 				if G.pausedOut then G.pausedOut[tostring(a.uid)] = G.frames end
 				-- (0.7.7, issue #133: the rebuilt form's signature goes to the simulation before the command, see C.rebuiltSig)
+				-- (0.9.13, #646: a paused event, told to the simulation before its command, see SIM.modEvRun)
+				if a.fn == "makeScriptingSendEventCmd" and type(a.args) == "table" and os.getenv("MPFEVER_MODEVBUILD") ~= "0" then
+					pcall(toSim, "mod_event", { id = a.args[2], name = a.args[3] })
+				end
 				C.rebuiltSigHook = function(sig) toSim("replay_sig", { sig = sig }) end
 				C.rebuiltSigSeen = sigsSent   -- (0.9.12, #656: taken back if the action is refused, see SIM.dropReplaySigs)
 				withActor(PL(a), executeAction, a, O.sendCommand, true, G.bind, function(r)
@@ -14688,7 +14798,7 @@ local function runPausedActions()
 					-- refused or unreplayable one builds nothing, the simulation is told: else, in a pause (the same game time for
 					-- minutes), the counts added up and the player's own next build was taken as a replay and never shipped, a
 					-- station on one game only. MPFEVER_PAUSEDUNUSED=0: as before)
-					if C.makesProposal(a.fn) and os.getenv("MPFEVER_PAUSEDUNUSED") ~= "0" then
+					if C.actionMakesProposal(a) and os.getenv("MPFEVER_PAUSEDUNUSED") ~= "0" then
 						if (G.replayCounted or 0) > 0 then G.replayCounted = G.replayCounted - 1 end
 						if not r.success then pcall(toSim, "replay_unused", { sigs = sigsSent }) end
 					end
