@@ -144,6 +144,10 @@ check('os.getenv("MPFEVER_SIGRAW") ~= "0"' in src, "the switch MPFEVER_SIGRAW is
 import re
 auto = open(os.path.join(CONTENT, "mpfever_autotest.lua"), encoding="utf-8").read()
 check("H.gscon = function(from, p)" in auto, "the autotest scenario gscon exists")
+# (2026-12-23) a scenario never writes into a component's own matrix or params: C.plain alone hands back the userdata,
+# and gscon moved its SOURCE depot on one game only (conParams/constructions apart). Copies go through C.marshal.
+check(re.search(r"C\.plain\((s|tpl)\.c\.(transf|params)\)", auto) is None,
+      "no scenario edits a construction component's own transf/params (copy through C.marshal)")
 kinds = re.search(r'G\.AUTOTEST_KINDS = \{\}\nfor n in \((.*?)\):gmatch', bridge, re.S)
 check(kinds is not None and "gscon" in re.findall(r"[a-z_0-9]+", kinds.group(1)), "'gscon' loads the autotest module")
 check('tok = "gsmod-auto-" .. C.ROLE, id = 7000 + k, fn = "makeWorldBuildProposalCmd"' in auto and "sp.constructionsToAdd = { ce }" in auto,

@@ -1803,12 +1803,16 @@ H.gscon = function(from, p)
 			local sp = C.newOf("SimpleProposal")
 			local ce = C.newOf("ConstructionEntity")
 			ce.fileName = s.c.fileName
-			local params = C.plain(s.c.params)
+			local params = C.plain(C.marshal(s.c.params))
 			params.seed = 7000 + k
 			if tostring(s.c.fileName):find("farm", 1, true) then params.modules = nil end
 			ce.params = params
-			local t = C.plain(s.c.transf)
+			local t = C.plain(C.marshal(s.c.transf))
 			local far = tostring(s.c.fileName):find("farm", 1, true) and 700 or (tonumber(os.getenv("MPFEVER_GSCON_STEP") or "150") or 150)
+			-- (2026-12-23 08:12 run: C.plain alone gives back the component's own matrix (a userdata, not a table), so writing
+			-- the new place into it MOVED THE SOURCE construction in this game's state only: "place 2: 2", conParams and
+			-- constructions apart for good on both games, with or without the engine's second application. A copy through
+			-- C.marshal is this script's own, here and in farmnew / the station probes)
 			t[13], t[14] = t[13] + sign * far * k, t[14] + sign * far / 2
 			ce.transf = t
 			ce.playerEntity = api.engine.util.getPlayer()
@@ -3331,11 +3335,11 @@ H.farmnew = function(from, p)
 			local sp = C.newOf("SimpleProposal")
 			local ce = C.newOf("ConstructionEntity")
 			ce.fileName = s.c.fileName
-			local params = C.plain(s.c.params)
+			local params = C.plain(C.marshal(s.c.params))
 			params.seed = 4000 + k
 			if os.getenv("MPFEVER_FARMNEW_MODULES") == "0" then params.modules = nil end
 			ce.params = params
-			local t = C.plain(s.c.transf)
+			local t = C.plain(C.marshal(s.c.transf))
 			t[13], t[14] = t[13] + off[1], t[14] + off[2]
 			ce.transf = t
 			ce.playerEntity = api.engine.util.getPlayer()
@@ -3435,8 +3439,8 @@ H.farmdraw = function(from, p)
 	local function twin()
 		local ce = C.newOf("ConstructionEntity")
 		ce.fileName = tpl.c.fileName
-		ce.params = C.plain(tpl.c.params)
-		ce.transf = C.plain(tpl.c.transf)
+		ce.params = C.plain(C.marshal(tpl.c.params))
+		ce.transf = C.plain(C.marshal(tpl.c.transf))
 		ce.playerEntity = api.engine.util.getPlayer()
 		return ce
 	end
@@ -3467,7 +3471,7 @@ H.farmdraw = function(from, p)
 			local nogather = false
 			if keep then fresh = false end
 			local okp, err = pcall(function()
-				local t = C.plain(tpl.c.transf)
+				local t = C.plain(C.marshal(tpl.c.transf))
 				t[13] = t[13] + 1500
 				local tp = C.plain(toolParams)
 				if fresh then tp.modules = nil end
@@ -3503,12 +3507,12 @@ H.farmdraw = function(from, p)
 			local function one()
 				local ce = C.newOf("ConstructionEntity")
 				ce.fileName = tpl.c.fileName
-				local params = C.plain(tpl.c.params)
+				local params = C.plain(C.marshal(tpl.c.params))
 				params.seed = j.s
 				params.industrySize = 0
 				if j.mods == "none" then params.modules = nil end
 				ce.params = params
-				local t = C.plain(tpl.c.transf)
+				local t = C.plain(C.marshal(tpl.c.transf))
 				t[13] = t[13] + 1500
 				ce.transf = t
 				ce.playerEntity = api.engine.util.getPlayer()
