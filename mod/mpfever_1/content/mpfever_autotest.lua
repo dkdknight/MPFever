@@ -8771,6 +8771,8 @@ local function runRoadTypes(p)
 			AUTO.results[#AUTO.results + 1] = line
 			return nextOne()
 		end
+		-- (0.9.13: the old template as a Lua string before the build; the component is gone once the upgrade replaced the segment)
+		local pickTpl = tostring(pick.c.roadTemplate)
 		local a = nodePosition(pick.c.node0)
 		local okc, errc = pcall(function()
 			local ctx = playerContext()
@@ -8783,7 +8785,7 @@ local function runRoadTypes(p)
 			deferredSend(G.wbp(P, ctx, false, true), function(res, success)
 				local why = ""
 				if not success then pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end) end
-				local line = t:match("[^/]+$") .. " on " .. tostring(pick.c.roadTemplate):match("[^/]+$") .. ": " .. (success and "built" or ("refused " .. why))
+				local line = t:match("[^/]+$") .. " on " .. pickTpl:match("[^/]+$") .. ": " .. (success and "built" or ("refused " .. why))
 				log("AUTOTEST roadtypes " .. line .. " [frame " .. G.frames .. "]")
 				AUTO.results[#AUTO.results + 1] = line
 				if success then done = done + 1; AUTO.points[#AUTO.points + 1] = a end

@@ -15088,7 +15088,10 @@ local function deadEnds()
 			local ofCon = okC and type(con) == "number" and con >= 0 and os.getenv("MPFEVER_DEADENDCON") ~= "1"
 			if c and c.type == 0 and c.roadTemplate and c.roadTemplate ~= "" and not ofCon then
 				list[#list + 1] = n
-				edgeOf[n] = { e = e, other = (c.node0 == n) and c.node1 or c.node0, c = c }
+				-- (0.9.13: the three fields the scenarios read, as Lua values. The engine's own component was kept here and read many
+				-- builds later: freed memory, a two-PC townburst closed the client's game on its roadTemplate, 2026-12-24)
+				edgeOf[n] = { e = e, other = (c.node0 == n) and c.node1 or c.node0,
+					c = { roadTemplate = c.roadTemplate, roadStyle = c.roadStyle, roadType = c.roadType } }
 			end
 		end
 	end
