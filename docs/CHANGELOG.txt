@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-0.9.13 - (in progress)
+0.9.13 - 2026-12-24
 
   - FIX (#638): in a pause, a stroke of a terrain tool made while another player's build was being replayed could be taken
     for that replay: the stroke was not sent to the other games and its figures were counted into the other player's build
