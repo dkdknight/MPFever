@@ -63,6 +63,23 @@ write**, nothing else. Put it alone in `github_token.txt` next to `MPFeverServer
 its link for the player to send. Optional: `github_repo.txt` (another repository, `owner/name`), `public_url.txt` (the
 address the links start with, default `https://mpfever.knight-hd.fr`).
 
+### Other projects (0.9.14)
+
+The same service takes the reports of other projects, first **MPZoo**. A report names its project in its JSON
+(`"project":"mpzoo"`; none: MPFever). For each project other than MPFever:
+
+- the issue is opened in its repository (`dkdknight/MPZoo`; `github_repo_mpzoo.txt`: another one);
+- the zip is kept in `reports\mpzoo\` (MPFever's stay in `reports\`), 60 days as the others; the link keeps the form
+  `/r/<id>.zip`;
+- 100 reports a day of its own (the limits per address count every project together);
+- the issue's last line and the downloaded file's name carry the project's name;
+- its own key if `github_token_mpzoo.txt` exists next to the exe (or `MPFEVER_GITHUB_TOKEN_MPZOO`), else the service's
+  key: that key must then be allowed to write the issues of both repositories.
+
+A report naming a project the service does not know is refused (`400 {"error":"unknown project"}`): it would land in
+another project's issues. `GET /api/health` lists the projects (`"reports":["mpfever","mpzoo"]`): a program can check it
+before sending. `MPFEVER_REPORTPROJECTS=0`: MPFever alone.
+
 Behind Caddy, nothing to change: the reports go through the same `reverse_proxy`. Cloudflare's free plan takes uploads up to
 100 MB.
 
@@ -75,7 +92,7 @@ Behind Caddy, nothing to change: the reports go through the same `reverse_proxy`
 | `POST /api/announce` | `{name, port, version, build, mode, world, motd, players, max, password, steam, address, token}` | `{"ok":true, id, token, every}` |
 | `POST /api/announce` (v2, a player's game) | `{"kind":"game", name, port, version, build, mode, world, host, lang, state, players, max, password, joinPlaying, showAddress, steam, address, token}` | `{"ok":true, id, token, every}` |
 | `POST /api/remove` | `{id, token}` | `{"ok":true}` |
-| `POST /api/report` (0.7.9) | 4-byte length (little-endian), that much JSON `{title, body, issue?}`, then the zip | `{"ok":true, file, issue, note?}` |
+| `POST /api/report` (0.7.9) | 4-byte length (little-endian), that much JSON `{title, body, issue?, project?}` (0.9.14: `project`), then the zip | `{"ok":true, file, issue, note?}` |
 | `GET /r/<id>.zip` (0.7.9) | | the report's zip |
 | `GET /api/health` | | `{"ok":true, servers, games, "v":2}` |
 

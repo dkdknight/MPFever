@@ -205,7 +205,7 @@ namespace MPFever.ServerList
                     {
                         int n, g;
                         lock (servers) { g = servers.Values.Count(x => x.Kind == "game"); n = servers.Count - g; }
-                        Reply(s, 200, "{\"ok\":true,\"servers\":" + n + ",\"games\":" + g + ",\"v\":2}");
+                        Reply(s, 200, "{\"ok\":true,\"servers\":" + n + ",\"games\":" + g + ",\"v\":2,\"reports\":" + Reports.ProjectsJson() + "}");
                         return;
                     }
                     if (method == "POST" && path == "/api/announce") { Reply(s, 200, Announce(ip.ToString(), text)); return; }

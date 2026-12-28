@@ -3,6 +3,14 @@ MPFever - Changelog
 
 0.9.14 - (in progress)
 
+  - REPORT SERVICE (the server list's PC, not in MPFever's zip): the service that takes MPFever's problem reports now takes
+    those of other projects too, first MPZoo. A report names its project in its JSON ("project":"mpzoo"; none: MPFever, so
+    every MPFever already out works as before): its issue is opened in that project's repository (dkdknight/MPZoo), its zip
+    is kept in a folder of its own, each project has its own 100 reports a day, and the issue's last line and the
+    downloaded file carry the project's name. A project may have its own GitHub key (github_token_mpzoo.txt), else the
+    service's key is used. A report naming a project the service does not know is refused instead of landing in MPFever's
+    issues. GET /api/health lists the projects ("reports"). MPFEVER_REPORTPROJECTS=0: MPFever alone, as before.
+
 0.9.13 - 2026-12-24
 
   - FIX (#638): in a pause, a stroke of a terrain tool made while another player's build was being replayed could be taken
