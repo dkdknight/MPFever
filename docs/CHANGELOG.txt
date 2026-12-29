@@ -53,6 +53,10 @@ MPFever - Changelog
     with the step, and writes them at a kept drift to drift_<check>_src.txt, sent and reported with the other drift files;
     tools/drift_diff.py prints both games' notes around the first differing step. Once a minute at most, mod.log names the
     scripts that sent custom entity commands, and how many of each kind. MPFEVER_RINGSRC=0: nothing noted.
+  - DIAGNOSTIC (empty drift files, #697): two games' vehicles file of a kept drift had 0 bytes in the report. Both games had
+    written it; the fifth kept drift of the session then took that check out of the 4 kept ones, and where the game cannot
+    remove a file it empties it, without a word. mod.log now names each check taken out, and an emptied file says in one line
+    why it holds nothing more; a drift file that cannot be opened is named in the log too.
 
 0.9.13 - 2026-12-24
 

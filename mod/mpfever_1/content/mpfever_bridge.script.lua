@@ -261,16 +261,42 @@ function SDUMP.keepBudget(n)
 		f:close()
 	end
 	local gone
-	list, gone = SDUMP.keepList(list, n, tonumber(os.getenv("MPFEVER_DRIFTKEEPN") or "") or 4)
+	local max = tonumber(os.getenv("MPFEVER_DRIFTKEEPN") or "") or 4
+	list, gone = SDUMP.keepList(list, n, max)
 	for _, k in ipairs(gone) do
+		-- (0.9.14, #697: D10) Julian's and the server's vdump_drift_c114.txt, sdump_drift_c114.txt, sdump_epochs_c114.txt and
+		-- ids_114.txt were in the report with 0 bytes, and no line said why: both games had written them ("192 vehicle(s) written
+		-- to vdump_drift_c114.txt", 22:41), then check 221 was kept (23:06), the fifth of the session, and this budget took check
+		-- 114 out; the game's Lua has no os.remove, so its files were emptied, without a word. Now the log names each check taken
+		-- out, and a file that cannot be removed says in its one line why it holds nothing more.
+		local removed, emptied = 0, 0
 		for _, name in ipairs({ "sdump_drift_c" .. k .. ".txt", "sdump_epochs_c" .. k .. ".txt", "ids_" .. k .. ".txt", "drift_" .. k .. "_src.txt", "vdump_drift_c" .. k .. ".txt" }) do
 			local p = C.DIR .. BS .. name
-			-- (removed; where the game's Lua has no os.remove, emptied)
-			if not (os.remove and pcall(os.remove, p) and not C.IO.open(p, "rb")) then
-				local e = C.IO.open(p, "rb")
-				if e then e:close(); local w = C.IO.open(p, "wb"); if w then w:close() end end
+			local e = C.IO.open(p, "rb")
+			if e then
+				e:close()
+				-- (removed; where the game's Lua has no os.remove, emptied)
+				local there = true
+				if os.remove then
+					pcall(os.remove, p)
+					local still = C.IO.open(p, "rb")
+					if still then still:close() else there = false end
+				end
+				if there then
+					local w = C.IO.open(p, "wb")
+					if w then
+						w:write("(emptied when check " .. tostring(n) .. " was kept: check " .. tostring(k) .. " is over the budget of " .. tostring(max)
+							.. " kept checks, MPFEVER_DRIFTKEEPN; the game's Lua cannot remove a file)", NL)
+						w:close()
+					end
+					emptied = emptied + 1
+				else
+					removed = removed + 1
+				end
 			end
 		end
+		log("drift diagnostic: check " .. tostring(k) .. "'s files taken out (" .. removed .. " removed, " .. emptied .. " emptied: this Lua cannot remove a file): check "
+			.. tostring(n) .. " is kept and the budget is " .. tostring(max) .. " checks, the session's first and the last ones (MPFEVER_DRIFTKEEPN)")
 	end
 	local w = C.IO.open(path, "wb")
 	if w then w:write(table.concat(list, NL), NL); w:close() end
@@ -292,10 +318,15 @@ function SDUMP.keepDrift(n, dump)
 	SDUMP.keptN = SDUMP.keptN + 1
 	local named = SDUMP.driftNamed == true
 	if named then slot = "c" .. tostring(n) end
+	-- ((0.9.14, #697: D10) the text made before the file is opened, so that a failure leaves no empty file; a file that cannot be
+	-- opened is said)
+	local head, body = "t = " .. tostring(gameTime()) .. " check " .. tostring(n), table.concat(dump, NL)
 	local f = C.IO.open(C.DIR .. BS .. "sdump_drift_" .. tostring(slot) .. ".txt", "wb")
 	if f then
-		f:write("t = " .. tostring(gameTime()) .. " check " .. tostring(n), NL, table.concat(dump, NL), NL)
+		f:write(head, NL, body, NL)
 		f:close()
+	else
+		log("drift diagnostic: check " .. tostring(n) .. ": sdump_drift_" .. tostring(slot) .. ".txt cannot be opened, the dump is not written")
 	end
 	-- (0.8.4) the first drift since this game was loaded also kept apart, never overwritten by the three slots (in #255-#261 and the
 	-- test of 2026-11-12 the slots held checks 25, 27, 29 on one game and 25, 27, 30 on the other: the first drift was gone from
@@ -866,9 +897,15 @@ function SDUMP.vehicles(n)
 	local name = "vdump_drift_" .. tostring(n % 8) .. ".txt"
 	-- (0.9.13) the check the host named: under its number, like its dump (check 8 was vdump_drift_0.txt next to ids_8.txt)
 	if SDUMP.driftNamed == true then name = "vdump_drift_c" .. tostring(n) .. ".txt" end
+	-- ((0.9.14, #697: D10) the text made before the file is opened: a failure here leaves no file with 0 bytes; a file that
+	-- cannot be opened is said)
+	local head, body = "t = " .. tostring(gameTime()) .. " check " .. tostring(n) .. " vehicles " .. #list, table.concat(lines, NL)
 	local f = C.IO.open(C.DIR .. BS .. name, "wb")
-	if not f then return end
-	f:write("t = " .. tostring(gameTime()) .. " check " .. tostring(n) .. " vehicles " .. #list, NL, table.concat(lines, NL), NL)
+	if not f then
+		log("drift diagnostic: check " .. tostring(n) .. ": " .. name .. " cannot be opened, the " .. #list .. " vehicle(s) are not written")
+		return
+	end
+	f:write(head, NL, body, NL)
 	f:close()
 	log(string.format("drift diagnostic: check %s, %d vehicle(s) written to %s in %.3f s", tostring(n), #list, name, os.clock() - t0))
 end

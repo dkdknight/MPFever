@@ -159,7 +159,9 @@ g4 = game()
 g4.execute("os.remove = nil ENV.MPFEVER_DRIFTKEEPN = '2'")
 for n in (1, 2, 3):
     g4.execute("SDUMP.driftNamed = true SDUMP.keepDrift(%d, { 'x' })" % n)
-check("  no os.remove in the game's Lua: the file is emptied", g4.eval('FILES["d\\\\sdump_drift_c2.txt"]') == "")
+# ((0.9.14, #697: D10) emptied, with one line saying why: 0 bytes and no word left two reports unexplained, see test_driftempty0914.py)
+check("  no os.remove in the game's Lua: the file is emptied, and says why",
+      g4.eval('FILES["d\\\\sdump_drift_c2.txt"]').startswith("(emptied when check 3 was kept: check 2 is over the budget of 2 kept checks"))
 
 # --- the reports take them
 check("the reports take the files under the check's number (sdump_drift*, sdump_epochs*)",
