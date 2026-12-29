@@ -3092,7 +3092,7 @@ namespace MPFever
             hashN = 0; syncText = "—"; actsRelayed = actRefused = actFails = desyncs = 0; actModSkipped = modActs = 0;
             lock (hashes) { hashCostRecent.Clear(); hashCostOf.Clear(); }
             hashApart = false;
-            resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; planDropsOff = false; lock (partStreak) partStreak.Clear();
+            resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; planDropsOff = false; loadSplitShown = null; lock (partStreak) partStreak.Clear();
             ClearJoinPending(); riskyAnnounced = "";
             lock (reviewing) reviewing.Clear();
             reviewSend = null; reviewAccepted = null;
@@ -4723,6 +4723,8 @@ namespace MPFever
         // next loads in this session (planAddsOff, "planaddsoff" to the players): the next resynchronisation loads the same mods
         // everywhere, as far as a player's own additions go. MPFEVER_PLANADDSOFF=0: told only
         bool loadSplitTold;
+        // (0.9.14, #678) the games' measures of the load split last told in this session (LoadSplitShown), see OnLoadSplit
+        string loadSplitShown;
         volatile bool planAddsOff;
         /// <summary>(0.9.12, #645 #648) the mods of the savegame this player left out are loaded again at the next loads of this
         /// session, see OnLoadSplit.</summary>
@@ -4743,6 +4745,13 @@ namespace MPFever
         void OnLoadSplit(List<string> names, Dictionary<string, Dictionary<object, object>> got)
         {
             if (loadSplitTold) return;
+            // (0.9.14, #678) the measures last told, shown again: they are the load before's, which a game still gave at the first
+            // check after a reload (the message came back after the resynchronisation, "personal mods of this load: none", while
+            // the same check found the games identical). A new load has other measures (its first step is another). Not told
+            // again, and not counted as told: a real split of the new load still is. MPFEVER_LOADCMPOLD=1: told again, as before
+            string shown = LoadSplitShown(names, got);
+            if (LoadSplitSame(shown, loadSplitShown)) return;
+            loadSplitShown = shown;
             loadSplitTold = true;
             var mods = new Dictionary<string, string>();
             foreach (var nm in names)
@@ -4799,14 +4808,31 @@ namespace MPFever
 
         /// <summary>(0.9.12, #647) The games' "loadDigest" values prove that their loads made other worlds: every game has a measure
         /// ("step/digest", K.loadDigestAt of the bridge) and they are not all the same. "off", "absent" or "none" on any game: no
-        /// proof. MPFEVER_LOADCHKSTRICT=1: any two different texts, as before 0.9.12.</summary>
+        /// proof. MPFEVER_LOADCHKSTRICT=1: any two different texts, as before 0.9.12.
+        /// (0.9.14, #678: Erdzengel's host and marce, 2026-12-26 22:15) ... and the measures are of the same load: a measure's first
+        /// number is its load's first step. The host had loaded its savegame again through the game's own menu, with the session
+        /// open (step 105082), while marce's game went on from the session's load (step 104915): "the games loaded the savegame
+        /// differently" was told and marce's personal mods were turned off for the session, on the measures of two different
+        /// loads. Measures of different steps prove nothing: no message. MPFEVER_LOADCMPOLD=1: compared whatever their steps,
+        /// as before.</summary>
         internal static bool LoadSplitProven(IEnumerable<string> shown)
         {
             var vals = (shown ?? new string[0]).Select(v => (v ?? "").Trim().Trim('"')).ToList();
             if (vals.Distinct().Count() < 2) return false;
             if (Environment.GetEnvironmentVariable("MPFEVER_LOADCHKSTRICT") == "1") return true;
-            return vals.All(v => System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d+/\d+$"));
+            if (!vals.All(v => System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d+/\d+$"))) return false;
+            return Environment.GetEnvironmentVariable("MPFEVER_LOADCMPOLD") == "1" || vals.Select(v => v.Substring(0, v.IndexOf('/'))).Distinct().Count() == 1;
         }
+
+        /// <summary>(0.9.14, #678) Every game's "loadDigest" of a check as one text ("name=step/digest|..."), to know a load split
+        /// already told (see OnLoadSplit).</summary>
+        internal static string LoadSplitShown(IList<string> names, Dictionary<string, Dictionary<object, object>> got) =>
+            string.Join("|", (names ?? new List<string>()).Select(nm => nm + "=" + (got != null && got.TryGetValue(nm, out var g) && g != null && g.TryGetValue("loadDigest", out var ld) ? LuaLit.Show(ld).Trim('"') : "absent")));
+
+        /// <summary>(0.9.14, #678) Whether a load split's measures are the ones last told in this session: the measures of the load
+        /// before, read again. MPFEVER_LOADCMPOLD=1: never, as before.</summary>
+        internal static bool LoadSplitSame(string shown, string told) =>
+            Environment.GetEnvironmentVariable("MPFEVER_LOADCMPOLD") != "1" && !string.IsNullOrEmpty(told) && shown == told;
 
         /// <summary>(0.9.12, #645 #648) The loads' personal mods ("loadMods" of each game, LoadSplitText's) name a mod left out of
         /// a game ("-name"): see OnLoadSplit.</summary>

@@ -23,6 +23,12 @@ MPFever - Changelog
     check and every game was reloaded for nothing. The time of day is now a diagnostic measure: written to the log once, never
     a reason to reload. The sky that follows the game's time is still compared, by the calendar's own state.
     MPFEVER_TODCHECK=1: a reason to reload, as before.
+  - FIX (#678): a host who loaded its savegame again through the game's own Load menu, with the session open, made MPFever say
+    "the games loaded the savegame differently" and turn the players' personal mods off for the session: it compared the
+    host's new load with the load the other games were still running. Only the measures of the same load are compared now.
+    The same message also came back after the resynchronisation that followed, on the old measures, though the games were
+    identical: measures already told are not told again. MPFEVER_LOADCMPOLD=1: both as before. (To go back to a savegame,
+    stop the session and host the savegame again from « Multiplayer (MPFever) ».)
 
 0.9.13 - 2026-12-24
 

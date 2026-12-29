@@ -133,6 +133,7 @@ namespace MPFever
             ok &= RunModFlood0913();
             ok &= RunBuiltInCheck0914();
             ok &= RunTodCheck0914();
+            ok &= RunLoadCmp0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
         }
@@ -280,6 +281,49 @@ namespace MPFever
             Check(MainForm.DiagSignature(c1099) == MainForm.DiagSignature(c1100) && MainForm.DiagSignature(c1099) != "", "#666's two checks: the same diagnostic, logged once");
             Check(MainForm.DiagSignature(new[] { "buildIds: a=1 | b=2" }) != MainForm.DiagSignature(new[] { "buildIds: a=1 | b=3" })
                 && MainForm.DiagSignature(new[] { "buildIds: a=1 | b=2", c1099[0] }) != MainForm.DiagSignature(c1099), "  the other diagnostic parts: logged again when a value changes, as before");
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #678) "The games loaded the savegame differently" only for two measures of the same load, and not for the
+        /// measures already told: MainForm.LoadSplitProven, LoadSplitShown, LoadSplitSame.</summary>
+        static bool RunLoadCmp0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 load split (#678): " + what); ok &= cond; }
+            string strict = Environment.GetEnvironmentVariable("MPFEVER_LOADCHKSTRICT"), old = Environment.GetEnvironmentVariable("MPFEVER_LOADCMPOLD");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", null);
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", null);
+                // #678's check at 22:15:45: the host's own reload (step 105082) against the session's load on marce's game (104915)
+                var two = new[] { "105082/2169065497", "104915/1675933612" };
+                Check(!MainForm.LoadSplitProven(two), "the measures of two different loads (the host loaded again by the game's menu): no message");
+                Check(MainForm.LoadSplitProven(new[] { "274619/4086880949", "274619/4122356283" }), "  two measures of the same load that differ (#648): the message, as before");
+                Check(!MainForm.LoadSplitProven(new[] { "274619/1", "274619/2", "274620/2" }), "  three games, one of another load: no message");
+                Check(MainForm.LoadSplitProven(new[] { "\"3763/17\"", "\"3763/16\"", "\"3763/17\"" }), "  three games of the same load, one apart: the message");
+                var names = new List<string> { "Erdzengel", "marce#1" };
+                var got = new Dictionary<string, Dictionary<object, object>>
+                {
+                    ["Erdzengel"] = new Dictionary<object, object> { ["loadDigest"] = "274619/4086880949", ["loadMods"] = "none" },
+                    ["marce#1"] = new Dictionary<object, object> { ["loadDigest"] = "274619/4122356283" },
+                };
+                string shown = MainForm.LoadSplitShown(names, got);
+                Check(shown == "Erdzengel=274619/4086880949|marce#1=274619/4122356283", "the measures of a check as one text (" + shown + ")");
+                got["marce#1"] = null;
+                Check(MainForm.LoadSplitShown(names, got) == "Erdzengel=274619/4086880949|marce#1=absent", "  a game without a measure: \"absent\"");
+                Check(!MainForm.LoadSplitSame(shown, null) && !MainForm.LoadSplitSame(shown, ""), "nothing told yet in the session: told");
+                Check(MainForm.LoadSplitSame(shown, shown), "  the measures last told, shown again after a reload: not told again");
+                Check(!MainForm.LoadSplitSame("Erdzengel=274700/1|marce#1=274700/2", shown), "  the measures of a new load: told");
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", "1");
+                Check(MainForm.LoadSplitProven(two) && !MainForm.LoadSplitSame(shown, shown), "MPFEVER_LOADCMPOLD=1: two loads compared and the message repeated, as before");
+                Check(!MainForm.LoadSplitProven(new[] { "274619/4086880949", "off" }), "  a measure against \"off\": still no message (0.9.12)");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", strict);
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", old);
+            }
             return ok;
         }
 
