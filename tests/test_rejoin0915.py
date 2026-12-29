@@ -66,6 +66,11 @@ check("lock (otherWorld) otherWorld.Clear();" in mf[i:i + 200], "both lists empt
 check('"MPFEVER_REJOINREVIEW") != "0"' in mf and '"MPFEVER_HOSTRELOAD"' in mf and '"MPFEVER_REPORTPIECES") != "0"' in rep, "the three switches")
 check("foreach (var pc in Pieces(data.Length, pieces ? 65536 : data.Length)) s.Write(data, pc.Key, pc.Value);" in rep
       and "if (pieces) req.AllowWriteStreamBuffering = false;" in rep and "req.ContentLength = data.Length;" in rep, "the report goes piece by piece, its length said first")
+# (MPFEVER_TESTREJOIN: an autotest on two PCs goes through the same code as a session of the main menu; never set for a player)
+check('bool LikeMenu => menuMode || Environment.GetEnvironmentVariable("MPFEVER_TESTREJOIN") == "1";' in mf
+      and "if (LikeMenu && !menuMode)" in mf and "bool likeMenu = menuMode || (started && LikeMenu);" in mf, "without MPFEVER_TESTREJOIN=1, LikeMenu is menuMode and nothing else")
+check(mf.count("ServeJoinPending();") == 2 and "if (!(joinPending && started && !resyncing)) return;" in mf, "one way to send the game to an arrival: the menu's loop, and the test's")
+
 check("ok &= RunRejoin0915();" in st and st.count("MainForm.HostLoadedAnother(") >= 6, "the selftest runs the rules")
 
 print("\n" + ("FAILED: " + ", ".join(fails) if fails else "all good"))

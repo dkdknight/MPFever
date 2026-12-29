@@ -2244,7 +2244,7 @@ namespace MPFever
         {
             bool expected = hostLoadExpected;
             hostLoadExpected = false;
-            if (!HostLoadedAnother(true, expected, started, lobbyStarting, server != null || !menuMode, Environment.GetEnvironmentVariable("MPFEVER_HOSTRELOAD"))) return;
+            if (!HostLoadedAnother(true, expected, started, lobbyStarting, server != null || !LikeMenu, Environment.GetEnvironmentVariable("MPFEVER_HOSTRELOAD"))) return;
             var others = relay?.PeerNames() ?? new string[0];
             lock (reviewing) others = others.Where(n => !reviewing.Contains(n)).ToArray();
             if (others.Length == 0) return;
@@ -2264,11 +2264,13 @@ namespace MPFever
             foreach (var n in others) SetJoinPending(n);
         }
 
+        /// <summary>A session of the game's main menu; or, tests only (MPFEVER_TESTREJOIN=1), an autotest's treated as one.</summary>
+        bool LikeMenu => menuMode || Environment.GetEnvironmentVariable("MPFEVER_TESTREJOIN") == "1";
         static bool RejoinOn => Environment.GetEnvironmentVariable("MPFEVER_REJOINREVIEW") != "0";
         readonly HashSet<string> uncomparedTold = new HashSet<string>();
         void NoticeUncompared(string name)
         {
-            if (!RejoinOn || !menuMode) return;
+            if (!RejoinOn || !LikeMenu) return;
             bool known, rev, told;
             lock (players) known = players.Contains(name);
             lock (reviewing) rev = reviewing.Contains(name);
@@ -2556,15 +2558,19 @@ namespace MPFever
                         lastMenuReq = req[0];
                         if (!first) OnMenuRequest(req[1], req[2], req[3], req.Length > 4 ? req[4] : "");
                     }
-                    if (joinPending && started && !resyncing)
-                    {
-                        ClearJoinPending();
-                        resyncing = true;
-                        new Thread(() => Resync(T("nouveau joueur", "new player"))) { IsBackground = true, Name = "Resync" }.Start();
-                    }
+                    ServeJoinPending();
                 }
                 catch (Exception e) { Log.W("menu: " + e.Message); }
             }
+        }
+
+        /// <summary>A player waits for the host's game: a resynchronisation brings it to everybody.</summary>
+        void ServeJoinPending()
+        {
+            if (!(joinPending && started && !resyncing)) return;
+            ClearJoinPending();
+            resyncing = true;
+            new Thread(() => Resync(T("nouveau joueur", "new player"))) { IsBackground = true, Name = "Resync" }.Start();
         }
 
         void OnMenuRequest(string cmd, string arg, string name, string option = "")
@@ -4043,7 +4049,8 @@ namespace MPFever
                 relay.DropOlder(p);
                 // (0.7.0) a game already running (no lobby: a player's game started, a dedicated server): the player sees its mods and
                 // DLCs on its page first, gets what it lacks, and says when it joins (joinready); only then does it get the game
-                bool review = menuMode && !lobbyOpen && JoinReviewOn;
+                bool likeMenu = menuMode || (started && LikeMenu);
+                bool review = likeMenu && !lobbyOpen && JoinReviewOn;
                 relay.Send(p, Msg.Make("welcome", hostName, "{[\"you\"]=" + LuaLit.Quote(p.Name) + ",[\"role\"]=\"client\",[\"v\"]=" + LuaLit.Quote(Version) + ",[\"run\"]=" + LuaLit.Quote(myRun) + ",[\"opts\"]=" + LuaLit.Quote(Options.SessionPayload()) + ",[\"mods\"]=" + LuaLit.Quote(lobbyMods) + ",[\"dlcs\"]=" + LuaLit.Quote(SessionDlcs()) + ",[\"gbuild\"]=" + LuaLit.Quote(Reporter.BuildTag(gameDir))
                     + ",[\"rtok\"]=" + LuaLit.Quote(p.Link?.Token ?? "") + (hostSteamId != null ? ",[\"sid\"]=" + LuaLit.Quote(hostSteamId) : "") + (review ? ",[\"review\"]=true" : "") + "}"));
                 Msg[] history; lock (chatLog) history = chatLog.ToArray();
@@ -4053,7 +4060,7 @@ namespace MPFever
                 // started from the main menu: the new player receives the host's game (every game reloads it); in the lobby, it
                 // waits there for the host to start the game
                 // (during a resynchronisation, a player back after a cut says what it already has: resync_have)
-                if (menuMode)
+                if (likeMenu)
                 {
                     if (lobbyOpen) BroadcastLobby();
                     else if (review)
@@ -4302,6 +4309,8 @@ namespace MPFever
                 client.ResumeRefused += () =>
                 {
                     if (menuMode) { menuPhase = "connected"; menuText = T("Reconnecté. L'hôte renvoie sa partie...", "Reconnected. The host sends its game again..."); MenuStatus(); return; }
+                    // (tests only, MPFEVER_TESTREJOIN=1: goes on as a player of the main menu does, for the two PCs' test of a return)
+                    if (LikeMenu) return;
                     // (outside the main menu nobody sends this game the host's: it stops rather than play on a world of its own)
                     clientCancelled = true;
                     game.ToGame(Msg.Make("session", "MPFever", "{[\"started\"]=false,[\"speed\"]=0}"));
@@ -4627,6 +4636,9 @@ namespace MPFever
         void StartLocalTest()
         {
             StartHost("Host", true);
+            // (tests only, see LikeMenu: the main menu's loop, which sends the game to an arrival, does not run here)
+            if (LikeMenu && !menuMode)
+                new Thread(() => { while (true) { Thread.Sleep(300); try { ServeJoinPending(); } catch (Exception e) { Log.W("test join: " + e.Message); } } }) { IsBackground = true, Name = "Test joins" }.Start();
             // (tests of a host's migration: the players are launchers of their own, MPFever.exe --autoclient)
             if (Environment.GetEnvironmentVariable("MPFEVER_NOLOCALCLIENT") == "1") return;
             Log.W(T("Lancement du second jeu dans 20 s...", "Starting the second game in 20 s..."));

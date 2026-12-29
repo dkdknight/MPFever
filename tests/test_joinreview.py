@@ -131,7 +131,7 @@ def launcher():
           'Mods.SaveDlcs(lobbyMods, lobbyModsKnown) ?? Mods.InstalledDlcs()' in form and 'MPFEVER_SAVEDLCS' in form and "lobbyModsKnown = File.Exists(f);" in form)
     check("told in the lobby, the welcomes and the players' check", form.count('[\\"dlcs\\"]=" + LuaLit.Quote(SessionDlcs())') == 3 and "Mods.DlcWarning(who, SessionDlcs(), theirs)" in form)
     # 2. the join review, host side
-    check("host: a game running asks the review in its welcome", "bool review = menuMode && !lobbyOpen && JoinReviewOn;" in form and '(review ? ",[\\"review\\"]=true" : "")' in form)
+    check("host: a game running asks the review in its welcome", "bool review = likeMenu && !lobbyOpen && JoinReviewOn;" in form and '(review ? ",[\\"review\\"]=true" : "")' in form)
     check("host: the player waits in the review, no game sent", re.search(r"else if \(review\)\s*\{\s*lock \(reviewing\) reviewing\.Add\(p\.Name\);", form) is not None)
     check("host: joinready sends it the game", re.search(r'case "joinready":.*?reviewing\.Remove\(from\.Name\).*?SetJoinPending\(from\.Name\);', form, re.S) is not None)
     check("host: a resynchronisation meanwhile skips it", "all = all.Where(n => !reviewing.Contains(n)).ToArray();" in form)

@@ -41,6 +41,8 @@ MPFever - Changelog
     overwritten each time, as before.
   - FIX: a large problem report (30 MB) could fail with a slow upload, 120 seconds being all it had. It is sent in small
     pieces, each with its own 120 seconds. MPFEVER_REPORTPIECES=0: as before.
+  - Tests: MPFEVER_TESTREJOIN=1 makes an autotest on two PCs treat an arrival, a player back after a cut and a host that
+    loads another savegame as a session of the main menu does (never set for a game).
 
 0.9.14 - 2026-12-29
 
