@@ -36,6 +36,11 @@ MPFever - Changelog
   - FIX (#688, Linux): « Report a problem » left the name of the Linux home folder in the logs (the game under Wine or Proton
     writes "Z:/home/<name>/.local/share/Steam/..."): the cleaning only knew the Windows account's name. Whatever follows a
     folder "home" at the root of a path is now replaced by "user", like the Windows account's name.
+  - DIAGNOSTIC (tool): tools/drift_diff.py, given a session folder of 0.9.13, took the other games' files that folder keeps
+    (players_drift/<player>/c<check>/) for the session's own and compared them with themselves: "alike in every step" for
+    a check whose operations differ (#687, check 1321, step 78517). players_drift is no longer walked into from above, and
+    one game's files against themselves are refused. Every "alike" the tool answered on a 0.9.13 session folder is to be
+    run again.
 
 0.9.13 - 2026-12-24
 
