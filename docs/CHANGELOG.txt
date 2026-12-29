@@ -74,6 +74,9 @@ MPFever - Changelog
   - DIAGNOSTIC (what an entity is): the file that names the entities of a drift (ids_<check>.txt, 4000 lines) was filled by
     a mod's own entities, and the animal or the person one game alone had was not in it. 1500 lines are now kept for the
     entities of the game's own systems. MPFEVER_IDSSYS=0: as before.
+  - DIAGNOSTIC (terrain): the sum of the ground each game writes in its log after a terrain stroke was read a moment later,
+    with the next strokes of a drag already in it: two games' sums proved nothing. The line now says how many strokes came
+    in between; the sums are to be compared only when both games say none.
 
 0.9.13 - 2026-12-24
 

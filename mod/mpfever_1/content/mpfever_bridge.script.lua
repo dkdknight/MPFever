@@ -11713,6 +11713,20 @@ G.terrainSum = function(x0, y0, w, h)
 	end
 	return string.format("%.3f over %d points", sum, n)
 end
+-- (0.9.14: D4) THE SUM SAYS WHEN IT IS NOT THE STROKE'S. Each game reads this sum a moment after a stroke (60 frames after
+-- shipping it where it was made, 30 after its replay elsewhere): in a drag the next strokes were in the ground by then, not
+-- the same number of them on each game, and two sums that differed, or that were alike, proved nothing. Reading it at the
+-- stroke's own step could not be proven without a game (which state of the world this read sees at that moment is not known
+-- from here), and removing it would lose the single stroke, where it is right. So each game counts the strokes it shipped or
+-- replayed, and the line says how many came before the read: two games' sums of a stroke are to be compared only when both
+-- lines say none. A count and a few words in the log: nothing else changes.
+G.terrainStrokes = 0
+G.terrainSumNote = function(d, n0)
+	local later = G.terrainStrokes - n0
+	return tostring(G.terrainSum(d.x0, d.y0, d.w, d.h)) .. (later > 0
+		and (" (NOT this stroke's ground alone: " .. later .. " later terrain stroke(s) shipped or replayed here before this read, not to be compared)")
+		or " (no other terrain stroke shipped or replayed here before this read)")
+end
 local function pollNativeEvents()
 	refreshPendingMarks()
 	-- (0.9.14, #694: a resynchronisation wanted for a town tool of the sandbox mode, asked again until it starts, see G.sbTownTick)
@@ -13114,8 +13128,11 @@ local function sendTerrainCarrier(busy)
 		pcall(function() h1 = api.engine.terrain.getBaseHeightAt(api.type.Vec2f.new(hx, hy)) end)
 		log("TERRAIN REPLAY " .. tostring(a.uid) .. (success and " applied" or " REFUSED") .. " (" .. t.w .. "x" .. t.h .. " cells at " .. t.x0 .. ","
 			.. t.y0 .. "; DLL: " .. tostring(G.terrainIn[id]) .. "; height at the centre " .. tostring(h0) .. " -> " .. tostring(h1) .. ")")
+		-- ((0.9.14: D4) the strokes this game has in its ground, see G.terrainSumNote)
+		if success then G.terrainStrokes = G.terrainStrokes + 1 end
+		local n0 = G.terrainStrokes
 		G.waits[#G.waits + 1] = { at = G.frames + 30, fn = function()
-			log("TERRAIN REPLAY " .. tostring(a.uid) .. ": ground now sum " .. tostring(G.terrainSum(t.x0, t.y0, t.w, t.h)))
+			log("TERRAIN REPLAY " .. tostring(a.uid) .. ": ground now sum " .. G.terrainSumNote(t, n0))
 		end }
 		if not success then replayFailed(a, "terrain refused") end
 	end)
@@ -14580,8 +14597,11 @@ local function shipTerrain(o)
 	-- (0.6: to the game options' modules that keep a copy of the players' builds, see G.featNativeAct)
 	if G.featOn then pcall(G.featNativeAct, a) end
 	toSim("terrain_note", { v = tonumber(b.fnv:sub(-8), 16) or 0, at = o.at })
+	-- ((0.9.14: D4) the strokes this game has in its ground, see G.terrainSumNote)
+	G.terrainStrokes = G.terrainStrokes + 1
+	local n0 = G.terrainStrokes
 	G.waits[#G.waits + 1] = { at = G.frames + 60, fn = function()
-		log("terrain edit " .. a.uid .. ": ground here now sum " .. tostring(G.terrainSum(d.x0, d.y0, d.w, d.h)))
+		log("terrain edit " .. a.uid .. ": ground here now sum " .. G.terrainSumNote(d, n0))
 	end }
 	log("terrain edit shipped " .. a.uid .. " (" .. d.w .. "x" .. d.h .. " cells, " .. #txt .. " bytes as text, made here at t=" .. tostring(o.at) .. ") [frame " .. G.frames .. "]")
 	return "sent"
