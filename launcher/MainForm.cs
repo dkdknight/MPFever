@@ -1772,6 +1772,8 @@ namespace MPFever
                 if (SteamUnreachableExit(g?.ExitCode, DateTime.Now - gameStartedAt) && Environment.GetEnvironmentVariable("MPFEVER_STEAMHINT") != "0")
                     Log.Warn(T("Le jeu n'a pas pu joindre Steam et s'est fermé tout de suite. Lancez Steam et connectez-vous, puis relancez MPFever. Steam et MPFever doivent tourner avec les mêmes droits : aucun des deux « en tant qu'administrateur », ou les deux.",
                                "The game could not reach Steam and closed at once. Start Steam and sign in, then start MPFever again. Steam and MPFever must run with the same rights: neither « as administrator », or both."));
+                // (0.9.14, S1, #666 #667) closed on the resynchronisation's copy of the host's game: set aside, the player told
+                ResyncLoadFailed(g);
                 LeaveOnGameExit(); try { BeginInvoke((Action)InstallPendingUpdateThenClose); } catch { }
             };
             MenuStatus();
@@ -2987,6 +2989,37 @@ namespace MPFever
                     "{0} will play WITHOUT {1} and WITH {2}, taken for personal by hand: these mods change the game, the games will desync. Everybody needs the same mods.", who, without, with);
             Log.Err(text);
             HostChat("msg", "MPFever", text);
+        }
+
+        /// <summary>(0.9.14, the plan's S1; #666, #667) The game closed with an error and its log ends with a failed load of the
+        /// resynchronisation's copy of the host's game: the copy leaves the savegame folders (ResyncFail.SetAside: the host
+        /// hosted it again, the players received it again, three crashes for one), and this window says what to host
+        /// instead (the host: the session's newest automatic savegame of the last day). MPFEVER_RESYNCFAIL=0: nothing.</summary>
+        void ResyncLoadFailed(GameLink g)
+        {
+            if (ServerMode || !ResyncFail.On) return;
+            try
+            {
+                if (g?.ExitCode == null || g.ExitCode.Value == 0) return;
+                string save = ResyncFail.FailedSave(ResyncFail.Tail(Reporter.GameLog()));
+                if (save == null) return;
+                var dirs = GameInstall.SaveDirs();
+                string kept = ResyncFail.SetAside(dirs, save, ResyncFail.KeepDir, DateTime.Now, x => Log.Dim(x));
+                DateTime when = DateTime.MinValue;
+                string auto = hostGame != null ? ResyncFail.LastAutosave(dirs, DateTime.Now.AddHours(-24), out when) : null;
+                string text = auto != null
+                    ? F("Le jeu n'a pas pu charger la copie de la partie faite pour la resynchronisation (« {0} ») et s'est fermé : ne l'hébergez pas, elle fermerait le jeu de nouveau. Pour reprendre la partie : chargez dans le jeu la dernière sauvegarde automatique de la session, « {1} » ({2}), enregistrez-la sous un autre nom, puis hébergez cette sauvegarde.",
+                        "The game could not load the copy of the game made for the resynchronisation (« {0} ») and closed: do not host it, it would close the game again. To go on with the game: load the session's last automatic savegame, « {1} » ({2}), in the game, save it under another name, then host that savegame.",
+                        save, auto, when.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+                    : F("Le jeu n'a pas pu charger la copie de la partie de l'hôte (« {0} ») et s'est fermé. L'hôte ne doit pas héberger de nouveau cette copie (« MPFever resync ») : il doit charger dans le jeu la dernière sauvegarde automatique de la session (« autosave_…_MPFever 1 » ou « 2 »), l'enregistrer sous un autre nom, puis héberger cette sauvegarde.",
+                        "The game could not load the copy of the host's game (« {0} ») and closed. The host must not host that copy (« MPFever resync ») again: the host has to load the session's last automatic savegame (« autosave_…_MPFever 1 » or « 2 ») in the game, save it under another name, then host that savegame.",
+                        save);
+                if (kept != null) text += " " + F("Cette copie a été mise de côté pour le rapport de problème : {0}", "That copy was set aside for the problem report: {0}", kept);
+                Log.Err(text);
+                // (English, for the report's launcher log)
+                Log.Dim("resynchronisation load failed: '" + save + "' " + (kept != null ? "set aside as " + Path.GetFileName(kept) : "NOT set aside") + (auto != null ? "; newest session autosave '" + auto + "'" : hostGame != null ? "; no session autosave of the last day" : ""));
+            }
+            catch (Exception e) { Log.Dim("resynchronisation load failure check: " + e.Message); }
         }
 
         void LeaveOnGameExit()

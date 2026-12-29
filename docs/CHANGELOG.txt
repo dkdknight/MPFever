@@ -105,9 +105,17 @@ MPFever - Changelog
   - REPORTS (#666, #667: a resynchronisation's savegame the game could not load, four times on two PCs): the report's head
     now says which load failed, on which savegame and with which error, read in the game's log ("Load failed: the game
     could not load 'MPFever resync' (std::length_error: vector too long) at ...: the resynchronisation's copy of the host's
-    game (the file is wanted: the next resynchronisation overwrites it)"); the previous run of the game is read too. Until
-    now the report said "after a crash of the game" and nothing else. MPFEVER_REPORTLOADFAIL=0: no such line. (Setting the
-    failed copy aside, naming the autosave to host and hosting an autosave from the Host tab are not in this version.)
+    game (the file is wanted: MPFever keeps it as reports\failed-resync-<time>.sav on that PC, see the launcher's log)");
+    the previous run of the game is read too. Until now the report said "after a crash of the game" and nothing else.
+    MPFEVER_REPORTLOADFAIL=0: no such line.
+  - FIX (#666, #667: one unreadable resynchronisation savegame closed the games four times): when the game closes with an
+    error on the resynchronisation's copy of the host's game (or on the copy a player received), MPFever now takes that
+    copy out of the savegame folders, so that it is not hosted or loaded again (kept in MPFever's reports folder as
+    failed-resync-<time>.sav for the problem report, the last two), and says in its window not to host it again and which
+    automatic savegame of the session to go on from (the host: its name and time). Until now MPFever kept nothing of
+    it: the bad copy stayed the newest savegame, the host hosted it again and the players received it again. Why the game
+    wrote a savegame it cannot read is not known. MPFEVER_RESYNCFAIL=0: as before. (Hosting an automatic savegame
+    straight from the Host tab is not in this version: it is loaded in the game and saved under another name first.)
   - REPORTS (crash summary): when the summary of the game's crash file cannot be made, the report now says why
     (game/crash_summary.txt: "No crash summary: the file holds 0 byte(s)...", "not a minidump: the file (...) starts with
     ..."); it said nothing (#674, #675, #651). The crash file is read in pieces (the parts the summary needs) instead of

@@ -138,7 +138,7 @@ namespace MPFever
             }
             return "the game could not load " + (string.IsNullOrEmpty(save) ? "a savegame" : "'" + save + "'") + " (" + what + ")"
                 + (stamp.Success ? " at " + stamp.Groups[1].Value : "")
-                + (save != null && save.StartsWith("MPFever resync", StringComparison.Ordinal) ? ": the resynchronisation's copy of the host's game (the file is wanted: the next resynchronisation overwrites it)" : "");
+                + (save != null && save.StartsWith("MPFever resync", StringComparison.Ordinal) ? ": the resynchronisation's copy of the host's game (the file is wanted: MPFever keeps it as reports\\failed-resync-<time>.sav on that PC, see the launcher's log)" : "");
         }
 
         /// <summary>(0.9.14) LoadFailure of the game's log now, or of the previous run's ("... (the game's previous run)"), or

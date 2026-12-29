@@ -135,8 +135,76 @@ namespace MPFever
             ok &= RunModFlood0913();
             ok &= RunLoadFail0914();
             ok &= RunCrashWhy0914();
+            ok &= RunResyncFail0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.14, the plan's S1; #666 #667) A resynchronisation's load that closed the game (ResyncFail): recognised in the
+        /// game's log, the copy taken out of the savegame folders, the session's newest automatic savegame found.</summary>
+        static bool RunResyncFail0914()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.14 failed resynchronisation load: " + what); ok &= c; }
+            const string LOAD = "[2026-12-24 16:03:07Z - MESSAGE  - Load Game Pool 2 - Main           ]  Loading game from file MPFever resync\n";
+            const string PRE = "[2026-12-24 16:03:07Z - VERBOSE  - Main Thread      - Main           ]  Preloading savegame successful\n";
+            const string BAD = "[2026-12-24 16:03:10Z - WARNING  - Main Thread      - Main           ]  While getting JoiningFuture: type = class std::length_error, what = vector too long\n";
+            const string DUMP = "[2026-12-24 16:03:10Z - WARNING  -                  - Main           ]  Minidump callback called\n";
+            string other = LOAD.Replace("MPFever resync", "My game");
+            C(ResyncFail.FailedSave(LOAD + PRE + BAD + DUMP) == "MPFever resync", "the host's log of #666: the resynchronisation's copy");
+            C(ResyncFail.FailedSave(LOAD.Replace("MPFever resync", "MPFever resync rafael") + PRE + BAD + DUMP) == "MPFever resync rafael", "a player's log of #667: the copy it received");
+            C(ResyncFail.FailedSave(LOAD + PRE + DUMP) == null, "a load without that error: nothing");
+            C(ResyncFail.FailedSave(other + PRE + BAD + DUMP) == null, "another savegame's failed load: nothing (a player's own savegame is never moved)");
+            C(ResyncFail.FailedSave(LOAD + BAD + LOAD + PRE) == null && ResyncFail.FailedSave(LOAD + BAD + other + PRE + DUMP) == null, "a failed load followed by another load: nothing");
+            C(ResyncFail.FailedSave(LOAD + PRE + BAD.Replace("16:03:10Z", "18:40:10Z") + DUMP) == null && ResyncFail.FailedSave(LOAD + PRE + BAD.Replace("16:03:10Z", "16:12:07Z") + DUMP) == "MPFever resync"
+                && ResyncFail.FailedSave(LOAD + PRE + BAD.Replace("16:03:10Z", "16:13:08Z") + DUMP) == null, "that error hours after the load's first line (a game that had loaded): nothing; up to 10 minutes after: the load's");
+            C(ResyncFail.FailedSave(LOAD.Substring(LOAD.IndexOf("Loading")) + PRE + BAD) == null && ResyncFail.FailedSave(LOAD + PRE + BAD.Substring(BAD.IndexOf("While"))) == null, "lines without their time: nothing");
+            C(ResyncFail.FailedSave(null) == null && ResyncFail.FailedSave("") == null && ResyncFail.FailedSave("Loading game from file MPFever resync") == null
+                && ResyncFail.FailedSave(LOAD.Replace("MPFever resync", "MPFever resync ..\\x") + BAD) == null, "no log, an empty one, a cut line, a name that is no file name: nothing");
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-resyncfail-" + Guid.NewGuid().ToString("N"));
+            string a = Path.Combine(root, "A", "save"), b = Path.Combine(root, "B", "save"), keep = Path.Combine(root, "reports");
+            var prev = Environment.GetEnvironmentVariable("MPFEVER_RESYNCFAIL");
+            try
+            {
+                Directory.CreateDirectory(a); Directory.CreateDirectory(b);
+                var t0 = new DateTime(2026, 12, 24, 17, 0, 0);
+                void W(string dir, string name, int size, DateTime t) { var f = Path.Combine(dir, name + ".sav"); File.WriteAllBytes(f, new byte[size]); File.SetLastWriteTime(f, t); }
+                bool Has(string dir, string name) => File.Exists(Path.Combine(dir, name + ".sav"));
+                var dirs = new[] { a, b };
+                // a player: the received copy is in each savegame folder
+                W(a, "MPFever resync rafael", 100, t0); W(b, "MPFever resync rafael", 100, t0.AddSeconds(1)); W(b, "My game", 100, t0); W(a, "MPFever resync", 70, t0.AddHours(-30));
+                var kept = ResyncFail.SetAside(dirs, "MPFever resync rafael", keep, new DateTime(2026, 12, 24, 17, 3, 10));
+                C(kept == Path.Combine(keep, "failed-resync-20261224-170310.sav") && File.Exists(kept) && new FileInfo(kept).Length == 100 && !Has(a, "MPFever resync rafael") && !Has(b, "MPFever resync rafael"),
+                    "a received copy: out of every savegame folder, one kept as failed-resync-20261224-170310.sav");
+                C(Has(b, "My game") && Has(a, "MPFever resync"), "  the other savegames stay");
+                // a host: its copy; an older file of that name and another size in another folder is left alone
+                W(b, "MPFever resync", 90, t0.AddMinutes(3));
+                var kept2 = ResyncFail.SetAside(dirs, "MPFever resync", keep, new DateTime(2026, 12, 24, 17, 3, 10));
+                C(kept2 == Path.Combine(keep, "failed-resync-20261224-170310-2.sav") && new FileInfo(kept2).Length == 90 && !Has(b, "MPFever resync") && Has(a, "MPFever resync"),
+                    "the host's copy: the newest file moved (a second one of the same second: -2), a file of another size in another folder left");
+                W(b, "MPFever resync", 80, t0.AddMinutes(9));
+                var kept3 = ResyncFail.SetAside(new[] { b }, "MPFever resync", keep, new DateTime(2026, 12, 24, 17, 9, 0));
+                var left = Directory.GetFiles(keep, "failed-resync-*.sav").Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                C(kept3 != null && left.Length == 2 && left[0] == "failed-resync-20261224-170310-2.sav" && left[1] == "failed-resync-20261224-170900.sav", "the last two failed copies are kept, the older one deleted (" + string.Join(", ", left) + ")");
+                C(ResyncFail.SetAside(dirs, "MPFever resync nobody", keep, t0) == null && Directory.GetFiles(keep).Length == 2, "no such file: nothing done");
+                // the session's newest automatic savegame
+                W(a, "autosave_World_MPFever 1", 50, t0.AddMinutes(-16)); W(b, "autosave_World_MPFever 2", 50, t0.AddMinutes(-6)); W(b, "autosave_World", 50, t0);
+                W(a, "autosave_Old_MPFever 3", 50, t0); W(a, "autosave_Empty_MPFever 1", 0, t0);
+                var auto = ResyncFail.LastAutosave(dirs, t0.AddHours(-24), out var when);
+                C(auto == "autosave_World_MPFever 2" && when == t0.AddMinutes(-6), "the session's newest automatic savegame: autosave_World_MPFever 2 (the game's own autosave, an empty file, another name: not)");
+                C(ResyncFail.LastAutosave(dirs, t0.AddMinutes(-1), out when) == null && ResyncFail.LastAutosave(new[] { Path.Combine(root, "none") }, t0.AddHours(-24), out when) == null, "  none recent enough, or no folder: none");
+                Environment.SetEnvironmentVariable("MPFEVER_RESYNCFAIL", "0");
+                bool off = !ResyncFail.On;
+                Environment.SetEnvironmentVariable("MPFEVER_RESYNCFAIL", null);
+                C(off && ResyncFail.On, "MPFEVER_RESYNCFAIL=0 turns it off; on without it");
+            }
+            catch (Exception e) { C(false, "the files' test: " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_RESYNCFAIL", prev);
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
         }
 
         /// <summary>(0.9.14, the plan's D5) A crash summary that cannot be made says why; the dump is read in pieces; a game closed

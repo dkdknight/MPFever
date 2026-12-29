@@ -6,13 +6,15 @@ the game's log says "Loading game from file MPFever resync", then "While getting
 std::length_error, what = vector too long", and the game is gone. Their reports said "after a crash of the game" and nothing
 else: which load failed, on which savegame and with which error had to be read in the log. The report's head (report.txt and
 the issue) now says "Load failed: the game could not load 'MPFever resync' (std::length_error: vector too long) at <time>: the
-resynchronisation's copy of the host's game (the file is wanted: the next resynchronisation overwrites it)".
+resynchronisation's copy of the host's game (the file is wanted: MPFever keeps it as reports\\failed-resync-<time>.sav on
+that PC, see the launcher's log)".
   - Reporter.LoadFailure reads a log's text: the last such line, the savegame of the last "Loading game from file" before it;
   - LoadFailureNow reads the end of the game's log, then of the previous run's (stdout-previous.txt), files shared with the game;
   - ReportSummary adds the line (MPFEVER_REPORTLOADFAIL=0: none); nothing else of the report changes;
   - the selftest (MPFever.exe --selftest, SelfTest.RunLoadFail0914) runs it on the lines of those reports;
   - the same reading done here in Python on the same lines.
-Not done in 0.9.14 (see the plan's S1, S2): setting the failed copy aside, naming the autosave to host, hosting an autosave.
+The failed copy set aside and the autosave to host: tests/test_resyncfail0914.py (S1). Not done in 0.9.14: hosting an
+autosave from the Host tab (the plan's S2).
 Run: python tests/test_reportloadfail0914.py
 """
 import os
@@ -69,16 +71,16 @@ def load_failure(log):
     f = log.rfind("Loading game from file ", 0, at)
     save = log[f + len("Loading game from file "):].split("\n")[0].strip() if f >= 0 else None
     return ("the game could not load " + ("'" + save + "'" if save else "a savegame") + " (" + what + ")" + (" at " + stamp.group(1) if stamp else "")
-            + (": the resynchronisation's copy of the host's game (the file is wanted: the next resynchronisation overwrites it)" if save and save.startswith("MPFever resync") else ""))
+            + (": the resynchronisation's copy of the host's game (the file is wanted: MPFever keeps it as reports\\failed-resync-<time>.sav on that PC, see the launcher's log)" if save and save.startswith("MPFever resync") else ""))
 
 
 LOG = ("[2026-12-24 16:03:07Z - MESSAGE  - Load Game Pool 2 - Main           ]  Loading game from file MPFever resync\n"
        "[2026-12-24 16:03:07Z - VERBOSE  - Main Thread      - Main           ]  Preloading savegame successful\n"
        "[2026-12-24 16:03:10Z - WARNING  - Main Thread      - Main           ]  While getting JoiningFuture: type = class std::length_error, what = vector too long\n")
-want = "the game could not load 'MPFever resync' (std::length_error: vector too long) at 2026-12-24 16:03:10Z: the resynchronisation's copy of the host's game (the file is wanted: the next resynchronisation overwrites it)"
+want = "the game could not load 'MPFever resync' (std::length_error: vector too long) at 2026-12-24 16:03:10Z: the resynchronisation's copy of the host's game (the file is wanted: MPFever keeps it as reports\\failed-resync-<time>.sav on that PC, see the launcher's log)"
 check(load_failure(LOG) == want, "the lines of #666: the savegame, the error, the time, the resynchronisation's copy", load_failure(LOG))
 check(('"the game could not load " + (string.IsNullOrEmpty(save) ? "a savegame" : "\'" + save + "\'") + " (" + what + ")"') in lf
-      and '": the resynchronisation\'s copy of the host\'s game (the file is wanted: the next resynchronisation overwrites it)"' in lf, "  the launcher writes the same words")
+      and '": the resynchronisation\'s copy of the host\'s game (the file is wanted: MPFever keeps it as reports\\\\failed-resync-<time>.sav on that PC, see the launcher\'s log)"' in lf, "  the launcher writes the same words")
 check(load_failure(LOG.replace("While getting JoiningFuture", "Normal shutdown")) is None, "a log without the failure: no line")
 
 chg = read("docs", "CHANGELOG.txt")

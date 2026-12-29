@@ -23765,6 +23765,45 @@
       "zh-CN": "Transport Fever 3 已关闭（代码 {0}{1}）。",
       "zh-TW": "Transport Fever 3 已關閉（代碼 {0}{1}）。"
     },
+    "The game could not load the copy of the game made for the resynchronisation (« {0} ») and closed: do not host it, it would close the game again. To go on with the game: load the session's last automatic savegame, « {1} » ({2}), in the game, save it under another name, then host that savegame.": {
+      "de": "Das Spiel konnte die für die Resynchronisierung erstellte Kopie des Spielstands (« {0} ») nicht laden und wurde beendet: Hosten Sie sie nicht, sie würde das Spiel erneut beenden. Um weiterzuspielen: Laden Sie im Spiel den letzten automatischen Spielstand der Sitzung, « {1} » ({2}), speichern Sie ihn unter einem anderen Namen und hosten Sie dann diesen Spielstand.",
+      "es": "El juego no pudo cargar la copia de la partida hecha para la resincronización (« {0} ») y se cerró: no la alojes, volvería a cerrar el juego. Para seguir con la partida: carga en el juego el último guardado automático de la sesión, « {1} » ({2}), guárdalo con otro nombre y aloja ese guardado.",
+      "it": "Il gioco non è riuscito a caricare la copia della partita fatta per la risincronizzazione (« {0} ») e si è chiuso: non ospitarla, chiuderebbe di nuovo il gioco. Per continuare la partita: carica nel gioco l'ultimo salvataggio automatico della sessione, « {1} » ({2}), salvalo con un altro nome, poi ospita quel salvataggio.",
+      "nl": "Het spel kon de kopie van het spel die voor de hersynchronisatie is gemaakt (« {0} ») niet laden en is afgesloten: host deze niet, het spel zou opnieuw afsluiten. Om verder te spelen: laad in het spel de laatste automatische opslag van de sessie, « {1} » ({2}), sla die op onder een andere naam en host daarna die opslag.",
+      "pl": "Gra nie mogła wczytać kopii rozgrywki utworzonej na potrzeby resynchronizacji (« {0} ») i została zamknięta: nie hostuj jej, ponownie zamknęłaby grę. Aby kontynuować rozgrywkę: wczytaj w grze ostatni automatyczny zapis sesji, « {1} » ({2}), zapisz go pod inną nazwą, a następnie hostuj ten zapis.",
+      "pt-BR": "O jogo não conseguiu carregar a cópia da partida feita para a ressincronização (« {0} ») e fechou: não a hospede, ela fecharia o jogo de novo. Para continuar a partida: carregue no jogo o último salvamento automático da sessão, « {1} » ({2}), salve-o com outro nome e depois hospede esse salvamento.",
+      "ru": "Игра не смогла загрузить копию партии, сделанную для ресинхронизации (« {0} »), и закрылась: не размещайте её, она снова закроет игру. Чтобы продолжить партию: загрузите в игре последнее автоматическое сохранение сессии, « {1} » ({2}), сохраните его под другим именем, затем разместите это сохранение.",
+      "ja": "ゲームは再同期用に作成されたゲームのコピー（« {0} »）を読み込めず、終了しました。このコピーをホストしないでください。ゲームが再び終了します。続けるには、セッションの最後の自動セーブ « {1} »（{2}）をゲーム内で読み込み、別の名前で保存してから、そのセーブをホストしてください。",
+      "ko": "게임이 재동기화를 위해 만든 게임 사본(« {0} »)을 불러오지 못하고 종료되었습니다. 이 사본을 호스트하지 마세요. 게임이 다시 종료됩니다. 계속하려면 게임에서 세션의 마지막 자동 저장 « {1} » ({2})을 불러와 다른 이름으로 저장한 다음 그 저장을 호스트하세요.",
+      "zh-CN": "游戏无法载入为重新同步制作的游戏副本（« {0} »）并已关闭：请勿主持该副本，否则游戏会再次关闭。要继续游戏：请在游戏中载入本次会话的最后一个自动存档 « {1} »（{2}），以其他名称保存，然后主持该存档。",
+      "zh-TW": "遊戲無法載入為重新同步製作的遊戲副本（« {0} »）並已關閉：請勿主持該副本，否則遊戲會再次關閉。要繼續遊戲：請在遊戲中載入本次工作階段的最後一個自動存檔 « {1} »（{2}），以其他名稱儲存，然後主持該存檔。"
+    },
+    "The game could not load the copy of the host's game (« {0} ») and closed. The host must not host that copy (« MPFever resync ») again: the host has to load the session's last automatic savegame (« autosave_…_MPFever 1 » or « 2 ») in the game, save it under another name, then host that savegame.": {
+      "de": "Das Spiel konnte die Kopie des Spielstands des Hosts (« {0} ») nicht laden und wurde beendet. Der Host darf diese Kopie (« MPFever resync ») nicht erneut hosten: Er muss im Spiel den letzten automatischen Spielstand der Sitzung (« autosave_…_MPFever 1 » oder « 2 ») laden, ihn unter einem anderen Namen speichern und dann diesen Spielstand hosten.",
+      "es": "El juego no pudo cargar la copia de la partida del anfitrión (« {0} ») y se cerró. El anfitrión no debe volver a alojar esa copia (« MPFever resync »): debe cargar en el juego el último guardado automático de la sesión (« autosave_…_MPFever 1 » o « 2 »), guardarlo con otro nombre y alojar ese guardado.",
+      "it": "Il gioco non è riuscito a caricare la copia della partita dell'host (« {0} ») e si è chiuso. L'host non deve ospitare di nuovo quella copia (« MPFever resync »): deve caricare nel gioco l'ultimo salvataggio automatico della sessione (« autosave_…_MPFever 1 » o « 2 »), salvarlo con un altro nome, poi ospitare quel salvataggio.",
+      "nl": "Het spel kon de kopie van het spel van de host (« {0} ») niet laden en is afgesloten. De host mag die kopie (« MPFever resync ») niet opnieuw hosten: de host moet in het spel de laatste automatische opslag van de sessie (« autosave_…_MPFever 1 » of « 2 ») laden, die onder een andere naam opslaan en daarna die opslag hosten.",
+      "pl": "Gra nie mogła wczytać kopii rozgrywki hosta (« {0} ») i została zamknięta. Host nie może ponownie hostować tej kopii (« MPFever resync »): musi wczytać w grze ostatni automatyczny zapis sesji (« autosave_…_MPFever 1 » lub « 2 »), zapisać go pod inną nazwą, a następnie hostować ten zapis.",
+      "pt-BR": "O jogo não conseguiu carregar a cópia da partida do anfitrião (« {0} ») e fechou. O anfitrião não deve hospedar essa cópia (« MPFever resync ») de novo: ele precisa carregar no jogo o último salvamento automático da sessão (« autosave_…_MPFever 1 » ou « 2 »), salvá-lo com outro nome e depois hospedar esse salvamento.",
+      "ru": "Игра не смогла загрузить копию партии хоста (« {0} ») и закрылась. Хост не должен снова размещать эту копию (« MPFever resync »): ему нужно загрузить в игре последнее автоматическое сохранение сессии (« autosave_…_MPFever 1 » или « 2 »), сохранить его под другим именем, затем разместить это сохранение.",
+      "ja": "ゲームはホストのゲームのコピー（« {0} »）を読み込めず、終了しました。ホストはこのコピー（« MPFever resync »）を再びホストしてはいけません。ホストはセッションの最後の自動セーブ（« autosave_…_MPFever 1 » または « 2 »）をゲーム内で読み込み、別の名前で保存してから、そのセーブをホストする必要があります。",
+      "ko": "게임이 호스트 게임의 사본(« {0} »)을 불러오지 못하고 종료되었습니다. 호스트는 이 사본(« MPFever resync »)을 다시 호스트하면 안 됩니다. 호스트는 게임에서 세션의 마지막 자동 저장(« autosave_…_MPFever 1 » 또는 « 2 »)을 불러와 다른 이름으로 저장한 다음 그 저장을 호스트해야 합니다.",
+      "zh-CN": "游戏无法载入主机游戏的副本（« {0} »）并已关闭。主机不得再次主持该副本（« MPFever resync »）：主机需要在游戏中载入本次会话的最后一个自动存档（« autosave_…_MPFever 1 » 或 « 2 »），以其他名称保存，然后主持该存档。",
+      "zh-TW": "遊戲無法載入主機遊戲的副本（« {0} »）並已關閉。主機不得再次主持該副本（« MPFever resync »）：主機需要在遊戲中載入本次工作階段的最後一個自動存檔（« autosave_…_MPFever 1 » 或 « 2 »），以其他名稱儲存，然後主持該存檔。"
+    },
+    "That copy was set aside for the problem report: {0}": {
+      "de": "Diese Kopie wurde für den Problembericht beiseitegelegt: {0}",
+      "es": "Esa copia se ha apartado para el informe de problema: {0}",
+      "it": "Quella copia è stata messa da parte per la segnalazione del problema: {0}",
+      "nl": "Die kopie is apart gezet voor het probleemrapport: {0}",
+      "pl": "Ta kopia została odłożona na potrzeby zgłoszenia problemu: {0}",
+      "pt-BR": "Essa cópia foi separada para o relatório de problema: {0}",
+      "ru": "Эта копия отложена для отчёта о проблеме: {0}",
+      "ja": "このコピーは問題レポート用に別の場所へ移されました: {0}",
+      "ko": "이 사본은 문제 보고서를 위해 따로 보관되었습니다: {0}",
+      "zh-CN": "该副本已另行保留，供问题报告使用：{0}",
+      "zh-TW": "該副本已另行保留，供問題報告使用：{0}"
+    },
     ", another game on this PC": {
       "de": ", ein anderes Spiel auf diesem PC",
       "es": ", otro juego en este PC",
