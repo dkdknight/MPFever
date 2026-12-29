@@ -71,6 +71,15 @@ namespace MPFever
             ["tf3_signale_de_1"] = () => new Verdict { Level = "caution", Note = T("Jamais en mod personnel. Freine les trains près de la caméra de l'hôte ; réglage « Einfach / Simple » conseillé en multijoueur (0.8.6).", "Never as a personal mod. Brakes the trains near the host's camera; its « Einfach / Simple » setting is advised in multiplayer (0.8.6).") },
             ["jm_german_railroadcrossings"] = () => new Verdict { Level = "caution", Note = T("Risqué : crée ses objets à des moments propres à chaque jeu (resyncs possibles).", "Risky: makes its objects at moments of each game's own (resyncs likely).") },
             ["jm_signal_builder"] = () => new Verdict { Level = "caution", Note = T("Risqué : crée ses objets selon l'horloge du PC (resyncs possibles).", "Risky: makes its objects by the PC's clock (resyncs likely).") },
+            // (0.9.14, #665 #674 #675 #692) a street or track a mod's script builds with new junctions does not go through in a
+            // session (754 of the 755 seen in the stored reports refused), and on the game's build 40464 the first such build of
+            // a game stopped it four times (street_util::CreateShapes: #651, #665, #674, #675): Parallel Tracks (#674), Better
+            // Road Tools' track tools (#675), Organic Towns' town streets (#665), whose sessions also resynchronise often (#692:
+            // 12 times in 2 h). Said in the lobby until this is fixed. These verdicts win over the lists below, where Parallel
+            // Tracks ("script read") and Organic Towns ("made compatible in 0.7.0") stay as what their scripts' reading gave
+            ["parallel_tracks_1"] = () => new Verdict { Level = "caution", Note = T("Risqué : ses constructions ne passent pas en session et peuvent arrêter le jeu (#674, #675).", "Risky: its builds do not go through in a session and can stop the game (#674, #675).") },
+            ["mt_road_builder"] = () => new Verdict { Level = "caution", Note = T("Risqué : ses constructions ne passent pas en session et peuvent arrêter le jeu (#674, #675).", "Risky: its builds do not go through in a session and can stop the game (#674, #675).") },
+            ["square_organic_towns"] = () => new Verdict { Level = "caution", Note = T("Risqué : provoque des resynchronisations fréquentes en session ; ses rues de ville n'y sont pas construites et peuvent arrêter le jeu (#665, #692).", "Risky: causes frequent resynchronisations in a session; its town streets are not built there and can stop the game (#665, #692).") },
         };
 
         // (0.7.0) the 83 most downloaded script mods of mod.io, read one by one (docs/MODS.md): those that work as they are, and

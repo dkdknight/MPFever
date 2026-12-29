@@ -28080,6 +28080,32 @@
       "ko": "호스트의 게임이 자체 mods 폴더에 넣어 둔 사본을 사용하지만 내 버전이 아닙니다. 호스트에게 파일을 요청하거나, 호스트가 그 폴더에서 꺼내야 합니다.",
       "zh-CN": "主机的游戏使用的是放在它自己 mods 文件夹中的副本，但它不是你的版本：请向主机索取其文件，或由主机把它移出该文件夹。",
       "zh-TW": "主機的遊戲使用的是放在它自己 mods 資料夾中的副本，但它不是你的版本：請向主機索取其檔案，或由主機把它移出該資料夾。"
+    },
+    "Risky: its builds do not go through in a session and can stop the game (#674, #675).": {
+      "de": "Riskant: seine Bauten kommen in einer Partie nicht durch und können das Spiel beenden (#674, #675).",
+      "es": "Arriesgado: sus construcciones no pasan en una partida y pueden cerrar el juego (#674, #675).",
+      "it": "Rischioso: le sue costruzioni non passano in una partita e possono chiudere il gioco (#674, #675).",
+      "nl": "Riskant: zijn bouwwerken komen in een sessie niet door en kunnen het spel stoppen (#674, #675).",
+      "pl": "Ryzykowny: jego budowy nie przechodzą w rozgrywce i mogą zamknąć grę (#674, #675).",
+      "pt-BR": "Arriscado: suas construções não passam em uma partida e podem fechar o jogo (#674, #675).",
+      "ru": "Рискованно: его постройки не проходят в сессии и могут закрыть игру (#674, #675).",
+      "ja": "危険：セッションではこのMODの建設が通らず、ゲームが停止することがあります (#674, #675)。",
+      "ko": "위험: 세션에서 이 모드의 건설이 적용되지 않으며 게임이 멈출 수 있습니다 (#674, #675).",
+      "zh-CN": "有风险：其建造在联机中无法完成，并可能使游戏停止 (#674, #675)。",
+      "zh-TW": "有風險：其建造在連線中無法完成，並可能使遊戲停止 (#674, #675)。"
+    },
+    "Risky: causes frequent resynchronisations in a session; its town streets are not built there and can stop the game (#665, #692).": {
+      "de": "Riskant: verursacht in einer Partie häufige Resynchronisationen; seine Stadtstraßen werden dort nicht gebaut und können das Spiel beenden (#665, #692).",
+      "es": "Arriesgado: provoca resincronizaciones frecuentes en una partida; sus calles de ciudad no se construyen en ella y pueden cerrar el juego (#665, #692).",
+      "it": "Rischioso: provoca risincronizzazioni frequenti in una partita; le sue strade cittadine non vi vengono costruite e possono chiudere il gioco (#665, #692).",
+      "nl": "Riskant: veroorzaakt vaak resyncs in een sessie; zijn stadsstraten worden daar niet gebouwd en kunnen het spel stoppen (#665, #692).",
+      "pl": "Ryzykowny: powoduje częste resynchronizacje w rozgrywce; jego ulice miejskie nie są w niej budowane i mogą zamknąć grę (#665, #692).",
+      "pt-BR": "Arriscado: causa ressincronizações frequentes em uma partida; suas ruas de cidade não são construídas nela e podem fechar o jogo (#665, #692).",
+      "ru": "Рискованно: вызывает частые ресинхронизации в сессии; его городские улицы в ней не строятся и могут закрыть игру (#665, #692).",
+      "ja": "危険：セッションで再同期が頻発します。このMODの町の道路は建設されず、ゲームが停止することがあります (#665, #692)。",
+      "ko": "위험: 세션에서 재동기화가 자주 발생합니다. 이 모드의 도시 도로는 건설되지 않으며 게임이 멈출 수 있습니다 (#665, #692).",
+      "zh-CN": "有风险：在联机中导致频繁重新同步；其城镇街道不会被建造，并可能使游戏停止 (#665, #692)。",
+      "zh-TW": "有風險：在連線中導致頻繁重新同步；其城鎮街道不會被建造，並可能使遊戲停止 (#665, #692)。"
     }
   }
 }

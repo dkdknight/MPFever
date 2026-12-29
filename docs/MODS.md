@@ -33,7 +33,7 @@ A mod with a **script** can act on the game by itself. In November 2026 we read 
 | Visual Auto Namer | Same mechanism (names from the host's game). |
 | Auto Signals | **Fixed in 0.7.8**. Adds signals after you place one: the mod's build goes to every game and is built on each. From 0.7.1 to 0.7.6 those signals were refused on every game (no desync, but no extra signals). |
 | Automatic Signal Spacing, Automatisches Gleisvorfeld | Same as Auto Signals: their signals are built on every game since 0.7.8. The same fix brings back the signals and stops other mods put up by script: Advanced Station Builder's throat signals, Advanced Track Patterns, Bus Loops, Express & Local, Undo!, Town Transit Planner and Auto City Bus Lines' stops. |
-| Parallel Tracks, Parallel Roads | **Seen working** (Parallel Tracks). The parallel track is built by your game and replayed by the others. |
+| Parallel Tracks, Parallel Roads | **Seen working** (Parallel Tracks). The parallel track is built by your game and replayed by the others. **Parallel Tracks: risky for now, see « To check, or to avoid » (0.9.14).** |
 | Auto Bridges, Express & Local Rail Stations | Same. Express & Local: a station placed during a long pause (more than 10 s before the game runs again) may get no track fans. |
 | Auto Track Connector | Works. With one company per player the new track belongs to the savegame's first company. Two players using the tool at the same moment share one selection (the mod keeps only one). |
 | Overpass Builder, Move It, Roadform, MZ Gleisset 3.0, Undo! | **Seen working** (Overpass Builder). Tools: their builds are replayed on every game. Undo!, one company per player: undoing a town house's demolition is paid by the savegame's first company. |
@@ -81,7 +81,7 @@ These mods sent commands **from their interface by themselves** (a timer, a scan
 | dévers | The monthly bonus was paid once per player. |
 | Cargo & Passenger Station Range | During "apply to all", each game rebuilt its stations at other steps. |
 | Just More Weather | Its people's life rhythm and snow paralysis changed people on one game only (debug commands): they are off in a session. Its clock is set by the host's game. |
-| Organic Towns | Every game created its own towns and buildings. Now one game does. Its growth steps that use the game's town development command are skipped in a session (that command develops towns differently on every PC). |
+| Organic Towns | Every game created its own towns and buildings. Now one game does. Its growth steps that use the game's town development command are skipped in a session (that command develops towns differently on every PC). **Risky for now, see « To check, or to avoid » (0.9.14).** |
 
 ### Made compatible in 0.7.1 and 0.7.2 (to confirm in your sessions)
 
@@ -103,6 +103,7 @@ These mods sent commands **from their interface by themselves** (a timer, a scan
 | Deutsche Signale - Ks, Hv, Form- und Zwergsignale | **Made the same on every game in 0.8.6** (scripts read 2026-11-13): its clean-up of orphan lamps after every load stopped after 2 ms of the PC's clock, so each PC freed other ids at other steps; its clock is now the same on every game (MPFEVER_SIGNALECLOCK). Its signals brake the trains near a camera: the host's only now (MPFEVER_MODAUTO strict list). **Never as a personal mod**: a game with it and one without drift apart within seconds (#276). Its « Einfach / Simple » setting (no camera, no braking) is advised in multiplayer. |
 | German Trafficlights | **To check.** It splits a placed preset into its parts every 15 calls of its script; since 0.7.15 those calls are the steps only (the same count on every game). With one company per player, the first company's presets only. |
 | German Railroadcrossings, Signal Builder | **Risky.** They find the new crossings and lights at moments of their own (a count restarted at each load; Signal Builder: every 2 s of the PC's clock) and make entities for them then: other moments, other ids on each game, then a resync. |
+| Parallel Tracks, Better Road Tools, Organic Towns | **Risky for now** (the lobby says so since 0.9.14). A street or track these mods build by script with new junctions does not go through in a session, and the first such build has stopped the game several times ([#665](https://github.com/dkdknight/MPFever/issues/665), [#674](https://github.com/dkdknight/MPFever/issues/674), [#675](https://github.com/dkdknight/MPFever/issues/675)). Concerned: Parallel Tracks' parallel track, Better Road Tools' track tools, Organic Towns' town streets. Sessions with Organic Towns also resynchronise often ([#692](https://github.com/dkdknight/MPFever/issues/692)). Better left out of a session until this is fixed. |
 | Auto Road Upgrade | **Avoid in multiplayer.** Its script upgrades streets by itself, on each game at its own moments ([#119](https://github.com/dkdknight/MPFever/issues/119)). It is no longer listed on mod.io. |
 | TPF3-MP | **Incompatible.** Another multiplayer mod: turn it off in the savegame's mods. |
 | No costs (the game's own mod) | Works since 0.6.7. |

@@ -135,6 +135,7 @@ namespace MPFever
             ok &= RunTodCheck0914();
             ok &= RunLoadCmp0914();
             ok &= RunSteamManifest0914();
+            ok &= RunModWarn0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
         }
@@ -370,6 +371,28 @@ namespace MPFever
                 Environment.SetEnvironmentVariable("MPFEVER_GOG", gog);
                 try { Directory.Delete(root, true); } catch { }
             }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #665 #674 #675 #692) The lobby warns about the mods whose builds do not go through in a session and have
+        /// stopped the game: Parallel Tracks, Better Road Tools, Organic Towns (Mods.Judge).</summary>
+        static bool RunModWarn0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 mods warned about: " + what); ok &= cond; }
+            try
+            {
+                var pt = Mods.Judge("parallel_tracks_1", Mods.Sim);
+                var brt = Mods.Judge("mt_road_builder", Mods.Sim);
+                var ot = Mods.Judge("square_organic_towns", Mods.Sim);
+                Check(pt.Level == "caution" && pt.Note.Contains("#674"), "Parallel Tracks: a warning with its note (" + pt.Level + ": " + pt.Note + ")");
+                Check(brt.Level == "caution" && brt.Note == pt.Note, "Better Road Tools: the same warning");
+                Check(ot.Level == "caution" && ot.Note.Contains("#692") && ot.Note.Contains("#665") && ot.Note != pt.Note, "Organic Towns: frequent resynchronisations (" + ot.Level + ": " + ot.Note + ")");
+                Check(Mods.Judge("parallel_tracks_1", Mods.Sim, true).Level == "caution" && Mods.Judge("square_organic_towns", Mods.Load).Level == "caution", "  whatever their files do or ask: the known verdict wins");
+                Check(Mods.Judge("parallel_roads_1", Mods.Sim).Level == "ok" && Mods.Judge("line_role_renamer", Mods.Sim).Level == "fixed" && Mods.Judge("auto_signals_1", Mods.Sim).Level == "fixed",
+                    "  the other mods read or made compatible: as before");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
             return ok;
         }
 
@@ -2520,7 +2543,8 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
             // (0.7.0: no longer incompatible, its automatic builds go from one game only; to confirm in a session)
             Check(Mods.Judge("devers_1", Mods.Sim).Level == "caution", "mods: Real Track Cant (devers_1) to confirm (0.7.0)");
             // (0.7.0: the script mods read one by one)
-            Check(Mods.Judge("parallel_tracks_1", Mods.Sim).Level == "ok", "mods: Parallel Tracks read, works");
+            // (0.9.14: Parallel Tracks itself is warned about since, see RunModWarn0914; Parallel Roads stands for the mods read)
+            Check(Mods.Judge("parallel_roads_1", Mods.Sim).Level == "ok", "mods: Parallel Roads read, works");
             Check(Mods.Judge("line_role_renamer", Mods.Sim).Level == "fixed", "mods: Line Roles made compatible (0.7.0)");
             Check(Mods.Judge("stombor_zoning", Mods.Sim).Level == "caution", "mods: Town Zoning still to check");
             Check(Mods.Judge("some_unknown_mod", Mods.Sim).Level == "caution" && Mods.Judge("some_unknown_mod", Mods.Assets).Level == "ok", "mods: an unknown mod judged by its files, as before");

@@ -41,6 +41,10 @@ MPFever - Changelog
     a check whose operations differ (#687, check 1321, step 78517). players_drift is no longer walked into from above, and
     one game's files against themselves are refused. Every "alike" the tool answered on a 0.9.13 session folder is to be
     run again.
+  - MODS (#665, #674, #675, #692): the lobby's mods check warns about Parallel Tracks, Better Road Tools and Organic Towns:
+    the streets and tracks they build by script do not go through in a session and have stopped the game; sessions with
+    Organic Towns also resynchronise often. Shown as "risky" with a note, in every language; nothing is turned off. See
+    docs/MODS.md. Until the builds themselves are fixed.
 
 0.9.13 - 2026-12-24
 
