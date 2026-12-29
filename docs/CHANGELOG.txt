@@ -50,7 +50,7 @@ MPFever - Changelog
     refused command is not known), and a stop of the game inside the tool itself is not prevented. Watched on the game builds
     MPFever has a table of command kinds for (40464: seen in the two reports; the builds before: by rule, never seen), said
     once in native.log either way. The sandbox's other tools (industries, the date) are not covered. Test:
-    tests/test_sandboxtown0914.py. Not verified in a game yet. MPFEVER_SANDBOXTOWN=0: as before.
+    tests/test_sandboxtown0914.py. Seen in the game with the autotest "sandboxtown", not with the tool itself. MPFEVER_SANDBOXTOWN=0: as before.
   - AUTOTEST: scenario "sandboxtown" (a TownCreate command with no town in it, which changes nothing of the world: sent through
     MPFever while the games run and in a pause, then given to one game's engine alone as the sandbox's tool gives its
     command; lines "SANDBOXTOWN ...": no event, "MPFever's own", "a tool's: said and asked"). It does not click the tool: the
@@ -108,7 +108,7 @@ MPFever - Changelog
     (NodeStorage.cpp), the game closing as it unloaded. MPFever gave the load with whatever was open. It now empties the
     interface first, the way the game's own missions do before a cut scene: the tools are put away (the mode is left, a
     build in hand is dropped), the windows closed, and the load is given two frames later; the log says "resynchronisation:
-    interface cleared before the load (tools, windows)". Not seen in a game yet, and not proven to remove the stop (1 load
+    interface cleared before the load (tools, windows)". Seen at each resynchronisation of the autotests, not proven to remove the stop (1 load
     in 5 made with a mode open stopped): a report with that line and the assertion would disprove it.
     MPFEVER_LOADCLEANUI=0: loaded at once, as before.
   - REPORTS (#666, #667: a resynchronisation's savegame the game could not load, four times on two PCs): the report's head
