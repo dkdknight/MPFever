@@ -4950,6 +4950,21 @@ SIM.ownStroke = function(rp, proposal, playerInitiated)
 	return SIM.terrainOnly(proposal) == true
 end
 
+-- (0.9.14, T2, #686 #691, #666 #667) Another player's terrain edit applied here after its time: said in the log. The interface
+-- cannot tell (it sends the cells at the edit's time; when the simulation ran on meanwhile it applies them a batch later, and no
+-- "LATE native build" was written: the late strokes of the three reports were found by comparing "made here at t=" on one game
+-- with "build stats t=" on the other). The edit's note (terrain_note, sent with its cells) is applied in the same command list,
+-- just before them: the simulation's time then is the step the cells go in at. A terrain edit is not left out for it (#239: it is
+-- shipped once made and its cells are copied as its builder made them), and whether it took something away cannot be read from
+-- here. p: the note (uid, at). Returns the steps late, nil when in time. MPFEVER_TERRAINHOLD=0: not looked at, as before
+SIM.terrainLate = function(p, now)
+	local at = type(p) == "table" and tonumber(p.at) or nil
+	if p == nil or p.uid == nil or not at or type(now) ~= "number" or now <= at then return nil end
+	local n = (now - at) / STEP
+	log("LATE terrain edit " .. tostring(p.uid) .. " for t=" .. at .. " applied at " .. now .. " (" .. n .. " step(s) late): what it takes away here (trees, rocks) leaves at another step than on its builder's game (desync risk)")
+	return n
+end
+
 local function captureNativeBuild(state, param)
 	-- (before this build changes the world: the ids of the builds before it, see SIM.idResolve)
 	if SIM.idChecks and os.getenv("MPFEVER_IDREADEARLY") ~= "0" then pcall(SIM.idResolve, state, true) end
@@ -5806,6 +5821,8 @@ local function handleEvent(userParams, state, src, id, name, param)
 			-- (counted by the checks from the edit's time on, see terrainSigAt)
 			st.terrainNotes = st.terrainNotes or {}
 			st.terrainNotes[#st.terrainNotes + 1] = { at = tonumber(param.at) or 0, v = tonumber(param.v) or 0 }
+			-- (0.9.14, T2: another player's edit, its cells in the same command list: applied after its time?, see SIM.terrainLate)
+			if param.uid ~= nil then pcall(SIM.terrainLate, param, gameTime()) end
 		elseif name == "lead_out" then
 			-- (BUILDLEAD: this game released a build at once; it lands at this step or a few later, see captureNativeBuild)
 			st.leadOut = st.leadOut or {}
@@ -10940,6 +10957,9 @@ G.standLog = function()
 		log("STAND " .. line .. " [frame " .. G.frames .. "]")
 	end
 end
+-- (0.9.14, T2: another player's terrain edit holds the game from the frame it becomes due in, see nativeHoldAt; and one applied
+-- after its time is said in the log, see SIM.terrainLate)
+G.terrainHoldOn = function() return os.getenv("MPFEVER_TERRAINHOLD") ~= "0" end
 local function nativeHoldAt()
 	local m = nil
 	local now = gameTime()
@@ -11009,6 +11029,32 @@ local function nativeHoldAt()
 	-- MPFEVER_DUEHOLD=0: as before)
 	-- (0.8.17: and a build held for the launcher's word on this game's refusal, see G.brokenWait: the game stands where it is)
 	if G.replayBroken and G.brokenHolding and G.frames - G.brokenHolding <= 2 then return now end
+	-- (0.9.14, T2, #686 #691, #666 #667) Another player's terrain edit holds the game at its time while it is to come (below) and
+	-- while its cells are being applied (G.terrainBusy, the replay's answer), but not in the frame between the two, the one it
+	-- becomes due in: it is sent later in that frame (runNativeReplays), and the hold above starts the frame after. For that one
+	-- frame the native stop point moved on (to the barrier's, or a pause's). The simulation's own stop at the edit's time
+	-- ("pause_at") covered it, unless a pause scheduled meanwhile had taken its place (H.session, see G.pauseKeepsHold): a batch
+	-- begun in that frame made its steps and the cells were applied a batch late. Florian's game, #691: Currywurst's edit 205 of
+	-- t=13379200, received 20 steps before its time, applied at t=13380000; #686: thoma's 297 a step late on Christopher's game,
+	-- received 24 steps before; #666/#667: 3 strokes of 473 on the host. What such an edit takes away (trees, rocks) then leaves
+	-- at another step than on its builder's game, the numbers freed come back in another order and the games drift. A terrain
+	-- edit now holds the game where it is in the frame it becomes due too; the frames after it are as before (below, and
+	-- G.terrainBusy). Not a paused one, which has its turns. MPFEVER_TERRAINHOLD=0: as before
+	if G.terrainHoldOn ~= nil and G.terrainHoldOn() then
+		for _, a in ipairs(G.nativeQueue or {}) do
+			if a.fn == "terrainEdit" and a.at <= now and not a.paused and (a.dueF == nil or a.dueF == G.frames) then
+				a.dueF = G.frames
+				if not a.thLogged then
+					a.thLogged = true
+					G.terrainHolds = (G.terrainHolds or 0) + 1
+					if G.terrainHolds == 1 or G.standLogOn then
+						log("TERRAIN HOLD " .. tostring(a.uid) .. ": due at t=" .. tostring(a.at) .. ", the game holds at t=" .. tostring(now) .. " from this frame on, until its cells are applied [frame " .. G.frames .. "]")
+					end
+				end
+				return now
+			end
+		end
+	end
 	if os.getenv("MPFEVER_DUEHOLD") ~= "0" then
 		for _, a in ipairs(G.nativeQueue or {}) do
 			if a.at <= now and not a.paused and a.fn ~= "mpfCoJoin" then
@@ -13138,7 +13184,8 @@ local function sendTerrainCarrier(busy)
 	busy.frame = G.frames
 	-- (a replay without town statistics of its own: its brush volume is never added to another build's, see SIM.townTag)
 	toSim("replaying", { nots = true })
-	toSim("terrain_note", { v = tonumber(tostring(t.fnv):sub(-8), 16) or 0, at = a.at })
+	-- (0.9.14, T2: with the edit's name, the simulation says when it applies the cells after their time, see SIM.terrainLate)
+	toSim("terrain_note", { v = tonumber(tostring(t.fnv):sub(-8), 16) or 0, at = a.at, uid = G.terrainHoldOn() and tostring(a.uid) or nil })
 	local hx, hy = (t.x0 + math.floor(t.w / 2)) * 4 + 2, (t.y0 + math.floor(t.h / 2)) * 4 + 2
 	local h0 = nil
 	pcall(function() h0 = api.engine.terrain.getBaseHeightAt(api.type.Vec2f.new(hx, hy)) end)

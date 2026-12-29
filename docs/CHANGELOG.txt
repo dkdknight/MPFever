@@ -164,6 +164,14 @@ MPFever - Changelog
   - FIX (found on #661): a track a mod's script builds without a signal, rebuilt in the first replay form ("full"), lost its
     distance from its axis (5 became 0) on every game that rebuilt it; that form only kept it for a build with a script's
     signals or stops (0.7.7). Kept in every build now, as the other forms do. MPFEVER_GSDIST=0: as before.
+  - FIX (#686, #691, #666, #667): a stroke of another player's terrain tool could be applied one batch of the simulation
+    late (4 steps at 4x) on a game that had received it well before its time, when a pause (the host's autosave, a player's
+    pause) was scheduled while it waited: in the frame the stroke became due nothing held the game, the stop point moved to
+    the pause's step and the simulation made a batch before the cells went in. What the stroke took away (trees, rocks) left
+    at another step than on its maker's game, and the games drifted apart minutes later ("vehicles", "terrain"). Another
+    player's terrain edit now holds the game from the frame it becomes due in until its cells are applied. A terrain edit
+    applied after its time is now said in the log ("LATE terrain edit ... n step(s) late"): until now nothing told.
+    MPFEVER_TERRAINHOLD=0: as before. Test: tests/test_terrainhold0914.py.
 
 0.9.13 - 2026-12-24
 
