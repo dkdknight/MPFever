@@ -1274,6 +1274,9 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 C(only.Count == 2 && only[1] == "    vehicle 294065 (Zug 3 | line -): path: depot | { speed = 3, } #5", "  in a depot on one game: said (" + (only.Count > 1 ? only[1] : "-") + ")");
                 var emptied = MainForm.VehCompare("this game", a, "patri", "(emptied when check 221 was kept: check 219 is over the budget of 4 kept checks)\n", 219, 5, out bool s5, out _);
                 C(!s5 && emptied.Count == 1 && emptied[0].EndsWith("not compared, patri has no vehicle line of that check (a file emptied or cut)"), "a file emptied by the budget: not compared, said (" + emptied[0] + ")");
+                var times = MainForm.VehCompare("this game", a, "patri", a.Replace("t = 19830800 ", "t = 19831000 "), 219, 5, out bool s7, out _);
+                C(!s7 && times.Count == 1 && times[0].EndsWith("not compared, the two files were not written at the same game time (19830800 | 19831000)"),
+                    "two files of different game times are not compared, and never 'identical' (" + times[0] + ")");
                 MainForm.VehCompare("this game", a + "(12 more vehicle(s) not written: MPFEVER_VDUMPMAX)\n", "patri", a, 219, 5, out bool s6, out _);
                 C(!s6, "  a file that does not hold every vehicle is never 'identical'");
                 var many = new System.Text.StringBuilder(head); var many2 = new System.Text.StringBuilder(head);

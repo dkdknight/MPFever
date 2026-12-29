@@ -60,6 +60,8 @@ check("  this game's file against the stored one of that player, both already on
 check("  a missing file is said, not guessed", "no vehicles file of that check" in lg)
 check("  identical means every line the same and both files whole",
       "same = differ.Count == 0 && onlyA.Count == 0 && onlyB.Count == 0 && notesA == 0 && notesB == 0 && a.Count > 0;" in vc)
+check("  files of two different game times are not compared (the first line's t)",
+      'if (ta != null && tb != null && ta != tb)' in vc and "not written at the same game time" in vc and "not written at the same game time (19830800 | 19831000)" in st)
 check("  only the host remembers who was identical, per kept check", "if (!asHost) return;" in lg and "if (check != vehCheckN) { vehCheckN = check; vehAlike.Clear(); }" in lg)
 
 # --- the wait: off by default, asked only where a drift's resynchronisation has come due
@@ -75,6 +77,7 @@ wd = wd[:wd.index("bool VehWaitOnce")]
 check("  its conditions: \"vehicles\" alone; a comparison of the last minute; not waited for yet; every other player identical",
       'if (!waitOn || keys == null || keys.Count != 1 || keys[0] != "vehicles") return false;' in wd
       and "if (checkN < 0 || checkN == waitedFor || age < 0 || age > 60) return false;" in wd and "return o.Count > 0 && o.All(alike.Contains);" in wd)
+check("  the other players under the name their drift files come with (BaseName)", "others = players.Where(p => p != hostName).Select(BaseName).ToArray();" in wo)
 check("  once per kept check, and said in the log", "vehWaitedFor = n = vehCheckN;" in wo and "one more check before resynchronising (MPFEVER_VEHCHECK=wait)" in wo)
 
 # --- the self-test holds the cases

@@ -52,6 +52,16 @@ namespace MPFever
             return res;
         }
 
+        /// <summary>The game time a vehicles' file was written at (its first line, "t = 19830800 check 219 vehicles 204"), or
+        /// null. Two games write the file of a check at the same game time: lines of two different times are not to be compared
+        /// (every moving vehicle would differ).</summary>
+        internal static string VehTime(string text)
+        {
+            if (text == null || !text.StartsWith("t = ", StringComparison.Ordinal)) return null;
+            int end = text.IndexOf(' ', 4);
+            return end > 4 ? text.Substring(4, end - 4) : null;
+        }
+
         /// <summary>A vehicle's line in its parts: "entity | name | line x | onboard n | k=v k=v ... | path text #hash" (or
         /// "depot", or "entity | not read: ..."). The name and the line's name are kept as one text (either may hold " | ").</summary>
         static void VehParts(string line, out string label, out string onboard, out string fields, out string path)
@@ -142,6 +152,13 @@ namespace MPFever
             same = differ.Count == 0 && onlyA.Count == 0 && onlyB.Count == 0 && notesA == 0 && notesB == 0 && a.Count > 0;
             string head = "drift diagnostic: vehicles of check " + check.ToString(CultureInfo.InvariantCulture) + ", " + here + " against " + there + ": ";
             var res = new List<string>();
+            string ta = VehTime(textHere), tb = VehTime(textThere);
+            if (ta != null && tb != null && ta != tb)
+            {
+                same = false;
+                res.Add(head + "not compared, the two files were not written at the same game time (" + ta + " | " + tb + ")");
+                return res;
+            }
             if (a.Count == 0 || b.Count == 0)
             {
                 res.Add(head + "not compared, " + (a.Count == 0 ? here : there) + " has no vehicle line of that check" + (notesA + notesB > 0 ? " (a file emptied or cut)" : ""));
@@ -219,7 +236,8 @@ namespace MPFever
             int n;
             lock (vehAlike)
             {
-                string[] others; lock (players) others = players.Where(p => p != hostName).ToArray();
+                // (a player's drift files come under its name without the "#n" of a second player of that name: BaseName)
+                string[] others; lock (players) others = players.Where(p => p != hostName).Select(BaseName).ToArray();
                 if (!VehWaitDecision(true, keys, vehCheckN, vehWaitedFor, vehCheckAt < 0 ? -1 : Now - vehCheckAt, others, vehAlike)) return false;
                 vehWaitedFor = n = vehCheckN;
             }
