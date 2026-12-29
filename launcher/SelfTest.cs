@@ -133,8 +133,33 @@ namespace MPFever
             ok &= RunPersonalOff0912();
             ok &= RunLoadUnsafe0913();
             ok &= RunModFlood0913();
+            ok &= RunLoadFail0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.14, #666 #667) The report's line for a savegame the game could not load (Reporter.LoadFailure), on the
+        /// lines of laura's and rafael's game logs.</summary>
+        static bool RunLoadFail0914()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.14 load failure in the report: " + what); ok &= c; }
+            const string A = "[2026-12-24 16:03:07Z - MESSAGE  - Load Game Pool 2 - Main           ]  Loading game from file ";
+            const string W = " - WARNING  - Main Thread      - Main           ]  While getting JoiningFuture: type = class std::length_error, what = vector too long";
+            string log = "[2026-12-24 15:00:00Z - MESSAGE  - Load Game Pool 2 - Main           ]  Loading game from file Liada de domingo\r\n"
+                + A + "MPFever resync\r\n[2026-12-24 16:03:07Z - VERBOSE  - Main Thread      - Main           ]  Preloading savegame successful\r\n[2026-12-24 16:03:10Z" + W + "\r\n";
+            var s = Reporter.LoadFailure(log) ?? "";
+            C(s.StartsWith("the game could not load 'MPFever resync' (std::length_error: vector too long) at 2026-12-24 16:03:10Z"), "the savegame, the error, the time (" + s + ")");
+            C(s.Contains("the resynchronisation's copy of the host's game") && s.Contains("the file is wanted"), "  the resynchronisation's copy: said, and that its file is wanted");
+            var c = Reporter.LoadFailure(A + "MPFever resync rafael\n[2026-12-24 16:03:37Z" + W + "\n") ?? "";
+            C(c.StartsWith("the game could not load 'MPFever resync rafael' (") && c.Contains("the resynchronisation's copy"), "a player's copy (" + c + ")");
+            var o = Reporter.LoadFailure(A + "My world\n[2026-12-24 16:03:37Z - WARNING  - Main Thread      - Main           ]  While getting JoiningFuture: type = struct Oops, what = bad thing\n") ?? "";
+            C(o == "the game could not load 'My world' (Oops: bad thing) at 2026-12-24 16:03:37Z", "another savegame: no word of the resynchronisation (" + o + ")");
+            var n = Reporter.LoadFailure("x\nWhile getting JoiningFuture: something else\n") ?? "";
+            C(n == "the game could not load a savegame (something else)", "no savegame line, another wording: said as it is (" + n + ")");
+            C(Reporter.LoadFailure(A + "MPFever resync\r\n[2026-12-24 16:03:10Z - MESSAGE  - Main Thread      - Main           ]  Normal shutdown\r\n") == null
+                && Reporter.LoadFailure("") == null && Reporter.LoadFailure(null) == null, "a log without the failure, an empty one, none: no line");
+            return ok;
         }
 
         /// <summary>(0.9.13, #657) A mod's own commands: their log lines thinned out, the skipped ones counted apart in the

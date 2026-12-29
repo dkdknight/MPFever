@@ -102,6 +102,12 @@ MPFever - Changelog
     interface cleared before the load (tools, windows)". Not seen in a game yet, and not proven to remove the stop (1 load
     in 5 made with a mode open stopped): a report with that line and the assertion would disprove it.
     MPFEVER_LOADCLEANUI=0: loaded at once, as before.
+  - REPORTS (#666, #667: a resynchronisation's savegame the game could not load, four times on two PCs): the report's head
+    now says which load failed, on which savegame and with which error, read in the game's log ("Load failed: the game
+    could not load 'MPFever resync' (std::length_error: vector too long) at ...: the resynchronisation's copy of the host's
+    game (the file is wanted: the next resynchronisation overwrites it)"); the previous run of the game is read too. Until
+    now the report said "after a crash of the game" and nothing else. MPFEVER_REPORTLOADFAIL=0: no such line. (Setting the
+    failed copy aside, naming the autosave to host and hosting an autosave from the Host tab are not in this version.)
 
 0.9.13 - 2026-12-24
 

@@ -89,6 +89,10 @@ namespace MPFever
                     sb.AppendLine("This PC now: " + Reporter.RunningNow() + "; the game's last exit code: " + (exit == null ? "none (running or not started)" : exit.Value.ToString(CultureInfo.InvariantCulture)));
                 }
                 catch { }
+            // (0.9.14, #666 #667) a savegame the game could not load (the resynchronisation's copy, four times in those reports):
+            // said here with the savegame and the error, see Reporter.LoadFailure. MPFEVER_REPORTLOADFAIL=0: no such line
+            if (Environment.GetEnvironmentVariable("MPFEVER_REPORTLOADFAIL") != "0")
+                try { var lf = Reporter.LoadFailureNow(); if (lf != null) sb.AppendLine("Load failed: " + lf); } catch { }
             sb.AppendLine("Report made " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + (crashed ? " after a crash of the game" : "")
                 + (forWhom != null ? " for " + forWhom + "'s report" : ""));
             return sb.ToString();

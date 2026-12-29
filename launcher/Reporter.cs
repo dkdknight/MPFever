@@ -106,6 +106,68 @@ namespace MPFever
             catch (Exception e) { Log.Dim("report: " + e.Message); }
         }
 
+        /// <summary>(0.9.14, #666 #667) What the game's log says of a savegame the game could not load, or null. laura's and
+        /// rafael's games (2026-12-24 17:01 to 17:05) closed four times on the resynchronisation's copy of the host's game:
+        /// "Loading game from file MPFever resync", then "While getting JoiningFuture: type = class std::length_error, what =
+        /// vector too long". The reports said "crash" and nothing else: the load that failed, the savegame and the error had to
+        /// be found by reading the log. The last such line of the log, with the savegame named by the last "Loading game from
+        /// file" line before it. MPFEVER_REPORTLOADFAIL=0: none (ReportSummary).</summary>
+        public static string LoadFailure(string log)
+        {
+            if (string.IsNullOrEmpty(log)) return null;
+            const string mark = "While getting JoiningFuture:";
+            int at = log.LastIndexOf(mark, StringComparison.Ordinal);
+            if (at < 0) return null;
+            int eol = log.IndexOfAny(new[] { '\r', '\n' }, at);
+            string what = log.Substring(at + mark.Length, (eol < 0 ? log.Length : eol) - at - mark.Length).Trim();
+            // ("type = class std::length_error, what = vector too long" -> "std::length_error: vector too long")
+            var m = System.Text.RegularExpressions.Regex.Match(what, @"^type = (?:class |struct )?(.*?), what = (.*)$");
+            if (m.Success) what = m.Groups[1].Value.Trim() + ": " + m.Groups[2].Value.Trim();
+            if (what.Length > 200) what = what.Substring(0, 200);
+            // (the line's own time: "[2026-12-24 16:03:10Z - WARNING ...")
+            int sol = log.LastIndexOfAny(new[] { '\r', '\n' }, at) + 1;
+            var stamp = System.Text.RegularExpressions.Regex.Match(log.Substring(sol, at - sol), @"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ?)");
+            const string from = "Loading game from file ";
+            int lf = log.LastIndexOf(from, at, StringComparison.Ordinal);
+            string save = null;
+            if (lf >= 0)
+            {
+                int e2 = log.IndexOfAny(new[] { '\r', '\n' }, lf);
+                save = log.Substring(lf + from.Length, (e2 < 0 ? log.Length : e2) - lf - from.Length).Trim();
+                if (save.Length > 120) save = save.Substring(0, 120);
+            }
+            return "the game could not load " + (string.IsNullOrEmpty(save) ? "a savegame" : "'" + save + "'") + " (" + what + ")"
+                + (stamp.Success ? " at " + stamp.Groups[1].Value : "")
+                + (save != null && save.StartsWith("MPFever resync", StringComparison.Ordinal) ? ": the resynchronisation's copy of the host's game (the file is wanted: the next resynchronisation overwrites it)" : "");
+        }
+
+        /// <summary>(0.9.14) LoadFailure of the game's log now, or of the previous run's ("... (the game's previous run)"), or
+        /// null. The end of each file only (8 MB: the line is written as the game closes).</summary>
+        public static string LoadFailureNow()
+        {
+            string Tail(string path)
+            {
+                try
+                {
+                    if (path == null || !File.Exists(path)) return null;
+                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        long start = Math.Max(0, fs.Length - (8L << 20));
+                        fs.Seek(start, SeekOrigin.Begin);
+                        var buf = new byte[fs.Length - start];
+                        int n = 0, r;
+                        while (n < buf.Length && (r = fs.Read(buf, n, buf.Length - n)) > 0) n += r;
+                        return Encoding.UTF8.GetString(buf, 0, n);
+                    }
+                }
+                catch { return null; }
+            }
+            var now = LoadFailure(Tail(GameLog()));
+            if (now != null) return now;
+            var before = LoadFailure(Tail(Path.Combine(LogsDir, "stdout-previous.txt")));
+            return before != null ? before + " (the game's previous run)" : null;
+        }
+
         /// <summary>Did the game crash after <paramref name="since"/>? (a crash dump written since, and its log does not end with
         /// the game's normal shutdown: the game writes dumps of its own while it loads, at Steam events and when it quits,
         /// and every normal close was reported as a crash)</summary>
