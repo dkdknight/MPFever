@@ -12585,6 +12585,23 @@ end
 -- (see deferredSend)
 -- (by the command itself: a scenario may make a command and hand it over later, after another one)
 G.wbpOf = setmetatable({}, { __mode = "k" })
+-- (0.9.14) What a script's simple proposal holds that C.compactProposal does not read (it knows the engine's Proposal, and of a simple
+-- one its constructionsToAdd only): the constructions taken away, any part of its streets. nil: nothing (or the engine's Proposal).
+-- Such a copy is not whole and is not shipped at the click: a station edit of the autotests (conedit) went without "take the old
+-- one away" and every other game refused it, the old station still there (2026-12-29, the same since 0.7.3).
+-- MPFEVER_PRESHIPSIMPLE=1: shipped all the same, as before
+G.simpleLacks = function(p)
+	if os.getenv("MPFEVER_PRESHIPSIMPLE") == "1" then return nil end
+	local function n(f)
+		local ok, v = pcall(function() return #f() end)
+		return ok and tonumber(v) or 0
+	end
+	if n(function() return p.constructionsToRemove end) > 0 then return "constructions taken away" end
+	for _, k in ipairs({ "nodesToAdd", "edgesToAdd", "nodesToRemove", "edgesToRemove", "edgeObjectsToAdd", "edgeObjectsToRemove" }) do
+		if n(function() return p.streetProposal[k] end) > 0 then return k end
+	end
+	return nil
+end
 G.wbp = function(p, ctx, ...)
 	-- (and its Context's flags, as the native module gives a tool's: 1 gatherBuildings, 2 terrain alignment, 4 street graph
 	-- cleanup, 32 known; a copy shipped at the click is applied with them on the other games, see replayNativeStreet)
@@ -12683,7 +12700,10 @@ local function deferredSend(cmd, cb, proposal, still)
 	G.natRelease[#G.natRelease].ctxBits = madeCtx
 	if G.natRelease[#G.natRelease].copy == nil and made ~= nil and not pt and G.preshipOn and G.preshipOn() and os.getenv("MPFEVER_PRESHIPCMD") ~= "0" then
 		local okC, cp = pcall(C.compactProposal, made)
-		if okC and type(cp) == "table" then G.natRelease[#G.natRelease].copy = cp end
+		local lacks = okC and type(cp) == "table" and G.preHasContent(cp) and G.simpleLacks(made) or nil
+		if lacks then
+			log("PRESHIP native build " .. id .. ": a script's proposal, its copy would lack a part (" .. lacks .. "): shipped the usual way")
+		elseif okC and type(cp) == "table" then G.natRelease[#G.natRelease].copy = cp end
 	end
 	if pt then G.ptIssue(G.me, id) end
 	markPending(id, { x = 0, y = 0 })

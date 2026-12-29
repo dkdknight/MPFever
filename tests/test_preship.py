@@ -244,6 +244,23 @@ check(len(L.eval("SENT")) == 1 and L.eval("SENT")[1].kind == "replay_failed", "r
 L.execute("SENT = {}; OKX = G.preship({ id = 22, at = 1, copy = { toAdd = {}, toRemove = {}, proposal = { addedSegments = {} } } })")
 check(L.globals().OKX is False and len(L.eval("SENT")) == 0, "a copy with nothing in it: never shipped")
 check("pcall(C.compactProposal, made)" in src and "G.wbpOf[cmd] = { p = p, bits = bits }" in src and 'os.getenv("MPFEVER_PRESHIPCMD") ~= "0"' in src, "a scripted build without its proposal: the command's own")
+# (0.9.14) a script's simple proposal with more than constructions added: its copy would lack a part, not shipped at the click
+simple = src[src.index("G.simpleLacks = function(p)"):src.index("G.wbp = function(p, ctx, ...)")]
+L.execute(simple)
+lacks = lambda p: L.eval("G.simpleLacks(%s)" % p)
+check(lacks("{ constructionsToAdd = { 1 }, constructionsToRemove = { 45712 }, streetProposal = {} }") == "constructions taken away",
+      "(0.9.14) a script's station edit: the old station's removal is not in the copy, said so")
+check(lacks("{ constructionsToAdd = { 1 }, constructionsToRemove = {}, streetProposal = { edgesToAdd = { 1 } } }") == "edgesToAdd",
+      "(0.9.14) a script's station with a street: not whole either")
+check(lacks("{ constructionsToAdd = { 1 }, constructionsToRemove = {}, streetProposal = { nodesToAdd = {}, edgesToAdd = {} } }") is None
+      and lacks("{ constructionsToAdd = { 1 } }") is None, "(0.9.14) a computer company's station alone: whole, shipped at the click as before")
+check(lacks("{ toAdd = { 1 }, toRemove = { 2 }, proposal = { addedSegments = { 1 } } }") is None, "(0.9.14) the engine's own Proposal: read whole, as before")
+L.execute("GETENV0 = os.getenv; os.getenv = function(k) if k == 'MPFEVER_PRESHIPSIMPLE' then return '1' end return GETENV0(k) end")
+check(lacks("{ constructionsToRemove = { 45712 } }") is None, "(0.9.14) MPFEVER_PRESHIPSIMPLE=1: as before")
+L.execute("os.getenv = GETENV0")
+check("local lacks = okC and type(cp) == \"table\" and G.preHasContent(cp) and G.simpleLacks(made) or nil" in src
+      and "shipped the usual way\")\n\t\telseif okC and type(cp) == \"table\" then G.natRelease[#G.natRelease].copy = cp end" in src,
+      "(0.9.14) such a build goes the usual way")
 L.execute("G.aiNatCo = { [21] = 4 }; SENT = {}; G.cmode = 'separate'; OKX = G.preship({ id = 21, at = 1, copy = %s }); G.cmode = 'shared'; G.aiNatCo = nil" % COPY)
 sent = L.eval("SENT")
 check(L.globals().OKX is True and sent[1].p.co == 4, "a computer company's build: shipped for that company")

@@ -51,6 +51,12 @@ MPFever - Changelog
     MPFever has a table of command kinds for (40464: seen in the two reports; the builds before: by rule, never seen), said
     once in native.log either way. The sandbox's other tools (industries, the date) are not covered. Test:
     tests/test_sandboxtown0914.py. Seen in the game with the autotest "sandboxtown", not with the tool itself. MPFEVER_SANDBOXTOWN=0: as before.
+  - FIX (autotests; a computer company's builds go through the same code): a build sent by a script as a simple proposal
+    was shipped at the click from a copy that held the constructions it adds and nothing else. The autotest's station
+    edit (conedit) went without "take the old station away": every other game refused it and the session reloaded, in every
+    version since 0.7.4. Such a copy is no longer shipped: the build goes the usual way (its capture). Players' own tools
+    are not concerned (their proposal is read whole), nor is anything a computer company builds today. Test:
+    tests/test_preship.py. MPFEVER_PRESHIPSIMPLE=1: as before.
   - AUTOTEST: scenario "sandboxtown" (a TownCreate command with no town in it, which changes nothing of the world: sent through
     MPFever while the games run and in a pause, then given to one game's engine alone as the sandbox's tool gives its
     command; lines "SANDBOXTOWN ...": no event, "MPFever's own", "a tool's: said and asked"). It does not click the tool: the
