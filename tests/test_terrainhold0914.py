@@ -63,7 +63,7 @@ def main():
     check("nativeHoldAt: the terrain edit's hold comes before the hold of the due replays, whose frames after it are as before",
           0 < i_new < i_due and "a.dueF = G.frames" in hold[i_new:i_due])
     check("the cells' note carries the edit's name for the simulation",
-          'toSim("terrain_note", { v = tonumber(tostring(t.fnv):sub(-8), 16) or 0, at = a.at, uid = G.terrainHoldOn() and tostring(a.uid) or nil })' in src)
+          'toSim("terrain_note", { v = tonumber(tostring(t.fnv):sub(-8), 16) or 0, at = a.at, uid = (G.terrainHoldOn() or G.terrainNoteAll) and tostring(a.uid) or nil })' in src)
     check("the simulation looks at it when the note has a name (another player's edit)",
           "if param.uid ~= nil then pcall(SIM.terrainLate, param, gameTime()) end" in src)
 

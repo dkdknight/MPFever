@@ -1560,6 +1560,145 @@ end
 -- (the builder of the terrain lead scenario is done: the leader puts the terrain tool away)
 H.terrainlead_stop = function(from, p) G.tlHold = nil end
 
+-- Terrain strokes around a pause (MPFEVER_SCENARIO=terrainpause; 0.9.14, T2 and R3, #666 #667 #686 #691): this game has a terrain
+-- tool in hand and shapes the ground as terrainlead's leader does (8x8 cells next to each other). MPFEVER_TERRAINPAUSE_COUNT (6)
+-- times: a stroke once the other game is as far behind as the lead keeps it, a pause asked MPFEVER_TERRAINPAUSE_DELAY (20) frames
+-- after it, 10 more at each of the next three (20, 30, 40, 50, 20...: the case of the three reports is a pause scheduled after
+-- the stroke came to the other game and before its step, a window of about a second), a stroke more every
+-- MPFEVER_TERRAINPAUSE_EVERY (6; 600: none) frames on the way to the pause's step (strokes 387 and 388 of #666), then, standing
+-- there, the speed asked again. The other game only replays the strokes.
+-- Check in the OTHER game's mod.log (the scenario is run by the host, then by the client):
+--   - "LATE terrain edit <name> for t=... applied at ..." : a stroke applied after its time. As before (MPFEVER_TERRAINHOLD=0 and
+--     MPFEVER_PAUSELEAD=0 on both games): some, 1 to 4 steps late, mostly with a low frame rate; now: none;
+--   - "TERRAIN HOLD <name>: due at t=..." (the first stroke held from the frame it became due in), "pause at t=...: a terrain
+--     edit waits here for t=..." (the simulation's stop kept: the pause came while a stroke waited, the case is met; never
+--     there: another MPFEVER_TERRAINPAUSE_DELAY); none of both as before;
+--   - by default a stroke made AFTER the pause was asked ("stroke i made at t=..., pause at t=...") may still be late: the other
+--     game comes up to this one as soon as a pause is scheduled (the second part of R3, off);
+--   - with MPFEVER_PAUSELEAD=1 on both games (the lead kept up to the pause, off by default): "terrain edit shipped" on this game
+--     and the stroke's arrival on the other one at least the lead's steps apart on the way to a pause; both games must still
+--     stand at every pause's step ("AUTOTEST terrainpause: pause k reached") and the scenario must end ("done").
+-- The games must be in sync at the end, with no resynchronisation.
+H.terrainpause = function(from, p)
+	if p.role ~= C.ROLE then
+		-- the other game (test only): the strokes' names go with their notes also with MPFEVER_TERRAINHOLD=0, so that a stroke
+		-- applied late is said in its log ("LATE terrain edit") in the run "as before" too
+		G.terrainNoteAll = true
+		return
+	end
+	if AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST terrainpause: " .. t); AUTO.results[#AUTO.results + 1] = "terrainpause: " .. t end
+	local function num(name, def, lo, hi) return math.max(lo, math.min(hi, math.floor(tonumber(os.getenv(name) or "") or def))) end
+	local count = num("MPFEVER_TERRAINPAUSE_COUNT", 6, 1, 50)
+	local delay = num("MPFEVER_TERRAINPAUSE_DELAY", 20, 0, 600)
+	local every = num("MPFEVER_TERRAINPAUSE_EVERY", 6, 1, 600)
+	local speed = math.max(1, math.min(4, tonumber(G.session.speed) or 1))
+	local bx, by = -640, -756
+	if C.ROLE ~= "host" then bx, by = 300, -200 end
+	local last = G.frames + 14400
+	local strokes, made, refused, pauses, reached = 0, 0, 0, 0, 0
+	local phase, mark, lastStroke, lastLead = "lead", G.frames, 0, -1000
+	local function speedReq(s) pcall(function() C.appendFile(C.DIR .. BS .. "ui.log", C.line("speed_req", { speed = s })) end) end
+	-- (as terrainlead's leader: a stroke made before the other games have fallen behind lands late on a game still ahead)
+	local function behind()
+		local okT, now = pcall(gameTime)
+		if not okT then return false end
+		for _, pc in pairs(G.peers) do
+			if type(pc.t) ~= "number" or pc.t > now - (terrainLeadSteps() - overshootReserve()) * STEP then return false end
+		end
+		return true
+	end
+	local function stroke()
+		strokes = strokes + 1
+		lastStroke = G.frames
+		local i, x0 = strokes, bx + ((strokes - 1) % 4) * 10
+		local okE, errE = pcall(function()
+			local h0 = api.engine.terrain.getBaseHeightAt(api.type.Vec2f.new((x0 + 4) * 4, (by + 4) * 4))
+			local prop = api.type.Proposal.new()
+			prop.terrain.baseHeightMod = api.type.GridVec2f.new(x0, by, 8, 8, api.type.Vec2f.new(h0 + 1 + i % 3, h0))
+			local ctx = api.type.Context.new()
+			ctx.player = api.engine.util.getPlayer()
+			O.sendCommand(api.cmd.makeWorldBuildProposalCmd(prop, ctx, false, true), function(res, success)
+				if success then made = made + 1 else refused = refused + 1 end
+				log("AUTOTEST terrainpause: stroke " .. i .. " " .. (success and "made" or "refused") .. " at t=" .. tostring(gameTime())
+					.. (G.session.pauseAt and (", pause at t=" .. tostring(G.session.pauseAt)) or ""))
+			end)
+		end)
+		if not okE then refused = refused + 1; log("AUTOTEST terrainpause: stroke " .. i .. " failed: " .. shortErr(errE)) end
+	end
+	local function finish()
+		say("done: " .. pauses .. " pause(s) asked, " .. reached .. " reached, " .. strokes .. " stroke(s) sent, " .. made .. " made, " .. refused
+			.. " refused (the other game's mod.log: no 'LATE terrain edit' expected)")
+		-- (the last strokes replayed on the other game before the check)
+		G.waits[#G.waits + 1] = { at = G.frames + 300, fn = autoFinish }
+	end
+	local function body()
+		if G.frames > last then say("not done in 14400 frames (phase " .. phase .. ")"); finish(); return true end
+		-- the terrain tool stays in hand (its lead), as a player who shapes the ground
+		if G.frames - lastLead >= 60 then lastLead = G.frames; terrainLead("autotest terrainpause") end
+		local pa = G.session.pauseAt
+		if phase == "lead" then
+			if pa == nil and (behind() or G.frames - mark > 1800) then
+				if pauses >= count then finish(); return true end
+				stroke()
+				phase, mark = "stroke", G.frames
+			end
+		elseif phase == "stroke" then
+			-- the pause asked while the other game waits for that stroke's step
+			if G.frames - mark >= delay + (pauses % 4) * 10 then
+				pauses = pauses + 1
+				speedReq(0)
+				log("AUTOTEST terrainpause: pause " .. pauses .. " asked at t=" .. tostring(gameTime()) .. ", " .. (G.frames - mark) .. " frame(s) after stroke " .. strokes)
+				phase, mark = "topause", G.frames
+			end
+		elseif phase == "topause" then
+			local okT, now = pcall(gameTime)
+			if pa ~= nil and okT and now >= pa then
+				-- (standing at the pause's step: no stroke in the pause; the session goes on after a moment)
+				if gameSpeed() == 0 then
+					reached = reached + 1
+					log("AUTOTEST terrainpause: pause " .. pauses .. " reached at t=" .. tostring(now) .. " after " .. (G.frames - mark) .. " frames, " .. strokes .. " stroke(s) so far")
+					phase, mark = "paused", G.frames
+				end
+			elseif pa == nil and G.frames - mark > 600 then
+				say("pause " .. pauses .. ": no pause came in 10 s")
+				phase, mark = "lead", G.frames
+			elseif G.frames - mark > 3600 then
+				say("pause " .. pauses .. ": the game did not stand at the pause's step t=" .. tostring(pa) .. " in 60 s (now " .. tostring(now) .. ", speed " .. tostring(gameSpeed()) .. ")")
+				speedReq(speed)
+				phase, mark = "resume", G.frames
+			elseif G.frames - lastStroke >= every then
+				-- (on its way to the pause's step the player goes on shaping the ground)
+				stroke()
+			end
+		elseif phase == "paused" then
+			if G.frames - mark >= 90 then
+				speedReq(speed)
+				phase, mark = "resume", G.frames
+			end
+		elseif phase == "resume" then
+			if pa == nil then
+				phase, mark = "lead", G.frames
+			elseif G.frames - mark > 600 then
+				speedReq(speed)
+				mark = G.frames
+			end
+		end
+		return false
+	end
+	local tick
+	tick = function()
+		local okB, r = pcall(body)
+		if not okB then say("error " .. shortErr(r)); return autoFinish() end
+		if r ~= true then G.waits[#G.waits + 1] = { at = G.frames + 1, fn = tick } end
+	end
+	if G.session.pauseAt ~= nil then say("the session is paused already: inconclusive (run it with the session running)"); return autoFinish() end
+	tick()
+end
+
 -- (0.8.9 research, #261) Tree scan (MPFEVER_SCENARIO=treescan, host only, nothing built): for each town street segment without
 -- objects, the proposal data of a stop's replay as replayStop makes it (the segment replaced by its copy with a stop, the replay's
 -- context) and the trees and rocks the towns would see taken away (getAutoRemovalEntityImpact): the segments where a replayed

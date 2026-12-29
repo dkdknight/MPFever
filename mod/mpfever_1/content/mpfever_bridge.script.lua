@@ -13238,7 +13238,8 @@ local function sendTerrainCarrier(busy)
 	-- (a replay without town statistics of its own: its brush volume is never added to another build's, see SIM.townTag)
 	toSim("replaying", { nots = true })
 	-- (0.9.14, T2: with the edit's name, the simulation says when it applies the cells after their time, see SIM.terrainLate)
-	toSim("terrain_note", { v = tonumber(tostring(t.fnv):sub(-8), 16) or 0, at = a.at, uid = G.terrainHoldOn() and tostring(a.uid) or nil })
+	-- (G.terrainNoteAll: the terrainpause autotest, the name sent also with MPFEVER_TERRAINHOLD=0 for its "LATE terrain edit" line)
+	toSim("terrain_note", { v = tonumber(tostring(t.fnv):sub(-8), 16) or 0, at = a.at, uid = (G.terrainHoldOn() or G.terrainNoteAll) and tostring(a.uid) or nil })
 	local hx, hy = (t.x0 + math.floor(t.w / 2)) * 4 + 2, (t.y0 + math.floor(t.h / 2)) * 4 + 2
 	local h0 = nil
 	pcall(function() h0 = api.engine.terrain.getBaseHeightAt(api.type.Vec2f.new(hx, hy)) end)
@@ -16282,7 +16283,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modstreet modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
 	"replayfile restale rmorder roadtypes samestep samestep_at sandboxtown share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
-	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainsoak test_save tlphase townburst townburst_done towncross " ..
+	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainpause terrainsoak test_save tlphase townburst townburst_done towncross " ..
 	"trackmerge trackmergeui tradetest tramstop treeerase treeprobe treeremove treescan tutorial uiedit upgburst upgowner upgrade " ..
 	"wait waypoint wintabs " ):gmatch("%S+") do G.AUTOTEST_KINDS[n] = true end
 G.loadAutotest = function()
