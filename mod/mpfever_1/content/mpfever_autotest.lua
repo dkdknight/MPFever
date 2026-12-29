@@ -1039,7 +1039,11 @@ H.conedit = function(from, p)
 	end)
 	local params = C.marshal(pc.params) or {}
 	params.upgrade = true
-	local m = { toAdd = { { fileName = pc.fileName, params = params, transf = C.marshal(pc.transf), playerEntity = api.engine.util.getPlayer() } },
+	-- (0.9.15) for the owner of what it replaces, as the game's tool: with this player as the owner, another company's depot changed
+	-- hands on the builder's game only (a replay gives it back to its owner) and the games parted for "money,owners" (2026-12-29)
+	local okO, owner = pcall(R.ownerOf, pick)
+	if not okO or type(owner) ~= "number" or owner < 0 then owner = api.engine.util.getPlayer() end
+	local m = { toAdd = { { fileName = pc.fileName, params = params, transf = C.marshal(pc.transf), playerEntity = owner } },
 		toRemove = { pick }, old2newByRank = { [1] = 0 } }
 	local okp, sp = pcall(C.rebuildProposal, m, { noStreet = true, seed = 7919 })
 	if not okp then log("AUTOTEST conedit proposal error " .. shortErr(sp)); AUTO.results[#AUTO.results + 1] = "conedit: no proposal"; return tryOne() end

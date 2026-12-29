@@ -1,6 +1,11 @@
 MPFever - Changelog
 ===================
 
+0.9.15 - (in progress)
+
+  - AUTOTEST: the station edit scenario (conedit) builds for the owner of what it replaces, as the game's tool does: with
+    both games editing at once it gave another company's depot to its own player on the builder's game only.
+
 0.9.14 - 2026-12-29
 
   - REPORT SERVICE (the server list's PC, not in MPFever's zip): the service that takes MPFever's problem reports now takes
