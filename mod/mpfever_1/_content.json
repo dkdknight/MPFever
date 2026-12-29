@@ -9,6 +9,7 @@
         "mpfever_bar.res.lua",
         "mpfever_ui.res.lua",
         "mpfever_ui.script.lua",
+        "mpfever_wrap.css.lua",
         "mpfever_refs.lua",
         "mpfever_auto.lua",
         "mpfever_menu.lua",

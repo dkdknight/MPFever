@@ -32,15 +32,18 @@ def check(what, cond, extra=""):
         failures.append(what)
 
 
+COMMENT, LONG = re.compile(r"--\[(=*)\["), re.compile(r"\[(=*)\[")
+
+
 def strip(src):
     """The source without comments and strings (long or short), line structure kept."""
     out, i, n = [], 0, len(src)
     while i < n:
         c = src[i]
         if src.startswith("--", i):
-            m = re.match(r"--\[(=*)\[", src[i:])
+            m = COMMENT.match(src, i)   # (from i, without a copy of the rest of the file for each character: 280 s before)
             if m:
-                end = src.find("]" + m.group(1) + "]", i + m.end())
+                end = src.find("]" + m.group(1) + "]", m.end())
                 end = n if end < 0 else end + len(m.group(1)) + 2
                 out.append("\n" * src.count("\n", i, end))
                 i = end
@@ -55,9 +58,9 @@ def strip(src):
             out.append('""')
             i = j + 1
             continue
-        m = re.match(r"\[(=*)\[", src[i:])
-        if c == "[" and m:
-            end = src.find("]" + m.group(1) + "]", i + m.end())
+        m = LONG.match(src, i) if c == "[" else None
+        if m:
+            end = src.find("]" + m.group(1) + "]", m.end())
             end = n if end < 0 else end + len(m.group(1)) + 2
             out.append('""' + "\n" * src.count("\n", i, end))
             i = end
