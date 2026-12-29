@@ -18,6 +18,7 @@ of a new node (one key twice in CreateShapes' map), and counts it.
   - MPFEVER_GSNORENUM=0: as before, three assertions then 'bare' (the bug);
   - Organic Towns' numbering (segments first, nodes after) the same;
   - a tool's compact form with new nodes sent by a script: refused the same way;
+  - a signal added with the segments: it keeps the mod's number of its segment (its rank in the list named another one);
   - a build without new nodes, a computer company's build, another command: the forms of before;
   - the autotest scenario modstreet exists and loads the autotest module.
 Needs lupa (pip install lupa). Run: python tests/test_gsnorenum0914.py
@@ -85,6 +86,7 @@ api = {
     BaseEdgeTrack = { new = function() return {} end },
     BaseNode = { new = function() return {} end },
     PlayerOwned = { new = function() return {} end },
+    SimpleStreetProposal = { EdgeObject = { new = function() return {} end } },
     Context = { new = function() return {} end },
     LaneConfig = { new = function() return { transportModes = {} } end },
     Vec3f = { new = vec }, Vec2f = { new = function(x, y) return { x = x, y = y } end },
@@ -108,6 +110,8 @@ api.cmd.makeWorldBuildProposalCmd = function(p, ctx, ie, pi)
   for _, n in ipairs(ssp.nodesToAdd or {}) do nodes[#nodes + 1] = n.entity; map[n.entity] = true end
   for _, e in ipairs(ssp.edgesToAdd or {}) do segs[#segs + 1] = e.entity end
   SEEN[#SEEN + 1] = "nodes " .. table.concat(nodes, ",") .. " segments " .. table.concat(segs, ",")
+  SEENOBJ = nil
+  for _, o in ipairs(ssp.edgeObjectsToAdd or {}) do SEENOBJ = tostring(o.edgeEntity) .. "@" .. tostring(o.param) end
   if REFUSE_ALL then error("Unknown exception", 0) end
   for _, e in ipairs(ssp.edgesToAdd or {}) do
     if e.comp and e.comp.roadTemplate ~= nil and e.comp.roadTemplate ~= "" then
@@ -144,6 +148,9 @@ PT = script_build([node(-1003, -838.97, -139.19), node(-1001, -966.05, -44.87), 
 # Organic Towns' numbers (#665): the segments first, the nodes after, joined to nodes that are there
 OT = script_build([node(-3, 10, 10), node(-4, 50, 10)], [seg(-1, 50726, -3, "::/infrastructure/street/town/town_old_small.street_template"),
                                                         seg(-2, -3, -4, "::/infrastructure/street/town/town_old_small.street_template")])
+# the same with its segments out of order (three builds out of four in the reports) and a signal on the one numbered -1
+SIG = script_build([node(-3, 10, 10), node(-4, 50, 10)], [seg(-2, -3, -4), seg(-1, 50726, -3)]).replace("edgeObjectsToAdd = {}",
+                   'edgeObjectsToAdd = { { model = "::/infrastructure/signal/a.mdl", segmentEntity = -1, param = 0.25, oneWay = false, left = false, playerEntity = 48405, name = "s" } }')
 # a script's build that adds no node: a segment replaced between two nodes that are there
 NONODE = script_build([], [seg(-1, 35440, 50121)], "{ 89792 }")
 # a tool's compact form with a new node, sent by a script
@@ -208,6 +215,9 @@ check(r["calls"] == 1 and r["asserts"] == 0 and r["cmd"] is True and r["label"] 
 check(r["seen"] == ["nodes -1003,-1001,-1002 segments -1,-2"], "  with the mod's own numbers", r["seen"])
 r = run(L, OT)
 check(r["calls"] == 1 and r["cmd"] is True and r["seen"] == ["nodes -3,-4 segments -1,-2"], "Organic Towns' numbering: the same", r)
+r = run(L, SIG)
+check(r["label"] == "full/raw" and r["seen"] == ["nodes -3,-4 segments -2,-1"] and L.eval("SEENOBJ") == "-1@0.25",
+      "segments out of order, a signal on the one numbered -1: it stays on that one (not on the first of the list)", (r["seen"], L.eval("SEENOBJ"), r["err1"]))
 L.execute("REFUSE_ALL = true")
 r = run(L, PT)
 check(r["calls"] == 1 and r["cmd"] is False and r["nerr"] == 1 and (r["err1"] or "").startswith("full/raw: "),

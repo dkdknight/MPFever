@@ -1976,8 +1976,8 @@ end
 -- makeWorldBuildProposalCmd in the game's own form (streetProposal) with a "gsmod-" token, numbered as the mods number theirs,
 -- without overlap. As Parallel Tracks (#674): the nodes -1001 and -1002, the segments -1 and -2, the player's own, the player's
 -- context with the terrain aligned, playerInitiated true. MPFEVER_MODSTREET_NUM=track: its track of #674 beside the network,
--- three new nodes. MPFEVER_MODSTREET_NUM=ot, as Organic Towns (#665, with its node configurations): the segments -1 and
--- -2 first, the nodes -3 and -4 after, nobody's, a context with player -1, playerInitiated false. The form is first given to this
+-- three new nodes. MPFEVER_MODSTREET_NUM=ot, as Organic Towns (#665, with its node configurations): the segments -2 and
+-- -1 first, the nodes -3 and -4 after, nobody's, a context with player -1, playerInitiated false. The form is first given to this
 -- game's own factory, as the mod does before it sends (refused there: the scenario's form is wrong, nothing is shipped, nothing
 -- is proven). What it must show:
 --   - as it is: each game says "rebuilt as 'full/raw'" for each build, the street is built on every game with the same nodes and
@@ -2086,7 +2086,8 @@ H.modstreet = function(from, p)
 			all[#all + 1] = a
 			all[#all + 1] = b
 			local idS1, idS2, idA, idB = -1, -2, -1001, -1002
-			if ot then idA, idB = -3, -4 end
+			-- (its segments out of the list's order, as in three builds out of four)
+			if ot then idS1, idS2, idA, idB = -2, -1, -3, -4 end
 			local function node(id, at)
 				local ne = api.type.NodeAndEntity.new()
 				ne.entity = id

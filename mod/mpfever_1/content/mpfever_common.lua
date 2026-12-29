@@ -1817,6 +1817,9 @@ function C.rebuildProposal(m, opts)
 				for j, src in ipairs(st.edgesToAdd or st.addedSegments or {}) do
 					if type(src) == "table" and src.entity == o.segmentEntity then seIdx = -j end
 				end
+				-- (0.9.14: the mod's own form keeps the mod's own numbers of the segments, often not in the list's order: the rank
+				-- named another segment, or none)
+				if opts.raw and seIdx then seIdx = o.segmentEntity end
 				eo.edgeEntity = seIdx or o.segmentEntity
 				eo.param = o.param or 0.5
 				eo.oneWay = o.oneWay == true

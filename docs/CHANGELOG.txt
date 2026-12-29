@@ -15,11 +15,12 @@ MPFever - Changelog
     by every game with its nodes and segments numbered again. The game's factory raised an internal error on each of the
     first three forms ("pr.second"), the fourth form was refused by the engine, and the mod was told its build was made:
     none of the more than a thousand such builds of the reports was built, and the first of these errors in a game ended
-    the game four times out of ten (exit code 0xCFFFFFFF, six stops since 0.9.13). Such a build is no longer tried in a
-    renumbered or bare form: it is refused before the factory is called, the same way on every game, and the mod is told so.
-    The mods' builds that add nodes are still not built in a session; MPFEVER_GSRAWFIRST=1 (off: not proven in the game
-    yet) tries the mod's own form, with its own numbers, instead. The builds without new nodes, the windows' builds and the
-    computer companies' builds are not concerned. MPFEVER_GSNORENUM=0: the ten forms of before.
+    the game four times out of ten (exit code 0xCFFFFFFF, six stops since 0.9.13). The
+    mod's own form alone is now given to the factory, with the mod's own numbers and all its node configurations, the form
+    the mod's own game accepted a moment before: the build is made on every game (autotest "modstreet"). Refused, it is not
+    replayable, on every game alike. The builds without new nodes, the windows' builds and the computer companies' builds are
+    not concerned. MPFEVER_GSRAWFIRST=0: such a build is refused before the factory is called, the same way on every game.
+    MPFEVER_GSNORENUM=0: the ten forms of before.
   - FIX (#694): a street or track of another player refused here with a collision that names nodes or segments of this game
     that are no part of the build (the place is taken on this game: the games differ already) ended only after every
     other form was tried, one of which raised the same internal error of the game. The replay now ends at that first
@@ -27,7 +28,11 @@ MPFever - Changelog
     by the message (the game's language). Collisions with town buildings, trees, vehicles or constructions, and the builds
     that add or remove a construction, are left as before. MPFEVER_COLLSTOP=0: as before.
   - AUTOTEST: scenario "modstreet" (two street segments over two new nodes from a dead end, sent as a mod's game script
-    sends a build, with Parallel Tracks' numbers or Organic Towns'; with MPFEVER_GSRAWFIRST=1 it must be built on every game).
+    sends a build, with Parallel Tracks' numbers, its free track, or Organic Towns' with node configurations).
+  - FIX (#684): the long texts of MPFever's lobby page and Hub (the descriptions of the game options first) stayed on one line
+    and were cut at the edge of their card: the game no longer wraps a text by the width given to it. The mod now has a style
+    sheet (mpfever_wrap.css.lua) and every text of the body that is given a width goes on to a second line; the headings stay
+    on their line. MPFEVER_TEXTWRAP=0: as before.
   - FIX (#694, #664): the town tools of the game's sandbox mode (the mod Sandbox: the town builder and "remove a town") were
     not synchronised. They are tools of the game's own code: their command goes into the command list of the game of the
     player who clicks and never through a script, so MPFever saw nothing and sent nothing, and the town existed (or was gone)
