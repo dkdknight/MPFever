@@ -10,6 +10,14 @@ MPFever - Changelog
     downloaded file carry the project's name. A project may have its own GitHub key (github_token_mpzoo.txt), else the
     service's key is used. A report naming a project the service does not know is refused instead of landing in MPFever's
     issues. GET /api/health lists the projects ("reports"). MPFEVER_REPORTPROJECTS=0: MPFever alone, as before.
+  - FIX (#668): the mods put by hand into the game's own mods folder (<game>\mods, where Transport Fever 2's mods went) were
+    never compared between the host and the players: the game calls them "BuiltInMods", as its own mods, and MPFever
+    skipped them. Two players with two revisions of a train mod there played together: one game hid 31 of its models at
+    every load, and the games were reloaded every 3 to 4 minutes. The host now sends the fingerprint of each of these copies
+    and every player's MPFever compares the copy its own game runs with it (the game takes the copy of its mods folder
+    before any other, also for a mod the host has from the Mod Hub): another version shows as "other version than the
+    host's" on the Multiplayer page, with the copy to take out of that folder, and the host's game is not loaded until the
+    files are the same. The game's own mods (mods\release) are left alone. MPFEVER_BUILTINCHECK=0: not compared, as before.
 
 0.9.13 - 2026-12-24
 

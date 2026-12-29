@@ -131,8 +131,131 @@ namespace MPFever
             ok &= RunPersonalOff0912();
             ok &= RunLoadUnsafe0913();
             ok &= RunModFlood0913();
+            ok &= RunBuiltInCheck0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.14, #668) The mods put by hand into the game's own mods folder (the game's source "BuiltInMods") are compared
+        /// between the host and the players: Mods.GameCopy, GameFolderInfo (the host's fingerprint), GameFolderCompare.</summary>
+        static bool RunBuiltInCheck0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 mods of the game's own folder: " + what); ok &= cond; }
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-selftest-builtin-" + Guid.NewGuid().ToString("N"));
+            var kept = Environment.GetEnvironmentVariable("MPFEVER_BUILTINCHECK");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+                // a copy of a mod, <root>\<where>\<folder>: its mod.json and one script, whose content is its revision
+                string Copy(string where, string folder, string id, string rev)
+                {
+                    var d = Path.Combine(root, where, folder);
+                    Directory.CreateDirectory(Path.Combine(d, "res"));
+                    File.WriteAllText(Path.Combine(d, "mod.json"), "{\"modId\":\"" + id + "\"}");
+                    File.WriteAllText(Path.Combine(d, "res", "models.lua"), "return { rev = " + rev + " }");
+                    return d;
+                }
+                // one PC: the copy MPFever finds first of each mod, and the copies of its game's own mods folder
+                void Pc(Dictionary<string, string> found, Dictionary<string, string> inGame)
+                {
+                    Mods.TestDirs = new Dictionary<string, string>(found, StringComparer.OrdinalIgnoreCase);
+                    Mods.TestGameCopies = new Dictionary<string, string>(inGame, StringComparer.OrdinalIgnoreCase);
+                    Mods.Rescan();
+                    Mods.NoteLaunch();
+                }
+                var none = new Dictionary<string, string>();
+                string[] Row(Mods.Check c, string id) => c.View.Split(new[] { ";;" }, StringSplitOptions.None).Select(r => r.Split('|')).First(r => r[0] == id);
+
+                // 1. the host (#668): BR 189 "rev. 2" put into <game>\mods, the game's own campaign in <game>\mods\release
+                var hostBr = Copy("host-game", "mw_br189", "mw_br189", "2");
+                var campaign = Copy("release", "urbangames_campaign", "urbangames_campaign", "1");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hostBr, ["urbangames_campaign"] = campaign }, new Dictionary<string, string> { ["mw_br189"] = hostBr });
+                const string menu = "mw_br189|BR 189|BuiltInMods|;;urbangames_campaign|Campaign|BuiltInMods|";
+                var hostList = Mods.Describe(menu);
+                var sent = Mods.Parse(hostList);
+                Check(sent.First(e => e.Id == "mw_br189").Fp != "" && sent.First(e => e.Id == "mw_br189").Fp == Mods.Fingerprint(hostBr), "the host: a copy put into the game's mods folder is sent with its fingerprint");
+                Check(sent.First(e => e.Id == "urbangames_campaign").Fp == "", "  the game's own mod (mods\\release): none, as before");
+                var own = Row(Mods.Compare(hostList, true), "mw_br189");
+                Check(own[5] == "" && own[10] == "", "  the host's own list: nothing compared");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", "0");
+                Check(Mods.Parse(Mods.Describe(menu)).All(e => e.Fp == ""), "  MPFEVER_BUILTINCHECK=0: no fingerprint, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+
+                // 2. a player with the same files in its game's mods folder
+                var same = Copy("p-same", "mw_br189", "mw_br189", "2");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = same, ["urbangames_campaign"] = campaign }, new Dictionary<string, string> { ["mw_br189"] = same });
+                var c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "ok" && c.Differs.Count == 0 && c.Missing.Count == 0, "a player with the same copy in its game's mods folder: ok");
+                Check(Row(c, "urbangames_campaign")[5] == "", "  the game's own mod: not compared");
+
+                // 3. #668: "rev. 1" in the player's game folder
+                var old = Copy("p-old", "mw_br189_rev1", "mw_br189", "1");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = old }, new Dictionary<string, string> { ["mw_br189"] = old });
+                c = Mods.Compare(hostList, false);
+                var r = Row(c, "mw_br189");
+                Check(r[5] == "differs" && r[7] == "" && r[10] == "game" && r[11] == "1", "another revision there (#668): other version than the host's, needed, the copy to take away told to the menu");
+                Check(c.Differs.Count == 1 && c.Differs[0].StartsWith("BR 189 (") && c.Differs[0].Contains("mods\\mw_br189_rev1") && !c.Differs[0].Contains(root), "  the join stops; the message names the folder, not its full path");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", "0");
+                c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "" && Row(c, "mw_br189")[10] == "" && c.Differs.Count == 0, "  MPFEVER_BUILTINCHECK=0: not compared (the bug: the games loaded with two revisions)");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+                // ... also when the same PC holds the host's version elsewhere: the game takes its own folder's copy
+                var hub = Copy("p-hub", "4711", "mw_br189", "2");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hub }, new Dictionary<string, string> { ["mw_br189"] = old });
+                Check(Row(Mods.Compare(hostList, false), "mw_br189")[10] == "game", "  the host's version installed elsewhere too: the game folder's copy is the one compared");
+
+                // 4. a player with no copy in its game's mods folder: the installed one compared
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hub }, none);
+                c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "ok" && c.Differs.Count == 0, "no copy in the player's game folder, the host's version installed: ok");
+                var hubOld = Copy("p-hub-old", "4711", "mw_br189", "1");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hubOld }, none);
+                c = Mods.Compare(hostList, false);
+                r = Row(c, "mw_br189");
+                Check(r[5] == "differs" && r[10] == "hostgame" && r[11] == "1" && c.Differs.Count == 1 && c.Differs[0] == "BR 189", "  another version installed: other version, the host's game folder copy told to the menu");
+                Pc(none, none);
+                c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "" && c.Differs.Count == 0 && c.Missing.Count == 0, "  not found on this PC: left to the menu, which asks the game, as before");
+
+                // 5. a host of an older version sends no fingerprint: not compared
+                Pc(new Dictionary<string, string> { ["mw_br189"] = old }, new Dictionary<string, string> { ["mw_br189"] = old });
+                c = Mods.Compare("mw_br189|BR 189|BuiltInMods||assets||||", false);
+                Check(Row(c, "mw_br189")[5] == "" && c.Differs.Count == 0, "a host of an older version (no fingerprint): not compared");
+
+                // 6. the other way round: the host has the mod from the Mod Hub, the player a copy in its game's mods folder
+                var hostHub = Copy("host-hub", "9000", "selftest_wagons", "7");
+                var wagons = "selftest_wagons|Wagons|mod.io|" + Mods.Fingerprint(hostHub) + "|assets||9000|1|1";
+                var mine = Copy("p-wagons-hub", "9000", "selftest_wagons", "7");
+                var mineGame = Copy("p-wagons-game", "wagons_old", "selftest_wagons", "6");
+                Pc(new Dictionary<string, string> { ["selftest_wagons"] = mine }, new Dictionary<string, string> { ["selftest_wagons"] = mineGame });
+                c = Mods.Compare(wagons, false);
+                r = Row(c, "selftest_wagons");
+                Check(r[5] == "differs" && r[10] == "game" && c.Differs.Count == 1 && c.Differs[0].Contains("mods\\wagons_old"), "a Mod Hub mod of the host, another copy in the player's game folder: that copy is the one compared");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", "0");
+                c = Mods.Compare(wagons, false);
+                Check(Row(c, "selftest_wagons")[5] == "ok" && c.Differs.Count == 0, "  MPFEVER_BUILTINCHECK=0: the Mod Hub's copy compared, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+                // (the installed copy is an old one, the game folder's is the host's version: the game runs the host's version)
+                Pc(new Dictionary<string, string> { ["selftest_wagons"] = mineGame }, new Dictionary<string, string> { ["selftest_wagons"] = mine });
+                c = Mods.Compare(wagons, false);
+                Check(Row(c, "selftest_wagons")[5] == "ok" && Row(c, "selftest_wagons")[10] == "" && c.Differs.Count == 0, "  the game folder's copy is the host's version: ok, nothing listed");
+                // (no copy in the game's folder: as before)
+                Pc(new Dictionary<string, string> { ["selftest_wagons"] = mineGame }, none);
+                c = Mods.Compare(wagons, false);
+                Check(Row(c, "selftest_wagons")[5] == "differs" && Row(c, "selftest_wagons")[10] == "" && c.Differs.Count == 1 && c.Differs[0] == "Wagons", "  no copy in the game's folder: as before");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", kept);
+                Mods.TestDirs = null;
+                Mods.TestGameCopies = null;
+                Mods.Rescan();
+                Mods.NoteLaunch();
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
         }
 
         /// <summary>(0.9.13, #657) A mod's own commands: their log lines thinned out, the skipped ones counted apart in the

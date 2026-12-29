@@ -28041,6 +28041,45 @@
       "ko": "MPFever: 모드 {0}은(는) 한 게임이 이 모드 없이 실행되면 저장 게임의 로드 방식을 바꿉니다. 이제 저장 게임의 모드로 취급됩니다. 다음 세션에서는 모든 플레이어가 이 모드를 로드합니다.",
       "zh-CN": "MPFever：当某个游戏未加载模组 {0} 时，它会改变存档的加载方式。它现在算作存档的模组：下一次会话中所有玩家都会加载它。",
       "zh-TW": "MPFever：當某個遊戲未載入模組 {0} 時，它會改變存檔的載入方式。它現在算作存檔的模組：下一次工作階段中所有玩家都會載入它。"
+    },
+    "copy in the game's mods folder: {0}": {
+      "de": "Kopie im mods-Ordner des Spiels: {0}",
+      "es": "copia en la carpeta mods del juego: {0}",
+      "it": "copia nella cartella mods del gioco: {0}",
+      "nl": "kopie in de map mods van het spel: {0}",
+      "pl": "kopia w folderze mods gry: {0}",
+      "pt-BR": "cópia na pasta mods do jogo: {0}",
+      "ru": "копия в папке mods игры: {0}",
+      "ja": "ゲームの mods フォルダーにあるコピー: {0}",
+      "ko": "게임의 mods 폴더에 있는 사본: {0}",
+      "zh-CN": "游戏 mods 文件夹中的副本：{0}",
+      "zh-TW": "遊戲 mods 資料夾中的副本：{0}"
+    },
+    "The game takes the copy put into its own mods folder, which is not the host's version: take it out of that folder, or replace it with the host's, then restart the game.": {
+      "de": "Das Spiel nimmt die Kopie aus seinem eigenen mods-Ordner, die nicht der Version des Hosts entspricht: Nimm sie aus diesem Ordner heraus oder ersetze sie durch die des Hosts und starte dann das Spiel neu.",
+      "es": "El juego usa la copia colocada en su propia carpeta mods, que no es la versión del anfitrión: sácala de esa carpeta o sustitúyela por la del anfitrión, y luego reinicia el juego.",
+      "it": "Il gioco usa la copia messa nella sua cartella mods, che non è la versione dell'host: toglila da quella cartella o sostituiscila con quella dell'host, poi riavvia il gioco.",
+      "nl": "Het spel neemt de kopie uit zijn eigen map mods, die niet de versie van de host is: haal hem uit die map of vervang hem door die van de host, en start het spel dan opnieuw.",
+      "pl": "Gra używa kopii umieszczonej w jej własnym folderze mods, która nie jest wersją hosta: wyjmij ją z tego folderu albo zastąp wersją hosta, a potem uruchom grę ponownie.",
+      "pt-BR": "O jogo usa a cópia colocada na própria pasta mods dele, que não é a versão do anfitrião: tire-a dessa pasta ou substitua-a pela do anfitrião, depois reinicie o jogo.",
+      "ru": "Игра берёт копию из своей собственной папки mods, которая не совпадает с версией хоста: уберите её из этой папки или замените версией хоста, затем перезапустите игру.",
+      "ja": "ゲームは自身の mods フォルダーに置かれたコピーを使っていますが、ホストのバージョンではありません。そのフォルダーから取り出すか、ホストのものに置き換えてから、ゲームを再起動してください。",
+      "ko": "게임이 자체 mods 폴더에 넣어 둔 사본을 사용하지만 호스트 버전이 아닙니다. 그 폴더에서 꺼내거나 호스트의 사본으로 바꾼 뒤 게임을 다시 시작하세요.",
+      "zh-CN": "游戏使用的是放在它自己 mods 文件夹中的副本，但它不是主机的版本：请把它移出该文件夹，或替换为主机的版本，然后重新启动游戏。",
+      "zh-TW": "遊戲使用的是放在它自己 mods 資料夾中的副本，但它不是主機的版本：請把它移出該資料夾，或替換為主機的版本，然後重新啟動遊戲。"
+    },
+    "The host's game takes a copy put into its own mods folder, which is not your version: ask the host for its files, or the host takes it out of that folder.": {
+      "de": "Das Spiel des Hosts nimmt eine Kopie aus seinem eigenen mods-Ordner, die nicht deiner Version entspricht: Bitte den Host um seine Dateien, oder der Host nimmt sie aus diesem Ordner heraus.",
+      "es": "El juego del anfitrión usa una copia colocada en su propia carpeta mods, que no es tu versión: pide sus archivos al anfitrión, o que el anfitrión la saque de esa carpeta.",
+      "it": "Il gioco dell'host usa una copia messa nella sua cartella mods, che non è la tua versione: chiedi all'host i suoi file, oppure l'host la toglie da quella cartella.",
+      "nl": "Het spel van de host neemt een kopie uit zijn eigen map mods, die niet jouw versie is: vraag de host om zijn bestanden, of de host haalt hem uit die map.",
+      "pl": "Gra hosta używa kopii umieszczonej w jej własnym folderze mods, która nie jest twoją wersją: poproś hosta o jego pliki albo host wyjmuje ją z tego folderu.",
+      "pt-BR": "O jogo do anfitrião usa uma cópia colocada na própria pasta mods dele, que não é a sua versão: peça os arquivos ao anfitrião, ou o anfitrião a tira dessa pasta.",
+      "ru": "Игра хоста берёт копию из своей собственной папки mods, которая не совпадает с вашей версией: попросите у хоста его файлы, либо хост убирает её из этой папки.",
+      "ja": "ホストのゲームは自身の mods フォルダーに置かれたコピーを使っていますが、あなたのバージョンではありません。ホストにそのファイルをもらうか、ホストがそのフォルダーから取り出してください。",
+      "ko": "호스트의 게임이 자체 mods 폴더에 넣어 둔 사본을 사용하지만 내 버전이 아닙니다. 호스트에게 파일을 요청하거나, 호스트가 그 폴더에서 꺼내야 합니다.",
+      "zh-CN": "主机的游戏使用的是放在它自己 mods 文件夹中的副本，但它不是你的版本：请向主机索取其文件，或由主机把它移出该文件夹。",
+      "zh-TW": "主機的遊戲使用的是放在它自己 mods 資料夾中的副本，但它不是你的版本：請向主機索取其檔案，或由主機把它移出該資料夾。"
     }
   }
 }

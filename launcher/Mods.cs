@@ -484,8 +484,11 @@ namespace MPFever
             catch { }
             if (!localFirst) roots.AddRange(local);
             var allCopies = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            // ((0.9.14, #668) the mods a player put into the game's own mods folder, see GameCopy)
+            var inGame = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string gameMods = null;
             try { foreach (var lib in GameInstall.SteamLibraries()) roots.Add(Path.Combine(lib, "steamapps", "workshop", "content", GameInstall.AppId)); } catch { }
-            try { var g = GameInstall.FindGameDir(); if (g != null) { roots.Add(Path.Combine(g, "mods")); roots.Add(Path.Combine(g, "mods", "release")); } } catch { }
+            try { var g = GameInstall.FindGameDir(); if (g != null) { gameMods = Path.Combine(g, "mods"); roots.Add(gameMods); roots.Add(Path.Combine(g, "mods", "release")); } } catch { }
             foreach (var root in roots)
             {
                 try
@@ -503,6 +506,8 @@ namespace MPFever
                         id = id ?? Path.GetFileName(d);
                         if (!allCopies.TryGetValue(id, out var cl)) allCopies[id] = cl = new List<string>();
                         cl.Add(d);
+                        // ((0.9.14, #668) a folder with a mod.json directly in the game's own mods folder: a player's copy, see GameCopy)
+                        if (gameMods != null && string.Equals(root, gameMods, StringComparison.OrdinalIgnoreCase) && !inGame.ContainsKey(id) && File.Exists(Path.Combine(d, "mod.json"))) inGame[id] = d;
                         if (!map.ContainsKey(id)) map[id] = d;
                         else if (localFirst && local.Any(l => map[id].StartsWith(l, StringComparison.OrdinalIgnoreCase)))
                             lock (dupLocal) if (!dupLocal.ContainsKey(id)) dupLocal[id] = map[id];
@@ -511,7 +516,94 @@ namespace MPFever
                 catch { }
             }
             lock (copiesGate) { copies = allCopies; localRoots = local; }
+            lock (copiesGate) gameCopies = inGame;   // (0.9.14, #668)
             return map;
+        }
+
+        // ---- (0.9.14, #668) the mods put by hand into the game's own mods folder
+        // #668 (2026-12-24, JumperGaming's host and oleks, 0.9.13, 137 mods): a resynchronisation every 3 to 4 minutes, 8 in 29
+        // minutes of play, "vehicles" apart at the first check after every load (a train with 180 passengers on one game and 150
+        // on the other). 59 of the 137 mods were in the game's own folder (<game>\mods\<folder>, as Transport Fever 2's mods were
+        // installed; the game gives them the source "BuiltInMods", as its own mods of mods\release: "modHubId=BuiltInMods,mw_br189"),
+        // and the two PCs did not hold the same files there: BR 189 was "rev. 2" on the host's game and "rev. 1" on oleks's, which
+        // hid 31 of its models at every load. The game's log told which copy it ran ("Multiple (2) mods with same id found
+        // mw_br101, the one from mods/mw_br101/ has been selected": 16 times in the two logs, always the game folder's copy; #315:
+        // the same line for a mod that was in local\mods too).
+        // MPFever compared none of them: a mod of source "BuiltInMods" was "the game's own", with no fingerprint.
+        // Now a mod found in the game's mods folder, outside the game's own mods (mods\release: the campaign, the sandbox...,
+        // the same files on every PC of a game build, left alone as before), is a player's copy: the host sends its fingerprint
+        // and every player's launcher compares the copy its game runs with it, as for a mod of the Mod Hub ("other version than
+        // the host's", the join stops before the load). A player's copy there is also the one compared for a mod the host has from
+        // a Mod Hub, as the game takes it before any other. MPFEVER_BUILTINCHECK=0: not compared, as before.
+        public static bool BuiltInCheckOn() => Environment.GetEnvironmentVariable("MPFEVER_BUILTINCHECK") != "0";
+
+        static Dictionary<string, string> gameCopies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>(selftest, with TestDirs) the copies in the game's own mods folder: id, folder</summary>
+        internal static Dictionary<string, string> TestGameCopies;
+
+        /// <summary>(0.9.14, #668) The copy of a mod in the game's own mods folder (&lt;game&gt;\mods\&lt;folder&gt; with a mod.json), put
+        /// there by a player: the copy the game runs when there is one. Null when there is none; the game's own mods
+        /// (mods\release) never count.</summary>
+        public static string GameCopy(string id)
+        {
+            if (id == null) return null;
+            if (TestDirs != null) return TestGameCopies != null && TestGameCopies.TryGetValue(id, out var t) ? t : null;
+            Dir(id);
+            lock (copiesGate) return gameCopies.TryGetValue(id, out var d) ? d : null;
+        }
+
+        /// <summary>(0.9.14, #668) A differing mod's name for the messages, with the copy of the game's own mods folder that the
+        /// game runs (its folder's name only: "mods\mw_br189").</summary>
+        internal static string DiffersGameCopy(string name, string gameCopy) =>
+            name + " (" + F("copie du dossier mods du jeu : {0}", "copy in the game's mods folder: {0}", "mods\\" + Path.GetFileName((gameCopy ?? "").TrimEnd('\\', '/'))) + ")";
+
+        /// <summary>(0.9.14, #668) Whether the host's list gives this mod as one of the game's mods folder (its game's source
+        /// "BuiltInMods"; a DLC is not).</summary>
+        static bool GameFolderSource(Entry e) => e.Source.IndexOf("BuiltIn", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>(0.9.14, #668) The host (Describe): a mod its game runs from its own mods folder, put there by a player, gets
+        /// that copy's fingerprint for the players' launchers to compare. The game's own mods (no copy of that kind) and the
+        /// DLCs: none, as before.</summary>
+        static Tuple<string, string, string> GameFolderInfo(Entry e, Tuple<string, string, string> i)
+        {
+            if (!GameFolderSource(e) || !BuiltInCheckOn()) return i;
+            var gc = GameCopy(e.Id);
+            return gc == null ? i : Tuple.Create(FingerprintOf(gc), i.Item2, i.Item3);
+        }
+
+        /// <summary>(0.9.14, #668) A player (Compare, after its own comparison of each mod of the host's list): the copy of the game's
+        /// own mods folder counted, on either side.
+        /// - A mod the host's game runs from its mods folder (the host sent its fingerprint): compared here for the first time,
+        ///   with this PC's copy of its game's mods folder, else with the installed one. Another version: "differs", needed (a mod
+        ///   of that source is never left out of a load, so no "play without it"), the join stops as for any other mod. Not found
+        ///   here: left to the menu, which asks the game, as before.
+        /// - A mod the host has from elsewhere (a Mod Hub, its own mods), of which this PC holds a copy in its game's mods folder:
+        ///   that copy is the one this game runs, so the outcome is the one of that copy, in place of the installed one's.
+        /// Returns the row's "fix" for the menu: "game" (this PC's copy in its game's mods folder is not the host's version),
+        /// "hostgame" (the host's game runs a copy of its own mods folder, this PC's installed version is another), or null.</summary>
+        static string GameFolderCompare(Entry e, Check c, ref string here, ref string personal, ref bool leaveOut)
+        {
+            if (!BuiltInCheckOn() || e.Fp == "" || e.Source.Equals("DLC", StringComparison.OrdinalIgnoreCase)) return null;
+            var gc = GameCopy(e.Id);
+            if (GameFolderSource(e))
+            {
+                var d = gc ?? Dir(e.Id);
+                var fp = d == null ? "" : FingerprintOf(d);
+                if (fp == "") return null;
+                if (fp == e.Fp) { here = "ok"; return null; }
+                here = "differs"; personal = ""; leaveOut = false;
+                c.Differs.Add(gc != null ? DiffersGameCopy(e.Name, gc) : e.Name);
+                return gc != null ? "game" : "hostgame";
+            }
+            // (only where the two versions were compared: a copy moved out, a mod installed since the start or not found stay so)
+            if (gc == null || (here != "ok" && here != "differs")) return null;
+            var mine = FingerprintOf(gc);
+            if (mine == "") return null;
+            if (here == "differs" && personal == "") c.Differs.Remove(DiffersName(e.Name, DuplicateLocal(e.Id)));
+            here = mine == e.Fp ? "ok" : "differs";
+            if (here != "differs" || personal != "") return null;
+            c.Differs.Add(DiffersGameCopy(e.Name, gc));
+            return "game";
         }
 
         // (0.8.1, MODOLDCOPY) every copy of each mod found (in the scan's order) and this player's own mods folders (local\mods,
@@ -1131,6 +1223,7 @@ namespace MPFever
             return string.Join(";;", Parse(list).Select(e =>
             {
                 var i = BuiltIn(e) ? Tuple.Create("", Assets, "built in") : Info(e.Id);
+                i = GameFolderInfo(e, i);   // (0.9.14, #668) a copy put into the game's own mods folder: its fingerprint
                 // (0.8.1) the host's (or server's) own old copy in local\mods: said in its log, every player would differ
                 if (!BuiltIn(e)) DuplicateLocal(e.Id);
                 string p = BuiltIn(e) || Off.Contains(e.Id) ? "" : Forced.Contains(e.Id) ? "forced" : i.Item3 == "" ? "auto" : "";
@@ -1175,10 +1268,13 @@ namespace MPFever
                     else if (e.Fp != "" && mine.Item1 != "") { here = mine.Item1 == e.Fp ? "ok" : "differs"; if (here == "differs" && personal == "") c.Differs.Add(DiffersName(e.Name, DuplicateLocal(e.Id))); }
                     if (kind == "") kind = mine.Item2;
                 }
+                // (0.9.14, #668) ... and the copy of the game's own mods folder, the one a game runs: see GameFolderCompare
+                string gameFix = isHost ? null : GameFolderCompare(e, c, ref here, ref personal, ref leaveOut);
                 var v = Judge(e.Id, kind, !BuiltIn(e) && ApiOf(e.Id));
                 if (v.Level == "bad") c.Bad.Add(e.Name);
                 // (0.8.1, MODOLDCOPY) another version because of a copy in this player's own mods: "hub" or "local" (see OldCopyFix)
                 string fix = here == "differs" && personal == "" ? OldCopyFix(e.Id, e.Fp) : "";
+                if (gameFix != null) fix = gameFix;
                 // (0.9.6, #471) "1": no "play without it" for this one (the menu hides its button)
                 rows.Add(string.Join("|", Clean(e.Id), Clean(e.Name), Clean(e.Source), kind, v.Level, here, Clean(v.Note), personal, e.Hub, e.Size, fix, leaveOut ? "0" : "1"));
             }
