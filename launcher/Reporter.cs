@@ -909,6 +909,12 @@ namespace MPFever
             return sb.Append('"').ToString();
         }
 
+        /// <summary>(0.9.15) Where each piece of total bytes begins, and its length.</summary>
+        internal static IEnumerable<KeyValuePair<int, int>> Pieces(int total, int size)
+        {
+            for (int at = 0; at < total; at += size) yield return new KeyValuePair<int, int>(at, Math.Min(size, total - at));
+        }
+
         /// <summary>(0.7.9) The report sent to MPFever's report service (the server list's PC, see serverlist\Reports.cs).</summary>
         public static Uploaded Upload(string url, string zip, string title, string body)
         {
@@ -918,12 +924,19 @@ namespace MPFever
             try { if (System.Net.ServicePointManager.SecurityProtocol != System.Net.SecurityProtocolType.SystemDefault) System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12; } catch { }
             var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
             req.Method = "POST";
-            req.Timeout = req.ReadWriteTimeout = 120000;
+            // (0.9.15, #702: CF's report of 30 MB never arrived, "the request was aborted: timed out") The whole report was one write,
+            // with 120 s for all of it: over 2 Mbit/s of upload needed. Now in pieces of 64 KB, each with its own 120 s, sent as they
+            // are written (no copy kept by the request), then 5 minutes for the answer. MPFEVER_REPORTPIECES=0: as before
+            bool pieces = Environment.GetEnvironmentVariable("MPFEVER_REPORTPIECES") != "0";
+            req.Timeout = pieces ? 300000 : 120000;
+            req.ReadWriteTimeout = 120000;
+            if (pieces) req.AllowWriteStreamBuffering = false;
             req.UserAgent = "MPFever/" + MainForm.Version;
             req.ContentType = "application/octet-stream";
             req.ServicePoint.Expect100Continue = false;
             req.ContentLength = data.Length;
-            using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+            using (var s = req.GetRequestStream())
+                foreach (var pc in Pieces(data.Length, pieces ? 65536 : data.Length)) s.Write(data, pc.Key, pc.Value);
             string answer;
             try
             {

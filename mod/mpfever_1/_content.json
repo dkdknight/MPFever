@@ -14,6 +14,7 @@
         "mpfever_auto.lua",
         "mpfever_menu.lua",
         "mpfever_pause.lua",
+        "mpfever_early.lua",
         "mpfever_co.lua",
         "mpfever_eco.lua",
         "mpfever_progression.lua",

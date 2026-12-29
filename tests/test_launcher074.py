@@ -49,7 +49,7 @@ check("GameInstall.InstallMod()" in main[main.index("void InitInstall()"):main.i
 ls = menu[menu.index("local function listSaves()"):menu.index("-- The mods of a savegame (MPFever left out)")]
 check('not name:find("^MPFever resync")' not in ls and 'local function isResyncSave(name)' in menu,
       "L3. the resynchronisations' copies are listed (the Host tab filters them)")
-check("(showResync:old() or not isResyncSave(s.saveName))" in menu and "builtin.CheckBox{" in menu
+check("(showResync:old() or s == newest or not (isResyncSave(s.saveName) or isAutosave(s.saveName)))" in menu and "builtin.CheckBox{" in menu
       and "onValueChange = function(v) showResync:set(v == 1) end" in menu, "L3. a box shows them, off by default")
 check("SendPctOf(id)" in main and "Tick();" in main and 'Environment.GetEnvironmentVariable("MPFEVER_SENDPCT") != "0"' in main,
       "L4. the host counts the parts sent to each player and puts the percent in the players' status")

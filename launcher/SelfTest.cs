@@ -141,6 +141,7 @@ namespace MPFever
             ok &= RunLoadCmp0914();
             ok &= RunSteamManifest0914();
             ok &= RunModWarn0914();
+            ok &= RunRejoin0915();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
         }
@@ -292,6 +293,46 @@ namespace MPFever
             C(body.Contains("The game did not answer and was closed (code 0xCFFFFFFF).") && !body.Contains("The game crashed."), "the issue says it in place of 'The game crashed.'");
             var body2 = Reporter.IssueBody("r.zip", 10, "Report made 2026-12-27 19:25:00 after a crash of the game", true, sent: true);
             C(body2.Contains("The game crashed.") && !body2.Contains("did not answer"), "  a crash: 'The game crashed.', as before");
+            return ok;
+        }
+
+        /// <summary>(0.9.15, #700 #701 #702) A player who comes back with their game still running, a host who loads another savegame
+        /// by the game's own menu, a report sent in pieces.</summary>
+        static bool RunRejoin0915()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.15 " + what); ok &= c; }
+            C(MainForm.UncomparedPlayer(true, false, false, false, false, false), "return: a player who builds and is not among the games gets the host's game");
+            C(MainForm.UncomparedPlayer(true, false, false, true, true, false), "  so does one left among those who look at the mods");
+            C(!MainForm.UncomparedPlayer(true, false, false, true, false, false), "  not a player who is compared");
+            C(!MainForm.UncomparedPlayer(true, true, false, false, false, false) && !MainForm.UncomparedPlayer(true, false, true, false, false, false)
+                && !MainForm.UncomparedPlayer(false, false, false, false, false, false), "  not during a resynchronisation or the lobby's start, nor before the session");
+            C(!MainForm.UncomparedPlayer(true, false, false, false, false, true), "  once per connection");
+            C(MainForm.HostLoadedAnother(true, false, true, false, false, null), "host's reload: ready again without an order of MPFever = another savegame");
+            C(!MainForm.HostLoadedAnother(true, true, true, false, false, null), "  not after a resynchronisation's or the lobby's load");
+            C(!MainForm.HostLoadedAnother(false, false, true, false, false, null), "  not another player's game");
+            C(!MainForm.HostLoadedAnother(true, false, false, false, false, null) && !MainForm.HostLoadedAnother(true, false, true, false, true, null), "  not without a session, nor on a dedicated server");
+            C(!MainForm.HostLoadedAnother(true, false, true, false, false, "0"), "  MPFEVER_HOSTRELOAD=0: as before");
+            C(MainForm.MissingParts(new[] { new byte[1], null, new byte[1], null }) == "1,3" && MainForm.MissingParts(new[] { new byte[1] }) == ""
+                && MainForm.MissingParts(null) == "*", "lost parts: the missing ones are named, all of them when none came");
+            C(string.Join(",", MainForm.PartsNamed("1,3,3,-1,9,x", 4)) == "1,3" && MainForm.PartsNamed("*", 3).Length == 3 && MainForm.PartsNamed("", 3).Length == 0
+                && MainForm.PartsNamed(null, 3).Length == 0, "  only numbers of that game, each once");
+            var kd = Path.Combine(Path.GetTempPath(), "mpf_prev_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(kd);
+            try
+            {
+                string At(string n) => Path.Combine(kd, n);
+                File.WriteAllText(At("MPFever resync.sav"), "new"); File.WriteAllText(At("MPFever resync.jpg"), "pic"); File.WriteAllText(At("MPFever resync previous.sav"), "old");
+                C(MainForm.KeepPrevious(At("MPFever resync.sav"), "MPFever resync previous", 0) == null && File.ReadAllText(At("MPFever resync previous.sav")) == "new"
+                    && File.Exists(At("MPFever resync previous.jpg")) && !File.Exists(At("MPFever resync.sav")), "the resynchronisation's copy before is kept, in place of the older one");
+                File.WriteAllText(At("MPFever resync.sav"), "newer");
+                C(MainForm.KeepPrevious(At("MPFever resync.sav"), "MPFever resync previous", long.MaxValue) != null && File.ReadAllText(At("MPFever resync previous.sav")) == "new"
+                    && File.Exists(At("MPFever resync.sav")) && MainForm.KeepPrevious(null, "x", 0) == null, "  not on a full disk, nothing without a savegame");
+            }
+            finally { try { Directory.Delete(kd, true); } catch { } }
+            var p = Reporter.Pieces(150000, 65536).ToArray();
+            C(p.Length == 3 && p[0].Key == 0 && p[0].Value == 65536 && p[1].Key == 65536 && p[2].Key == 131072 && p[2].Value == 150000 - 131072, "report: 150000 bytes in 3 pieces that follow each other");
+            C(Reporter.Pieces(65536, 65536).Count() == 1 && Reporter.Pieces(1, 65536).Single().Value == 1 && !Reporter.Pieces(0, 65536).Any(), "  a full piece alone, one byte, nothing");
             return ok;
         }
 

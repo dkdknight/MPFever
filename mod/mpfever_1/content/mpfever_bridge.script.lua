@@ -2156,6 +2156,16 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 			log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err)
 			return result
 		end
+	elseif a.tok == "mod" and a.speed and type(a.args) == "table" then
+		-- (0.9.15, #700: a listed mod's speed order, see DET.mod.speed: its vehicle may have been sold since, on every game alike)
+		local e = a.args[1]
+		if a.fn == "makeScriptingSendEventCmd" then e = type(a.args[4]) == "table" and a.args[4].entity or nil end
+		local okV, has = pcall(function() return api.engine.entityExists(e) and api.engine.getComponent(e, api.type.ComponentType.TRANSPORT_VEHICLE) ~= nil end)
+		if not (okV and has) then
+			result.err = "mod command on entity " .. tostring(e) .. ", which is not a vehicle here"
+			if not C.modSkipNote(a, result) then log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err) end
+			return result
+		end
 	elseif (a.tok == "mod" or nameGuard) and type(a.args) == "table" then
 		local need, what = api.type.ComponentType.LINE, "a line"
 		if nameGuard or os.getenv("MPFEVER_MODANYTARGET") ~= "0" then
@@ -2582,7 +2592,9 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 		if result.answered then done(result) end
 		return result
 	end
-	if not a.batchQuiet then log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " at t=" .. tostring(gameTime()) .. " -> " .. (result.success and "OK" or "REFUSED")) end
+	-- (0.9.15, #700: the speed orders of a signalling mod come by the thousand: those that go well are said 20 times)
+	if a.speed and result.success then C.speedOk = (C.speedOk or 0) + 1 end
+	if not a.batchQuiet and not (a.speed and result.success and C.speedOk > 20) then log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " at t=" .. tostring(gameTime()) .. " -> " .. (result.success and "OK" or "REFUSED")) end
 	return result
 end
 
@@ -3255,6 +3267,14 @@ end
 local DET = {}
 local function installRandom()
 	if DET.random and math.random == DET.random then return end
+	-- (0.9.15, #700: a new Lua state loads this script once ahead of the game's scripts, see early(), and once more in its turn: the
+	-- second copy takes over the first one's draws, with their counts, instead of starting them again)
+	local first = package.loaded["mpfever_det"]
+	if first and first ~= DET and math.random == first.random then
+		for _, k in ipairs({ "random", "seed", "origSeed", "origRandom", "hashKey" }) do DET[k] = first[k] end
+		DET.first = first
+		return
+	end
 	local lastT, counts, seeds = -1, {}, {}
 	local function mix(h)
 		for _ = 1, 3 do
@@ -3327,6 +3347,8 @@ local function installRandom()
 	math.random = DET.random
 	math.randomseed = DET.seed
 	DET.hashKey = placeHash
+	DET.first = nil
+	package.loaded["mpfever_det"] = DET
 	log("deterministic math.random installed")
 end
 
@@ -3341,13 +3363,15 @@ end
 -- loan script (DET.EVENT_SCRIPTS); once per Lua state. MPFEVER_DETEVENT=0: as before
 DET.EVENT_SCRIPTS = { ["::/game_mechanics/finance/loan.script"] = true }
 function DET.ctxEnter(key)
-	local prev = { DET.ctxCounts, DET.ctxHash }
-	DET.ctxCounts = {}
-	DET.ctxHash = DET.hashKey and DET.hashKey(key) or 0
+	local d = DET.first or DET
+	local prev = { d.ctxCounts, d.ctxHash }
+	d.ctxCounts = {}
+	d.ctxHash = DET.hashKey and DET.hashKey(key) or 0
 	return prev
 end
 function DET.ctxLeave(prev)
-	DET.ctxCounts, DET.ctxHash = prev[1], prev[2]
+	local d = DET.first or DET
+	d.ctxCounts, d.ctxHash = prev[1], prev[2]
 end
 -- fn(...) run inside the context key; errors go on after the context is left
 function DET.inCtx(key, fn, ...)
@@ -3433,6 +3457,30 @@ end
 -- too), and the other games drop their own. (MPFEVER_MODHOST=0: as before, every game applies its own)
 DET.mod = { hostOnly = { makeEntitySetNameCmd = true, makeEntitySetColorCmd = true, makeLineUpdateCmd = true } }
 
+-- (0.9.15, #700) A signalling mod that drives the trains' speed from its simulation script (Signalisation SNCF: a new top speed for
+-- a braking train at each of its calculations, the departure held at a platform) keeps what it measured in its Lua state. The
+-- engine runs the scripts in two Lua states that take the batches of steps in turn, and a batch is not as long on every game: the
+-- same step runs in one state here and in the other there, the same order left at another step, and a train ended a few metres
+-- apart ("vehicles" in the checks). For the mods listed here these orders too come from the host's game only, applied by every
+-- game at the same step. Only the listed mods: another mod's orders are left as they are, and at once.
+-- MPFEVER_MODSPEED=0: every game its own, as before; MPFEVER_MODSPEEDMODS=<id>,<id>: other mods' ids (their beginning) listed too
+DET.mod.speed = { makeVehicleSetModifiersCmd = true, makeVehicleSetManualDepartureCmd = true, makeScriptingSendEventCmd = true }
+DET.mod.speedMods = { "signalisation_francaise" }
+if os.getenv("MPFEVER_MODSPEED") == "0" then DET.mod.speedMods = {} else
+	for id in tostring(os.getenv("MPFEVER_MODSPEEDMODS") or ""):gmatch("[^,%s]+") do DET.mod.speedMods[#DET.mod.speedMods + 1] = id end
+end
+-- whether a command (its name and arguments) sent by the script `src` is such an order. Of the script events, only the one that
+-- has the game work out a vehicle's speed again (vehicle_modifier.script.tl)
+DET.mod.isSpeed = function(name, args, src)
+	if not DET.mod.speed[name] then return false end
+	if name == "makeScriptingSendEventCmd" and not (args[2] == "VehicleModifier" and type(args[4]) == "table" and type(args[4].entity) == "number") then return false end
+	src = src:gsub("^[@=]", "")
+	for _, id in ipairs(DET.mod.speedMods) do
+		if src:sub(1, #id) == id then return true end
+	end
+	return false
+end
+
 function DET.installModCmds()
 	local MODCMD = DET.mod
 	if MODCMD.installed or os.getenv("MPFEVER_MODHOST") == "0" or not C.ACTIVE then return end
@@ -3454,6 +3502,21 @@ function DET.installModCmds()
 					return cmd
 				end
 			end)
+		end
+	end
+	-- (0.9.15, #700: the speed orders of the listed mods, see DET.mod.speed; whose they are is looked at when they are sent)
+	if #MODCMD.speedMods > 0 then
+		for name, _ in pairs(MODCMD.speed) do
+			local okF, fn = pcall(function() return api.cmd[name] end)
+			if okF and fn ~= nil then
+				pcall(function()
+					api.cmd[name] = function(...)
+						local cmd = fn(...)
+						if cmd ~= nil then tags[cmd] = { name = name, args = { n = select("#", ...), ... }, speed = true } end
+						return cmd
+					end
+				end)
+			end
 		end
 	end
 	-- (0.7.11, #158: Julian's game, 2026-11-08 18:33) a mod's own custom entity commands, from its game script on every game
@@ -3527,6 +3590,7 @@ function DET.installModCmds()
 		end
 		-- (MPFever's own replays of these commands, and anything not tagged, go to the engine)
 		if tag == nil or src:find("mpfever", 1, true) or (C.ROLE ~= "host" and C.ROLE ~= "client") then return origSend(cmd, cb, ...) end
+		if tag.speed and not MODCMD.isSpeed(tag.name, tag.args, src) then return origSend(cmd, cb, ...) end
 		local file = src:match("([^/]*)$") or src
 		local okT, now = pcall(gameTime)
 		now = okT and now or 0
@@ -3557,7 +3621,7 @@ function DET.installModCmds()
 				log("mod command " .. tag.name .. " from " .. file .. " cannot be shipped (" .. tostring(margs) .. "): applied here only (desync risk)")
 				return origSend(cmd, cb, ...)
 			end
-			C.appendFile(C.DIR .. BS .. "sim_mods.log", C.line("mod_req", { fn = tag.name, args = margs, mod = file, t = now }))
+			C.appendFile(C.DIR .. BS .. "sim_mods.log", C.line("mod_req", { fn = tag.name, args = margs, mod = file, t = now, speed = tag.speed }))
 		else
 			dropped = dropped + 1
 			if dropped % 200 == 0 then log("mod commands dropped here so far: " .. dropped) end
@@ -11175,6 +11239,41 @@ G.modSkip = function(p, now, nameOf)
 	return false
 end
 
+-- (0.9.15, #700) The speed orders of the listed mods (see DET.mod.speed), written by the host's simulation since the last frame:
+-- of several top speeds of one vehicle only the newest is kept, in its place. The other commands are left as they came.
+G.modSpeedLast = function(list)
+	local newest, out = {}, {}
+	for i, p in ipairs(list) do
+		if p.speed and p.fn == "makeVehicleSetModifiersCmd" and type(p.args) == "table" then newest[tostring(p.args[1])] = i end
+	end
+	for i, p in ipairs(list) do
+		if not (p.speed and p.fn == "makeVehicleSetModifiersCmd" and type(p.args) == "table" and newest[tostring(p.args[1])] ~= i) then out[#out + 1] = p end
+	end
+	return out
+end
+-- ... and shipped at once: no wait for the vehicle's key, none of the filters below (the mod sends an order once and remembers it),
+-- and no company named (the host's game sends them for every company's trains). The vehicle's reference is optional: sold since,
+-- its order is skipped by every game, never a "missing entity"
+G.modSpeedShip = function(p, now)
+	if G.session.resync then return end
+	local ev = p.fn == "makeScriptingSendEventCmd"
+	local ref = { ev and p.args[4].entity or p.args[1] }
+	pcall(R.translateOut, "makeVehicleSetModifiersCmd", ref, G.rev)
+	if type(ref[1]) == "table" then ref[1].opt = true end
+	if ev then p.args[4].entity = ref[1] else p.args[1] = ref[1] end
+	G.oseq = G.oseq + 1
+	G.modSeq = (G.modSeq or 0) + 1
+	G.modSpeeds = (G.modSpeeds or 0) + 1
+	local paused = G.session.pauseAt ~= nil and now >= G.session.pauseAt and gameSpeed() == 0
+	local a = { tok = "mod", id = G.modSeq, fn = p.fn, args = p.args, origin = G.me, oseq = G.oseq, speed = true,
+		uid = G.me .. ":" .. G.oseq, at = paused and pausedStamp(now) or stampFor(now), paused = paused or nil, mod = p.mod, ep = G.epoch }
+	send("act", a)
+	queueLocal(a)
+	if G.modSpeeds <= 5 or G.modSpeeds % 500 == 0 then
+		log("mod speed order #" .. G.modSpeeds .. " " .. tostring(p.fn) .. " of " .. tostring(p.mod) .. " (sent at t=" .. tostring(p.t) .. ") stamped " .. a.uid .. " for t=" .. tostring(a.at))
+	end
+end
+
 -- (0.8.3, #232) Two mods that set the same entity's name in turn: Liniennamen (ln.script) names a bus "Bus 11", Betriebshof
 -- (bh.script) names it "Bus 11 ... ~1~Hainichen ZOB" back, every 2 s of game time, forever (Florian's session of 2026-11-11: 72000
 -- names shipped in 75 minutes, 147 vehicles; each value is new against the one before, so G.modSkip0 ships them all). Such a
@@ -14636,11 +14735,13 @@ local function stampHeld()
 		local p = payload and C.deser(payload)
 		if p and kind == "mod_req" and C.ROLE == "host" then p.frame = G.frames; G.modWait[#G.modWait + 1] = p end
 	end
-	local waiting = G.modWait
+	local waiting = G.modSpeedLast(G.modWait)
 	G.modWait = {}
 	for _, p in ipairs(waiting) do
 		local e = type(p.args) == "table" and p.args[1] or nil
-		if type(e) == "number" and G.rev[e] == nil and G.frames - p.frame < 30 then
+		if p.speed then
+			G.modSpeedShip(p, gameTime())
+		elseif type(e) == "number" and G.rev[e] == nil and G.frames - p.frame < 30 then
 			G.modWait[#G.modWait + 1] = p
 		elseif G.session.resync then
 			-- (during a resynchronisation the launcher keeps no command: applied here only, the games would differ)
@@ -19214,8 +19315,20 @@ local function guiHandleEvent(userParams, state, guiState, src, id, name, param)
 	end
 end
 
+-- (0.9.15, #700) called by mpfever_early.lua before the first script of a new Lua state of the simulation runs: what makes the
+-- game's scripts decide alike on every game must be there from the state's first step on. The engine loads this script again when
+-- its turn comes: only what a second copy recognises is put in place here (never the wrappers of api.cmd)
+local function early()
+	if not C.ACTIVE then return end
+	installRandom()
+	pcall(DET.installTownRatings)
+	pcall(DET.installSkySpeed)
+	log("new Lua state: the shared draws are in place before its first script")
+end
+
 function data()
 	return {
+		early = early,
 		update = update,
 		handleEvent = handleEvent,
 		guiUpdate = guiUpdate,

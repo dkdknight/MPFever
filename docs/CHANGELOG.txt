@@ -9,6 +9,38 @@ MPFever - Changelog
     MPFever itself refuses such a build only with the option "Rights between companies" on (SIM.buildGuardWhy). Without it, a
     mod's script that rebuilds another company's depot can still part the owners of that piece of street: known, not fixed.
     MPFEVER_CONEDIT_ANY=1: every owner's buildings.
+  - FIX (#700, #150): a town that built on one game only, after which every new number differed. The engine throws a Lua state
+    of the simulation away and makes a new one in the middle of a game, each game at its own moment; in the first step of the new
+    state the towns, updated before MPFever's script, drew from the game's own random numbers and not from the shared ones. The
+    shared draws (and the towns' ratings in steps) are now in place before the first script of a new state runs.
+    MPFEVER_EARLYRNG=0: as before.
+  - FIX (#700): a single train apart with the mod "Signalisation SNCF" (signalisation_francaiseplus). The mod drives the trains'
+    speed from its simulation script and remembers per Lua state, and the engine's two states do not take the same steps on every
+    game. Its top speeds, held departures and requests for the game's own factor now come from the host's game, applied by every
+    game at the same step. MPFEVER_MODSPEED=0: as before; MPFEVER_MODSPEEDMODS=<id>,<id>: other mods treated alike.
+  - The Host page shows the savegame "MPFever resync" (the copy MPFever makes of the host's game at each resynchronisation) when it
+    is the newest one: hosting again from an older save lost the hours in between (#701). MPFEVER_MENU_RESYNCNEW=0: as before.
+  - FIX (#700 #702): a player whose connection was cut and who came back with their game still running was left out of the
+    session without a word: their builds went to the others, but their game was never compared nor resynchronised again, and
+    the host's "Resynchronise" answered that there was no other player (an hour and a half of play in CF's session). They
+    now get the host's game at once, as any player who joins, and the button counts everyone who is connected. Whoever plays
+    without being compared, whatever the reason, gets the host's game too. MPFEVER_REJOINREVIEW=0: as before.
+  - FIX (#678 #701): a host who loads another savegame by the game's own menu while a session runs. The other players stayed
+    in the old world, and the next resynchronisation waited for a time their games could never reach. The host's new game is
+    now sent to everybody at once; until then, builds from the old world are left out. MPFEVER_HOSTRELOAD=0: as before.
+  - FIX (#686): a player who joined over Steam could wait for the host's game forever: when one of the four Steam connections it
+    comes over died, what was still on its way there was lost and nobody asked for it. The host now says when it has sent
+    everything, and a player who misses parts asks for those only. MPFEVER_SENDCHECK=0: as before.
+  - FIX (#700): what a player chose in the window of the mod "Passages à Niveau SNCF" came 13 seconds later. Its window sends the
+    same event at every frame, and each one went to every game. The same event of a mod more than 10 times in a second now goes
+    once a second. The crossing's missing 3D model has not been reproduced: not known to be fixed. MPFEVER_EVREPEAT=0: as before.
+  - The Host page can show the automatic savegames too, under the box of the resynchronisation savegames: one can be hosted
+    without loading it alone and saving it by hand first. MPFEVER_MENU_AUTOSAVES=0: as before.
+  - The copy of the resynchronisation before is kept, as "MPFever resync previous": when the last one cannot be read (#666),
+    the world is not lost. One savegame more on the host's disk, not made with less than 2 GB free. MPFEVER_RESYNCPREV=0:
+    overwritten each time, as before.
+  - FIX: a large problem report (30 MB) could fail with a slow upload, 120 seconds being all it had. It is sent in small
+    pieces, each with its own 120 seconds. MPFEVER_REPORTPIECES=0: as before.
 
 0.9.14 - 2026-12-29
 

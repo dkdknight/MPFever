@@ -849,7 +849,7 @@ C = { ROLE = "client", NAME = "nobody", SERVER = false, DIR = "D", BS = "/", NL 
     return { read = function() return s end, close = function() end } end } }
 C.feat = function() FEATCALLS = FEATCALLS + 1 return F end
 G = { frames = 1000, session = { started = true, resync = false }, connected = true, cmode = "shared", peers = {}, oseq = 0,
-  me = "nobody", myCo = nil, waits = {}, modWait = {} }
+  me = "nobody", myCo = nil, waits = {}, modWait = {}, modSpeedLast = function(l) return l end }
 G.coEvent = function(name, param) EVENTS[#EVENTS + 1] = { name = name, p = ser(param or {}), from = G.me } end
 G.featChat = function(t) CHAT[#CHAT + 1] = t return true end
 G.resyncRefuse = function() return false end

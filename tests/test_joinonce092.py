@@ -53,7 +53,7 @@ check("readonly HashSet<string> joinPendingFor = new HashSet<string>();" in mf
       and "void ClearJoinPending() { lock (joinPendingFor) { joinPending = false; joinPendingFor.Clear(); } }" in mf,
       "the names that set joinPending kept with it, under one lock")
 check(len(re.findall(r"\bjoinPending = true;", mf)) == 1, "every arrival sets it with its name (joinPending = true only in SetJoinPending)")
-check(mf.count("SetJoinPending(") == 5, "  the three places (welcome, joinready during a resynchronisation, resync_have of another game), the stale lobby (0.9.10, #594) and its definition")
+check(mf.count("SetJoinPending(") == 9, "  the three places (welcome, joinready during a resynchronisation, resync_have of another game), the stale lobby (0.9.10, #594), its definition, and 0.9.15's four: a player back with their game running (2), one not compared, the host's other savegame")
 check(len(re.findall(r"\bjoinPending = false;", mf)) == 2, "  cleared with its names everywhere (ClearJoinPending), but in the helper and the JoinOnce case")
 
 j = mf.index("if (JoinOnce(joinPending, joinPendingFor, all))")

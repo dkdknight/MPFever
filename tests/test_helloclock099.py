@@ -51,8 +51,8 @@ check(ok, "fix: the hello's time is Ed's clock, the session starts", times)
 
 # the source: the hello sets the clock (time of the payload), or forgets it without a time; the switch
 m = re.search(r'case "hello":\n(.*?)break;', SRC, re.S)
-check(m is not None and 'Environment.GetEnvironmentVariable("MPFEVER_HELLOCLOCK") != "0") HelloClock(m.From, m.Payload);' in m.group(1),
-      "the hello calls HelloClock unless MPFEVER_HELLOCLOCK=0")
+check(m is not None and 'Environment.GetEnvironmentVariable("MPFEVER_HELLOCLOCK") != "0" && !InOtherWorld(m.From)) HelloClock(m.From, m.Payload);' in m.group(1),
+      "the hello calls HelloClock unless MPFEVER_HELLOCLOCK=0 (0.9.15: nor for a game still in the world the host left)")
 h = re.search(r"void HelloClock\(string from, string payload\)\n\s*\{(.*?)\n        \}\n", SRC, re.S)
 check(h is not None, "HelloClock is there")
 body = h.group(1) if h else ""

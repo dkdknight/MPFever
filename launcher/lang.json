@@ -5890,6 +5890,19 @@
       "zh-CN": "主机使用 MPFever {0}，你使用 {1}：所有玩家都需要相同的版本。",
       "zh-TW": "主機使用 MPFever {0}，你使用 {1}：所有玩家都需要相同的版本。"
     },
+    "[{0}] host's game: {1} part(s) lost on the way, asked for again": {
+      "de": "[{0}] Spiel des Hosts: {1} Teil(e) unterwegs verloren, erneut angefordert",
+      "es": "[{0}] partida del anfitrión: {1} parte(s) perdida(s) en el camino, pedida(s) de nuevo",
+      "it": "[{0}] partita dell'host: {1} parte/i persa/e per strada, richiesta/e di nuovo",
+      "nl": "[{0}] spel van de host: {1} deel/delen onderweg verloren, opnieuw gevraagd",
+      "pl": "[{0}] gra hosta: utracono po drodze części: {1}, ponowna prośba",
+      "pt-BR": "[{0}] jogo do anfitrião: {1} parte(s) perdida(s) no caminho, pedida(s) de novo",
+      "ru": "[{0}] игра хоста: потеряно в пути частей: {1}, запрошены снова",
+      "ja": "[{0}] ホストのゲーム：途中で失われた {1} 個の部分を再要求します",
+      "ko": "[{0}] 호스트 게임: 전송 중 잃어버린 {1}개 부분을 다시 요청합니다",
+      "zh-CN": "[{0}] 主机的游戏：{1} 个部分在途中丢失，已重新请求",
+      "zh-TW": "[{0}] 主機的遊戲：{1} 個部分在途中遺失，已重新請求"
+    },
     "[{0}] host game partly received ({1}/{2}): only the rest is asked for": {
       "de": "[{0}] Spiel des Hosts teilweise empfangen ({1}/{2}): nur der Rest wird angefordert",
       "es": "[{0}] partida del anfitrión recibida en parte ({1}/{2}): solo se pide el resto",
@@ -5902,6 +5915,19 @@
       "ko": "[{0}] 호스트 게임 일부 수신 ({1}/{2}): 나머지만 요청합니다",
       "zh-CN": "[{0}] 已部分收到主机的游戏 ({1}/{2})：只请求剩余部分",
       "zh-TW": "[{0}] 已部分收到主機的遊戲 ({1}/{2})：只請求剩餘部分"
+    },
+    "{0}: {1} of the game's {2} part(s) lost on the way, sent again": {
+      "de": "{0}: {1} von {2} Teil(en) des Spiels unterwegs verloren, erneut gesendet",
+      "es": "{0}: {1} de {2} parte(s) de la partida perdida(s) en el camino, enviada(s) de nuevo",
+      "it": "{0}: {1} di {2} parte/i della partita persa/e per strada, inviata/e di nuovo",
+      "nl": "{0}: {1} van de {2} deel/delen van het spel onderweg verloren, opnieuw verzonden",
+      "pl": "{0}: utracono po drodze części gry: {1} z {2}, wysłano ponownie",
+      "pt-BR": "{0}: {1} de {2} parte(s) do jogo perdida(s) no caminho, enviada(s) de novo",
+      "ru": "{0}: потеряно в пути частей игры: {1} из {2}, отправлены снова",
+      "ja": "{0}：ゲームの {2} 個中 {1} 個の部分が途中で失われたため再送しました",
+      "ko": "{0}: 게임의 {2}개 중 {1}개 부분을 전송 중 잃어버려 다시 보냈습니다",
+      "zh-CN": "{0}：游戏的 {2} 个部分中有 {1} 个在途中丢失，已重新发送",
+      "zh-TW": "{0}：遊戲的 {2} 個部分中有 {1} 個在途中遺失，已重新傳送"
     },
     "{0}: back while the game was being sent, {1} part(s) of {2} sent again": {
       "de": "{0}: zurück während der Übertragung des Spiels, {1} von {2} Teil(en) erneut gesendet",
@@ -21113,18 +21139,18 @@
       "zh-CN": "就绪：如有需要先设置 MPFever（下方的 ⚙ 设置），然后点击「启动 Transport Fever 3」。",
       "zh-TW": "就緒：如有需要先設定 MPFever（下方的 ⚙ 設定），然後點擊「啟動 Transport Fever 3」。"
     },
-    "Show the resynchronisation savegames": {
-      "de": "Resynchronisierungs-Spielstände anzeigen",
-      "es": "Mostrar las partidas guardadas de resincronización",
-      "it": "Mostra i salvataggi di risincronizzazione",
-      "nl": "Opgeslagen spellen van hersynchronisatie tonen",
-      "pl": "Pokaż zapisy resynchronizacji",
-      "pt-BR": "Mostrar os jogos salvos de ressincronização",
-      "ru": "Показать сохранения ресинхронизации",
-      "ja": "再同期のセーブデータを表示",
-      "ko": "재동기화 저장 파일 표시",
-      "zh-CN": "显示重新同步的存档",
-      "zh-TW": "顯示重新同步的存檔"
+    "Show the automatic and resynchronisation savegames": {
+      "de": "Automatische und Resynchronisierungs-Spielstände anzeigen",
+      "es": "Mostrar las partidas guardadas automáticas y de resincronización",
+      "it": "Mostra i salvataggi automatici e di risincronizzazione",
+      "nl": "Automatische opgeslagen spellen en die van hersynchronisatie tonen",
+      "pl": "Pokaż zapisy automatyczne i resynchronizacji",
+      "pt-BR": "Mostrar os jogos salvos automáticos e de ressincronização",
+      "ru": "Показать автосохранения и сохранения ресинхронизации",
+      "ja": "オートセーブと再同期のセーブデータを表示",
+      "ko": "자동 저장 및 재동기화 저장 파일 표시",
+      "zh-CN": "显示自动存档和重新同步的存档",
+      "zh-TW": "顯示自動存檔和重新同步的存檔"
     },
     "Start the game by itself when MPFever opens": {
       "de": "Spiel beim Öffnen von MPFever automatisch starten",
@@ -28184,6 +28210,71 @@
       "ko": "위험: 세션에서 재동기화가 자주 발생합니다. 이 모드의 도시 도로는 0.9.14부터 건설되며, 아직 새로운 기능입니다 (#665, #692).",
       "zh-CN": "有风险：在联机中导致频繁重新同步；其城镇街道从 0.9.14 起才会被建造，该功能仍较新 (#665, #692)。",
       "zh-TW": "有風險：在連線中導致頻繁重新同步；其城鎮街道從 0.9.14 起才會被建造，此功能仍較新 (#665, #692)。"
+    },
+    "{0} is back with their game still running: they get the host's game": {
+      "de": "{0} ist mit noch laufendem Spiel zurück: Das Spiel des Hosts wird gesendet",
+      "es": "{0} vuelve con su partida aún en marcha: recibe la partida del anfitrión",
+      "it": "{0} è tornato con la partita ancora in corso: riceve la partita dell'host",
+      "nl": "{0} is terug met een nog lopend spel: het spel van de host wordt verzonden",
+      "pl": "{0} wraca z wciąż działającą grą: otrzymuje grę hosta",
+      "pt-BR": "{0} voltou com o jogo ainda em andamento: recebe o jogo do anfitrião",
+      "ru": "{0} возвращается с ещё запущенной игрой: отправляется игра хоста",
+      "ja": "{0} がゲームを実行したまま戻りました：ホストのゲームを送ります",
+      "ko": "{0} 님이 게임을 켠 채로 돌아왔습니다: 호스트의 게임을 보냅니다",
+      "zh-CN": "{0} 带着仍在运行的游戏回来了：将收到主机的游戏",
+      "zh-TW": "{0} 帶著仍在執行的遊戲回來了：將收到主機的遊戲"
+    },
+    "{0} plays without being compared with the others: they get the host's game": {
+      "de": "{0} spielt, ohne mit den anderen verglichen zu werden: Das Spiel des Hosts wird gesendet",
+      "es": "{0} juega sin ser comparado con los demás: recibe la partida del anfitrión",
+      "it": "{0} gioca senza essere confrontato con gli altri: riceve la partita dell'host",
+      "nl": "{0} speelt zonder met de anderen te worden vergeleken: het spel van de host wordt verzonden",
+      "pl": "{0} gra bez porównywania z innymi: otrzymuje grę hosta",
+      "pt-BR": "{0} joga sem ser comparado com os outros: recebe o jogo do anfitrião",
+      "ru": "{0} играет без сравнения с остальными: отправляется игра хоста",
+      "ja": "{0} は他のプレイヤーと比較されずにプレイしています：ホストのゲームを送ります",
+      "ko": "{0} 님이 다른 플레이어와 비교되지 않은 채 플레이 중입니다: 호스트의 게임을 보냅니다",
+      "zh-CN": "{0} 在未与其他人比对的情况下游戏：将收到主机的游戏",
+      "zh-TW": "{0} 在未與其他人比對的情況下遊戲：將收到主機的遊戲"
+    },
+    "The host loaded another game: it is sent to {0}": {
+      "de": "Der Host hat ein anderes Spiel geladen: Es wird an {0} gesendet",
+      "es": "El anfitrión ha cargado otra partida: se envía a {0}",
+      "it": "L'host ha caricato un'altra partita: viene inviata a {0}",
+      "nl": "De host heeft een ander spel geladen: het wordt naar {0} verzonden",
+      "pl": "Host wczytał inną grę: zostaje wysłana do {0}",
+      "pt-BR": "O anfitrião carregou outro jogo: é enviado para {0}",
+      "ru": "Хост загрузил другую игру: она отправляется {0}",
+      "ja": "ホストが別のゲームを読み込みました：{0} に送ります",
+      "ko": "호스트가 다른 게임을 불러왔습니다: {0} 님에게 보냅니다",
+      "zh-CN": "主机加载了另一个游戏：正在发送给 {0}",
+      "zh-TW": "主機載入了另一個遊戲：正在傳送給 {0}"
+    },
+    "The host loaded another game: it is sent to everybody.": {
+      "de": "Der Host hat ein anderes Spiel geladen: Es wird an alle gesendet.",
+      "es": "El anfitrión ha cargado otra partida: se envía a todos.",
+      "it": "L'host ha caricato un'altra partita: viene inviata a tutti.",
+      "nl": "De host heeft een ander spel geladen: het wordt naar iedereen verzonden.",
+      "pl": "Host wczytał inną grę: zostaje wysłana do wszystkich.",
+      "pt-BR": "O anfitrião carregou outro jogo: é enviado para todos.",
+      "ru": "Хост загрузил другую игру: она отправляется всем.",
+      "ja": "ホストが別のゲームを読み込みました：全員に送ります。",
+      "ko": "호스트가 다른 게임을 불러왔습니다: 모두에게 보냅니다.",
+      "zh-CN": "主机加载了另一个游戏：正在发送给所有人。",
+      "zh-TW": "主機載入了另一個遊戲：正在傳送給所有人。"
+    },
+    "{0}: action in the game the host left, not kept": {
+      "de": "{0}: Aktion in dem Spiel, das der Host verlassen hat, nicht übernommen",
+      "es": "{0}: acción en la partida que el anfitrión ha dejado, no conservada",
+      "it": "{0}: azione nella partita lasciata dall'host, non conservata",
+      "nl": "{0}: actie in het spel dat de host heeft verlaten, niet behouden",
+      "pl": "{0}: działanie w grze, którą host opuścił, niezachowane",
+      "pt-BR": "{0}: ação no jogo que o anfitrião deixou, não mantida",
+      "ru": "{0}: действие в игре, которую хост покинул, не сохранено",
+      "ja": "{0}：ホストが離れたゲームでの操作のため、反映されません",
+      "ko": "{0}: 호스트가 떠난 게임에서의 동작이라 유지되지 않습니다",
+      "zh-CN": "{0}：在主机已离开的游戏中的操作，未保留",
+      "zh-TW": "{0}：在主機已離開的遊戲中的操作，未保留"
     }
   }
 }

@@ -274,6 +274,27 @@ local function install()
 			end
 		end)
 	end
+	-- (0.9.15, CF and Domenik 2026-12-29) A mod's window that sends the same event at every frame it is open: "Passages à Niveau
+	-- SNCF" asks its simulation script to watch the crossing each time its window is drawn, about 50 times a second. In a single
+	-- game that costs nothing; here each one was an action for every game (776 in a minute), and what the player then chose in that
+	-- window waited behind them (13 s). The same event (file, name and values) more than 10 times within a second, faster than
+	-- anybody clicks, goes once a second until it stops for a quarter of a second. MPFEVER_EVREPEAT=0: all of them, as before
+	U.evRepeat = function(key, now)
+		if os.getenv("MPFEVER_EVREPEAT") == "0" then return false end
+		local e = U.evSeen
+		if e == nil or U.evSeenN > 200 then e = {}; U.evSeen, U.evSeenN = e, 0 end
+		local r = e[key]
+		if r == nil then r = { n = 0, t0 = now, last = now, sent = now }; e[key] = r; U.evSeenN = U.evSeenN + 1 end
+		if r.flood then
+			if now - r.last >= 0.25 then r.flood = nil; r.n, r.t0 = 0, now end
+		elseif now - r.t0 >= 1 then r.n, r.t0 = 0, now end
+		r.last = now
+		r.n = r.n + 1
+		if r.n > 10 then r.flood = true end
+		if r.flood and now - r.sent < 1 then return true end
+		r.sent = now
+		return false
+	end
 	api.cmd.sendCommand = function(cmd, cb, progress)
 		local tag = cmd ~= nil and U.tags[cmd] or nil
 		if tag == nil then
@@ -406,6 +427,18 @@ local function install()
 		end
 		local okt, errt = pcall(R.translateOut, tag.name, margs, U.rev)
 		if not okt then log("reference translation failed for " .. tag.name .. ": " .. tostring(errt)) end
+		-- (0.9.15) a mod's event repeated at every frame (see U.evRepeat): answered as the others, not sent again
+		if tag.name == "makeScriptingSendEventCmd" and type(tag.args[1]) == "string" and tag.args[1]:find("::", 1, true) then
+			local okF, drop = pcall(U.evRepeat, C.ser(margs), os.clock())
+			if okF and drop then
+				U.evHeld = (U.evHeld or 0) + 1
+				if U.evHeld <= 3 or U.evHeld % 1000 == 0 then
+					log("mods: the event " .. tostring(tag.args[3]) .. " of " .. tostring(tag.args[1]) .. " comes at every frame, the same: sent once a second x" .. U.evHeld)
+				end
+				if cb then pcall(cb, nil, true, {}) end
+				return
+			end
+		end
 		U.seq = U.seq + 1
 		U.stats.held = U.stats.held + 1
 		sendLine("act_req", { tok = U.tok, id = U.seq, fn = tag.name, args = margs, win = winMeta })

@@ -105,7 +105,9 @@ namespace MPFever
             "square_smart_lanes", "epod_pay_your_tolls_tf3_1", "epod_pyt_mega_warehouse_1", "blueprint_demo", "just_more_weather_1",
             "square_organic_towns", "gabri_cargo_catchment_1", "advanced_station_editor", "john_cargo_station_drag",
         };
-        static readonly string[] ToCheck = { "stombor_zoning", "hugedragonyk_uep3_b07_shopping_mall_and_auto_dealership_1", "stardorn_industry_upgrades" };
+        static readonly string[] ToCheck = { "stombor_zoning", "hugedragonyk_uep3_b07_shopping_mall_and_auto_dealership_1", "stardorn_industry_upgrades",
+            // (0.9.15, #700: it drives the trains' speed from its script: from the host's game now, seen in tests with a stand-in only)
+            "signalisation_francaiseplus" };
 
         static Verdict Checked(string id)
         {

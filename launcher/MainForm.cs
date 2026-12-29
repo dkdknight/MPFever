@@ -408,6 +408,7 @@ namespace MPFever
         // ---- host authority: resynchronisation by the host's savegame
         const double ResyncCooldownSeconds = 120;   // at most one resynchronisation every 2 minutes
         const string ResyncSaveName = "MPFever resync";
+        const string ResyncPrevName = "MPFever resync previous";
         // (64 KB since 0.5.0: each player gets its parts by itself, and a part holds that player's other messages while it goes)
         const int ResyncChunk = 64 * 1024;
         volatile bool resyncing;
@@ -2218,6 +2219,67 @@ namespace MPFever
             return pendingFor.Count == 0;
         }
 
+        /// <summary>(0.9.15, #700 #702) A player whose actions reach the session while the host does not count them among its games:
+        /// nothing compares theirs, no resynchronisation reaches it. Whatever left it so, it gets the host's game, once per
+        /// connection. Not during a resynchronisation or the lobby's start (the games join then).</summary>
+        internal static bool UncomparedPlayer(bool started, bool resyncing, bool lobbyStarting, bool known, bool reviewing, bool told) =>
+            started && !resyncing && !lobbyStarting && !told && (!known || reviewing);
+
+        /// <summary>(0.9.15, #678 #701) THE HOST LOADS ANOTHER SAVEGAME BY THE GAME'S OWN MENU while a session runs. Its game is ready
+        /// again without MPFever having told it to load (expected): the other players still run the world of before. Their clocks
+        /// are of another world (david at 24441600, rober at 15849800): the next resynchronisation waited 120 s for rober's game to
+        /// reach a time it never reaches, and gave up; their builds went into the host's new world. From now on the other games
+        /// are left out (clocks, builds) until they get the host's game, which is sent to them at once. MPFEVER_HOSTRELOAD=0:
+        /// as before.</summary>
+        internal static bool HostLoadedAnother(bool fromHost, bool expected, bool started, bool lobbyStarting, bool dedicated, string sw) =>
+            fromHost && !expected && (started || lobbyStarting) && !dedicated && sw != "0";
+
+        volatile bool hostLoadExpected;   // MPFever told the host's game to load, and it is not ready yet
+        /// <summary>The players whose game still runs the world the host's game left (see HostLoadedAnother): until the host's game goes to them.</summary>
+        readonly HashSet<string> otherWorld = new HashSet<string>();
+        volatile bool otherWorldSent;   // (that game is on its way: their next "ready" is the host's world)
+        bool InOtherWorld(string name) { lock (otherWorld) return otherWorld.Contains(name); }
+
+        void OnHostReady(string payload)
+        {
+            bool expected = hostLoadExpected;
+            hostLoadExpected = false;
+            if (!HostLoadedAnother(true, expected, started, lobbyStarting, server != null || !menuMode, Environment.GetEnvironmentVariable("MPFEVER_HOSTRELOAD"))) return;
+            var others = relay?.PeerNames() ?? new string[0];
+            lock (reviewing) others = others.Where(n => !reviewing.Contains(n)).ToArray();
+            if (others.Length == 0) return;
+            Log.Warn(F("L'hôte a chargé une autre partie : elle est envoyée à {0}", "The host loaded another game: it is sent to {0}", string.Join(", ", others.Select(BaseName))));
+            otherWorldSent = false;
+            lock (otherWorld) foreach (var n in others) otherWorld.Add(n);
+            lock (clocks) foreach (var n in others) clocks.Remove(n);
+            foreach (var n in others) hostGame?.ToGame(Msg.Make("peerleft", hostName, "{[\"name\"]=" + LuaLit.Quote(n) + "}"));
+            var h = LuaLit.Parse(payload ?? "") as Dictionary<object, object>;
+            // (the session stands at the new world's time: a pause of the old one may never be reached)
+            if (started && h != null && h.TryGetValue("time", out var tv) && tv is double td)
+            {
+                lock (sessionGate) { speed = 0; pauseAt = (long)td; speedAt = null; }
+                BroadcastSession();
+            }
+            HostChat("msg", "MPFever", T("L'hôte a chargé une autre partie : elle est envoyée à tout le monde.", "The host loaded another game: it is sent to everybody."));
+            foreach (var n in others) SetJoinPending(n);
+        }
+
+        static bool RejoinOn => Environment.GetEnvironmentVariable("MPFEVER_REJOINREVIEW") != "0";
+        readonly HashSet<string> uncomparedTold = new HashSet<string>();
+        void NoticeUncompared(string name)
+        {
+            if (!RejoinOn || !menuMode) return;
+            bool known, rev, told;
+            lock (players) known = players.Contains(name);
+            lock (reviewing) rev = reviewing.Contains(name);
+            lock (uncomparedTold) told = uncomparedTold.Contains(name);
+            if (!UncomparedPlayer(started, resyncing, lobbyStarting, known, rev, told)) return;
+            lock (uncomparedTold) uncomparedTold.Add(name);
+            lock (reviewing) reviewing.Remove(name);
+            Log.Warn(F("{0} joue sans être comparé aux autres : la partie de l'hôte lui est envoyée", "{0} plays without being compared with the others: they get the host's game", BaseName(name)));
+            SetJoinPending(name);
+        }
+
         internal static string JoinDuringResync(bool resyncing, bool hasBytes, bool sending, int bytesId, int cancelled, bool old)
         {
             if (!resyncing || !hasBytes) return "pending";
@@ -2558,6 +2620,7 @@ namespace MPFever
                 // its fingerprint, for the players who already have it (copied by hand before joining: nothing to send them)
                 lobbySaveSha = ""; lobbySaveSize = 0;
                 lock (saveHave) saveHave.Clear();
+                lock (sentParts) sentParts.Clear();
                 string fpSave = arg;
                 new Thread(() =>
                 {
@@ -2774,6 +2837,8 @@ namespace MPFever
                 // MPFEVER_RESYNCBUTTON=0: refused, as before (there was no such request)
                 string why = null;
                 int others; lock (players) others = players.Count(p => p != hostName);
+                // (0.9.15, #702: a player connected but not counted among the games: the reload is what they need)
+                if (RejoinOn && others == 0) others = relay?.PeerNames()?.Length ?? 0;
                 double left = ResyncCooldownSeconds - (Now - lastResync);
                 if (Environment.GetEnvironmentVariable("MPFEVER_RESYNCBUTTON") == "0") why = "MPFEVER_RESYNCBUTTON=0";
                 else if (hostGame == null || !started) why = T("pas de session en cours", "no session running");
@@ -3128,6 +3193,9 @@ namespace MPFever
             resyncing = false; resyncDropping = false; resyncSending = false; resyncWaiting.Clear(); ignoredParts.Clear(); unmeasuredParts.Clear(); postResyncHashN = -1; driftSince = -1; diffStreak = 0; lastDiffKeys = ""; stepsDumped = false; loadSplitTold = false; planAddsOff = false; planDropsOff = false; loadSplitShown = null; lock (partStreak) partStreak.Clear();
             ClearJoinPending(); riskyAnnounced = "";
             lock (reviewing) reviewing.Clear();
+            lock (uncomparedTold) uncomparedTold.Clear();
+            lock (otherWorld) otherWorld.Clear();
+            hostLoadExpected = false;
             reviewSend = null; reviewAccepted = null;
             lock (lobbyColorOf) lobbyColorOf.Clear();
             lobbyColors = ""; lobbyMode = "";
@@ -3385,6 +3453,7 @@ namespace MPFever
                 resyncBytesSha = sha;
                 // the host's own game loads the savegame from the main menu (mpfever_auto.lua), while the players receive it
                 lastLoadOrder = Now;
+                hostLoadExpected = true;
                 // (0.7.7: the DLCs some game lacks, off for the session, before the host's load and the players', see ApplyDlcOff)
                 ApplyDlcOff(peers, T("lancement", "start"));
                 menuLoad = lobbySave; menuLoadSeq = "h" + DateTime.Now.Ticks;
@@ -4272,6 +4341,7 @@ namespace MPFever
                         return;
                     }
                     if (m.Kind == "resync_file" || m.Kind == "resync_bin") { OnResyncFile(game, m); return; }
+                    if (m.Kind == "parts_sent") { OnPartsSent(client, name, m); return; }
                     // (0.7.9) the reports of every player of the session in one (see ReportShare)
                     if (OnReportMessage(m, client)) return;
                     if (m.Kind == "resync_use") { OnResyncUse(game, client, name, m); return; }
@@ -5374,7 +5444,7 @@ namespace MPFever
         // What only the host sends (its savegame, mods, lobby, settings, chat, status, resynchronisations, checks): from a player it is never passed on.
         // Relayed, a player could have sent the others a mod (code) or a savegame in the host's place.
         static readonly HashSet<string> HostOnlyKinds = new HashSet<string> { "modfile", "modoffer", "resync_file", "resync_bin",
-            "resync_use", "delta_bin", "lobby", "mpstatus", "chatmsg", "welcome", "session", "peerclock", "auth", "aijournal", "namesync",
+            "resync_use", "delta_bin", "parts_sent", "lobby", "mpstatus", "chatmsg", "welcome", "session", "peerclock", "auth", "aijournal", "namesync",
             "resync_save", "resync_load", "hash", "peerleft", "solo", "det_run", "test_save", "census_now", "tomenu", "camtour", "area_dump",
             "report_req", "report_plan", "hoststate", "newworld_save", "drift_req" };
         DateTime hostOnlyWarned;
@@ -5425,8 +5495,10 @@ namespace MPFever
                     // (0.7.4, MODRETRY: the server's world is loaded, its mods were all there)
                     if (m.From == hostName) serverModRetries = 0;
                     Log.W(F("{0} : jeu prêt {1}", "{0}: game ready {1}", m.From, m.Payload));
+                    if (from != null && otherWorldSent) lock (otherWorld) otherWorld.Remove(m.From);
                     // (0.9.9, #566: its clock is the new world's time, see HelloClock. MPFEVER_HELLOCLOCK=0: as before)
-                    if (Environment.GetEnvironmentVariable("MPFEVER_HELLOCLOCK") != "0") HelloClock(m.From, m.Payload);
+                    if (Environment.GetEnvironmentVariable("MPFEVER_HELLOCLOCK") != "0" && !InOtherWorld(m.From)) HelloClock(m.From, m.Payload);
+                    if (from == null) OnHostReady(m.Payload);
                     WarnUnknownBuild(m.Payload);
                     WarnOtherBuild(m.From, m.Payload);
                     // a game started again (resynchronisation): it needs its identity again
@@ -5556,6 +5628,11 @@ namespace MPFever
                     }
                     break;
 
+                case "parts_miss":
+                    // (0.9.15, #686, SENDCHECK, see OnPartsMiss)
+                    if (from != null) OnPartsMiss(from, m);
+                    break;
+
                 case "savehave":
                     {
                         // (a player) whether it has the lobby's savegame already (its fingerprint): then nothing is sent to it
@@ -5625,11 +5702,26 @@ namespace MPFever
                         var h = LuaLit.Parse(m.Payload) as Dictionary<object, object> ?? new Dictionary<object, object>();
                         int hid = h.TryGetValue("id", out var hiv) && hiv is double hd ? (int)hd : 0;
                         var bytes = resyncBytes;
+                        // (0.9.15, #700 #702) A player whose game is still in the session's world (its connection was cut, its place given
+                        // up) joins as a new one: its MPFever has no page to show, so it says no "joinready", only this. The host left it
+                        // among the players who look at the mods for the rest of the session: its builds went to the others, and it was
+                        // never sent the host's game nor compared again (Domenik: 1 h 30, 63 checks "identical on 1 game", the host's own
+                        // request refused with "no other player"). It gets the game now, as any player who joins.
+                        // MPFEVER_REJOINREVIEW=0: as before
+                        bool stillReviewing;
+                        lock (reviewing) stillReviewing = RejoinOn && reviewing.Remove(from.Name);
+                        if (stillReviewing)
+                        {
+                            Log.Ok(F("{0} revient avec son jeu encore en partie : la partie de l'hôte lui est envoyée", "{0} is back with their game still running: they get the host's game", BaseName(from.Name)));
+                            MenuStatus();
+                            if (!resyncing) { SetJoinPending(from.Name); break; }
+                        }
                         if (!resyncing) break;
                         // (nothing to resume while the resynchronisation has not listed its games yet, often the one this
                         // player's arrival started: it is listed with them and receives the host's game then. Counted as
                         // another new player, it got a second whole resynchronisation right after: a test, 185 s then 161 s)
-                        if (hid == 0 && !resyncSending) break;
+                        // (one that was still reviewing asks for its own: listed by the one under way, it is taken out of it, see JoinOnce)
+                        if (hid == 0 && !resyncSending) { if (stillReviewing) SetJoinPending(from.Name); break; }
                         if (bytes == null || hid != resyncBytesId || hid == 0 || !(h.TryGetValue("missing", out var mv) && mv is string ms))
                         {
                             SetJoinPending(from.Name);
@@ -5757,6 +5849,8 @@ namespace MPFever
 
                 case "clock":
                     {
+                        // (0.9.15: a game still in the world the host left, see HostLoadedAnother: its time means nothing here)
+                        if (InOtherWorld(m.From)) break;
                         var t = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
                         if (t != null && t.TryGetValue("t", out var tv) && tv is double td)
                         {
@@ -5792,6 +5886,12 @@ namespace MPFever
                         {
                             Log.Warn(F("{0} : action pendant la resynchronisation, non conservée", "{0}: action during the resynchronisation, not kept", m.From));
                             HostChat("msg", "MPFever", F("Construction de {0} pendant la resynchronisation : non conservée, refaites-la.", "{0}'s build during the resynchronisation: not kept, please build it again.", BaseName(m.From)));
+                            break;
+                        }
+                        if (from != null) NoticeUncompared(from.Name);
+                        if (InOtherWorld(m.From))
+                        {
+                            Log.Warn(F("{0} : action dans la partie que l'hôte a quittée, non conservée", "{0}: action in the game the host left, not kept", m.From));
                             break;
                         }
                         // already stamped by its originator: relay it, in order, to every other game
@@ -6263,6 +6363,7 @@ namespace MPFever
                 saveDone = null;
                 resyncDropping = true;
                 BroadcastSession();
+                KeepPreviousResync();
                 hostGame.ToGame(Msg.Make("resync_save", hostName, "{[\"id\"]=" + id + ",[\"name\"]=" + LuaLit.Quote(ResyncSaveName) + "}"));
                 if (!WaitUntil(() => saveDone != null, 180)) { Log.Err(T("Resynchronisation abandonnée : l'hôte n'a pas sauvegardé.", "Resynchronisation cancelled: the host did not save.")); return; }
                 if (!(saveDone.TryGetValue("ok", out var okv) && okv is bool ok && ok)) { Log.Err(T("Resynchronisation abandonnée : sauvegarde refusée.", "Resynchronisation cancelled: save refused.")); return; }
@@ -6297,6 +6398,8 @@ namespace MPFever
                 // (the host's game reloads while the players receive it: each player by itself, a slow one no longer holds the
                 // others up)
                 lastLoadOrder = Now;
+                hostLoadExpected = true;
+                otherWorldSent = true;   // (every game gets the host's world now: each one counts again once it is ready)
                 hostGame.ToGame(Msg.Make("resync_load", hostName, "{[\"id\"]=" + id + ",[\"name\"]=" + LuaLit.Quote(ResyncSaveName) + "}"));
                 // (0.7.13, #161/#166: the game's memory as it starts reloading, see GameLink.LogMemoryNow)
                 hostGame.LogMemoryNow("resync load");
@@ -6369,6 +6472,37 @@ namespace MPFever
                 if (wasDropping) BroadcastSession();
                 SetSpeed(prevSpeed, T("fin de resynchronisation", "end of resynchronisation"));
             }
+        }
+
+        /// <summary>(0.9.15, #666) The copy of the resynchronisation before is kept as "MPFever resync previous": the one save this
+        /// name had was overwritten each time, and a player whose game could not read the last one had lost the world. Renamed, so
+        /// nothing is copied; a disk with less than 2 GB free keeps one only. MPFEVER_RESYNCPREV=0: overwritten, as before.</summary>
+        void KeepPreviousResync()
+        {
+            if (Environment.GetEnvironmentVariable("MPFEVER_RESYNCPREV") == "0") return;
+            var err = KeepPrevious(GameInstall.FindSave(ResyncSaveName), ResyncPrevName, 2L << 30);
+            if (err != null) Log.W("previous resynchronisation save: " + err);
+        }
+
+        /// <summary>The savegame `file` (and its picture) renamed to `name` in its own folder, in place of an older one; null when
+        /// done or when there is nothing to do, else why not (the savegame is left where it is then).</summary>
+        internal static string KeepPrevious(string file, string name, long minFree)
+        {
+            try
+            {
+                if (file == null || !File.Exists(file) || new FileInfo(file).Length == 0) return null;
+                var dir = Path.GetDirectoryName(file);
+                try { if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(file))).AvailableFreeSpace < minFree) return "little room on the disk, only one is kept"; } catch { }
+                foreach (var ext in new[] { ".sav", ".jpg" })
+                {
+                    string src = Path.ChangeExtension(file, ext), dst = Path.Combine(dir, name + ext);
+                    if (!File.Exists(src)) { if (File.Exists(dst)) File.Delete(dst); continue; }
+                    if (File.Exists(dst)) File.Delete(dst);
+                    File.Move(src, dst);
+                }
+                return null;
+            }
+            catch (Exception e) { return e.Message; }
         }
 
         /// <summary>(the host) Sends its savegame (id) to these players, each by its own thread (a slow player no longer
@@ -6562,6 +6696,7 @@ namespace MPFever
             if (shown) lock (sendPct) sendPct[p.Name] = 0;
             bool Stopped() => saveCancel >= id || resyncBytesId != id || relay == null;
             var links = relay?.BulkOf(p) ?? new BulkLink[0];
+            if (links.Length > 0 && SendCheckOn) lock (sentParts) sentParts[BaseName(p.Name)] = new SentParts { Id = id, Parts = parts, Part = part };
             linksUsed = links.Length;
             int next = -1;
             var again = new System.Collections.Concurrent.ConcurrentQueue<int>();
@@ -6589,7 +6724,72 @@ namespace MPFever
                 if (!relay.TrySend(p, part(i))) return false;
                 Tick();
             }
+            if (links.Length > 0 && SendCheckOn && !Stopped()) relay.TrySend(p, Msg.Make("parts_sent", hostName, "{[\"id\"]=" + id + ",[\"n\"]=" + parts + "}"));
             return true;
+        }
+
+        // (0.9.15, #686) What was written to a Steam bulk connection that died afterwards is lost (its last megabytes were still on
+        // their way), and nobody knew: the host said "game sent", the player waited for parts that never came (Christopher, twice on
+        // 2026-12-26: 3 then 2 of the 4 connections lost, not ready 190 s later). Once all is sent the host says so ("parts_sent",
+        // over the main connection); a player whose parts stop coming while some are missing names them ("parts_miss"), and the host
+        // sends those again over the main connection. MPFEVER_SENDCHECK=0: as before
+        internal static bool SendCheckOn => Environment.GetEnvironmentVariable("MPFEVER_SENDCHECK") != "0";
+        sealed class SentParts { public int Id, Parts; public Func<int, Msg> Part; }
+        /// <summary>(the host) What each player (its base name) was last sent over bulk connections, to send some of it again.</summary>
+        readonly Dictionary<string, SentParts> sentParts = new Dictionary<string, SentParts>();
+        long lastPartTicks;          // (a player) when the last part of the host's game came
+        volatile int lastWholeId;    // (a player) the last game, or differences, received whole
+
+        /// <summary>The numbers of the parts still missing, "0,4,7"; "*" when none came at all (parts null).</summary>
+        internal static string MissingParts(byte[][] got) => got == null ? "*" : string.Join(",", Enumerable.Range(0, got.Length).Where(k => got[k] == null));
+
+        /// <summary>The parts a player names, of a game of `parts` parts: whole numbers in range only, each once.</summary>
+        internal static int[] PartsNamed(string missing, int parts) => missing == "*" ? Enumerable.Range(0, Math.Max(0, parts)).ToArray()
+            : (missing ?? "").Split(',').Select(x => int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out int k) ? k : -1)
+                .Where(k => k >= 0 && k < parts).Distinct().ToArray();
+
+        /// <summary>(a player) The host has sent everything: what is still missing once nothing comes any more is asked for again.</summary>
+        void OnPartsSent(Client client, string me, Msg m)
+        {
+            var t = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
+            if (!SendCheckOn || t == null || !(t.TryGetValue("id", out var iv) && iv is double d)) return;
+            int id = (int)d;
+            Interlocked.Exchange(ref lastPartTicks, DateTime.UtcNow.Ticks);
+            new Thread(() =>
+            {
+                // (5 s without a part: the connections still alive have given all they had; then up to 5 requests)
+                for (int asked = 0; asked < 5; asked++)
+                {
+                    while ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastPartTicks)) / TimeSpan.TicksPerSecond < 5) Thread.Sleep(250);
+                    if (lastWholeId == id || !clients.Contains(client)) return;
+                    byte[][] got;
+                    lock (deltaParts) deltaParts.TryGetValue(id, out got);
+                    if (got == null) lock (resyncParts) resyncParts.TryGetValue(id, out got);
+                    string miss = MissingParts(got);
+                    if (miss == "") return;
+                    Log.Warn(F("[{0}] partie de l'hôte : {1} morceau(x) perdu(s) en route, redemandé(s)", "[{0}] host's game: {1} part(s) lost on the way, asked for again",
+                        me, miss == "*" ? "?" : miss.Split(',').Length.ToString()));
+                    try { client.Send(Msg.Make("parts_miss", me, "{[\"id\"]=" + id + ",[\"missing\"]=" + LuaLit.Quote(miss) + "}")); } catch { return; }
+                    Interlocked.Exchange(ref lastPartTicks, DateTime.UtcNow.AddSeconds(10).Ticks);
+                }
+            }) { IsBackground = true, Name = "Missing parts" }.Start();
+        }
+
+        /// <summary>(the host) Parts of its game a player never got: sent again over the main connection.</summary>
+        void OnPartsMiss(Peer from, Msg m)
+        {
+            var t = LuaLit.Parse(m.Payload) as Dictionary<object, object>;
+            if (!SendCheckOn || t == null || !(t.TryGetValue("id", out var iv) && iv is double d) || !(t.TryGetValue("missing", out var mv) && mv is string ms)) return;
+            SentParts s; lock (sentParts) sentParts.TryGetValue(BaseName(from.Name), out s);
+            if (s == null || s.Id != (int)d || resyncBytesId != s.Id || saveCancel >= s.Id) return;
+            var miss = PartsNamed(ms, s.Parts);
+            if (miss.Length == 0) return;
+            Log.Warn(F("{0} : {1} morceau(x) de la partie sur {2} perdu(s) en route, renvoyé(s)", "{0}: {1} of the game's {2} part(s) lost on the way, sent again", from.Name, miss.Length, s.Parts));
+            new Thread(() =>
+            {
+                foreach (int k in miss)
+                    if (relay == null || saveCancel >= s.Id || resyncBytesId != s.Id || !relay.TrySend(from, s.Part(k))) break;
+            }) { IsBackground = true, Name = "Parts again" }.Start();
         }
 
         /// <summary>(0.9.4, #455) The session folders of earlier sessions cleaned, beside the window (see SessionDisk.Clean).</summary>
@@ -6776,6 +6976,7 @@ namespace MPFever
             lock (resyncParts)
             {
                 if (!resyncParts.TryGetValue(id, out got) || got.Length != n) resyncParts[id] = got = new byte[n][];
+                Interlocked.Exchange(ref lastPartTicks, DateTime.UtcNow.Ticks);
                 got[i] = m.Data ?? (t.TryGetValue("data", out var dv) && dv is string ds ? Convert.FromBase64String(ds) : null);
                 if (got.Any(x => x == null))
                 {
@@ -6788,6 +6989,7 @@ namespace MPFever
                     return;
                 }
                 resyncParts.Remove(id);
+                lastWholeId = id;
             }
             if (StopIfModsDiffer(game)) return;
             try
@@ -6873,9 +7075,11 @@ namespace MPFever
                         deltaPre = new DeltaPreRead { Id = id, SavePath = file, Read = System.Threading.Tasks.Task.Run(() => Zstd.ReadSaveRaw(file)) };
                     }
                 }
+                Interlocked.Exchange(ref lastPartTicks, DateTime.UtcNow.Ticks);
                 got[i] = m.Data;
                 if (got.Any(x => x == null)) return;
                 deltaParts.Remove(id);
+                lastWholeId = id;
             }
             if (StopIfModsDiffer(game)) return;
             new Thread(() =>
@@ -6901,6 +7105,7 @@ namespace MPFever
                 catch (Exception e)
                 {
                     Log.Warn(F("[{0}] différences inutilisables ({1}) : la partie entière est demandée à l'hôte.", "[{0}] differences not usable ({1}): asking the host for the whole game.", game.Name, e.Message));
+                    lastWholeId = 0;   // (the whole game comes under the same number, see OnPartsSent)
                     try { client?.Send(Msg.Make("resync_need", me, "{[\"id\"]=" + id + "}")); } catch { }
                     // (0.7.13, DELTAPREREAD: a base read for them is not kept)
                     DropPreRead();

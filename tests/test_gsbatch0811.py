@@ -54,7 +54,7 @@ check("pcall(executeActionOnce, sub, sendCommand, false, bind, nil)" in xb, "  e
 check('item.fn ~= "mpfBatch"' in xb, "  no nested batch")
 check("batchQuiet = true" in xb, "  one log line per batch")
 check('if a.fn == "mpfBatch" then' in src[src.find("executeAction = function(a, sendCommand"):][:300], "executeAction runs batches")
-check("if not a.batchQuiet then log(" in src, "executeActionOnce quiet inside a batch")
+check("if not a.batchQuiet and not (a.speed and result.success and C.speedOk > 20) then log(" in src, "executeActionOnce quiet inside a batch")
 check("H.gsburst = function(from, p)" in src, "autotest scenario gsburst")
 
 try:

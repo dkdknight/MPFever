@@ -596,6 +596,8 @@ C.CTOR = {
 	EdgeId = { "api.type.EdgeId" },
 	-- (a booking: the cost of a town marketing campaign, the sandbox money field)
 	JournalEntry = { "api.type.JournalEntry" },
+	-- (a vehicle's speed, noise, pollution and comfort factors: the orders of a signalling mod, #700)
+	VehicleModifiers = { "api.type.TransportVehicle.Modifiers" },
 }
 
 -- fields needing a specific type; false = derived by the engine, never copied; absent = copied generically
@@ -2479,6 +2481,7 @@ C.ARGS = {
 	makeLineUpdateCmd = { false, "Line" },
 	makeEntitySetColorCmd = { false, "Vec3f" },
 	makeJournalBookAssetCmd = { false, "JournalEntry", "Vec3f" },
+	makeVehicleSetModifiersCmd = { false, "VehicleModifiers" },
 }
 
 -- The interface's refundable entities (api.gui.construction.getRefundableEntities(): {{entity, n} = {revision, updateCount}}, what

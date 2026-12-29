@@ -158,6 +158,22 @@ end
 -- (0.7.4) The host's copies a resynchronisation made (« MPFever resync ») are left out, unless the box under the list is ticked:
 -- players asked why the game they had just played was not there. MPFEVER_MENU_RESYNC=1: shown at first (tests)
 local function isResyncSave(name) return type(name) == "string" and name:find("^MPFever resync") ~= nil end
+-- (0.9.15) The game's automatic savegames ("autosave_<world>_<date>", MPFever's own of a session "autosave_<world>_MPFever 1") could
+-- not be hosted from here at all: a player had to load one alone and save it by hand first. Under the box of the
+-- resynchronisations' copies now. MPFEVER_MENU_AUTOSAVES=0: not listed, as before
+local function isAutosave(name) return type(name) == "string" and name:find("^autosave_") ~= nil end
+-- (0.9.15, #701) ... and shown without the box when it is the newest savegame here: the session went on after the last save made by
+-- hand, and a host who stops there and hosts again started from the older one (hours of play lost to every player). saves: the
+-- list, newest first. A player's copy of the host's game (« MPFever resync <name> ») stays under the box.
+-- MPFEVER_MENU_RESYNCNEW=0: under the box, as before
+local function newestResync(saves)
+	if os.getenv("MPFEVER_MENU_RESYNCNEW") == "0" then return nil end
+	for _, s in ipairs(saves) do
+		if s.saveName == "MPFever resync" then return s end
+		if not isResyncSave(s.saveName) and not isAutosave(s.saveName) then return nil end
+	end
+	return nil
+end
 local function listSaves()
 	local out = {}
 	local ok, err = pcall(function()
@@ -169,7 +185,7 @@ local function listSaves()
 			-- one entry per savegame name, the most recent file (the resynchronisations' copies too: the Host tab shows them
 			-- when asked)
 			local name = s.saveName
-			if name and not name:find("^autosave_") and not name:find("^crash_") then
+			if name and not (isAutosave(name) and os.getenv("MPFEVER_MENU_AUTOSAVES") == "0") and not name:find("^crash_") then
 				local cur = byName[name]
 				if not cur or (s.timestamp or 0) > (cur.timestamp or 0) then byName[name] = s end
 			end
@@ -2264,9 +2280,10 @@ local function setup()
 			local list = {}
 			local f = (filter:old() or ""):lower()
 			local nResync = 0
-			for _, s in ipairs(saves:old()) do if isResyncSave(s.saveName) then nResync = nResync + 1 end end
+			local newest = newestResync(saves:old())
+			for _, s in ipairs(saves:old()) do if isResyncSave(s.saveName) or isAutosave(s.saveName) then nResync = nResync + 1 end end
 			for _, s in ipairs(saves:old()) do
-				if (f == "" or tostring(s.saveName):lower():find(f, 1, true)) and (showResync:old() or not isResyncSave(s.saveName)) then
+				if (f == "" or tostring(s.saveName):lower():find(f, 1, true)) and (showResync:old() or s == newest or not (isResyncSave(s.saveName) or isAutosave(s.saveName))) then
 					list[#list + 1] = SaveTile{
 						meta = { localKey = "save-" .. tostring(s.saveName) },
 						save = s,
@@ -2312,7 +2329,7 @@ local function setup()
 				body[#body + 1] = box(H, {
 					builtin.CheckBox{
 						value = showResync:old() and 1 or 0,
-						label = T("Afficher les sauvegardes de resynchronisation", "Show the resynchronisation savegames") .. " (" .. nResync .. ")",
+						label = T("Afficher les sauvegardes automatiques et de resynchronisation", "Show the automatic and resynchronisation savegames") .. " (" .. nResync .. ")",
 						onValueChange = function(v) showResync:set(v == 1) end,
 					},
 					gap(12, 1),

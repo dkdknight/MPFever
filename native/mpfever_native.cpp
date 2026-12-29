@@ -9964,10 +9964,17 @@ static volatile long g_menuInjected = 0;
 // the id of its main page as it is registered, so that mpfever_ui.script.lua can put MPFever's card beside it
 static const char PAUSE_PREFIX[] = "do local s, m = _ug_filePathRequireStack, _currentModIdTr local n = s and #s local ok, e = pcall(require, \"mpfever_1::/mpfever_pause.lua\") if not ok then if s then for i = #s, n + 1, -1 do s[i] = nil end end _currentModIdTr = m print(\"[MPFEVER-PAUSE] \" .. tostring(e)) end end ";
 static volatile long g_pauseInjected = 0;
+// (0.9.15, #700) and around the first script the game updates in a step of the simulation: what the file gives goes through
+// mpfever_1::/mpfever_early.lua, which puts MPFever's shared draws in place before any script of a new Lua state runs (the engine
+// loads the scripts of a state ahead, when nothing of the simulation can be reached yet: it is done at that script's first
+// update). The file itself is unchanged, its line numbers too. MPFEVER_EARLYRNG=0: not loaded
+static const char EARLY_SUFFIX[] = "\nend local t = mpfeverFile(...) local w = package.loaded[\"mpfever_early_wrap\"] if w then t = w(t) end return t";
+static const char EARLY_PREFIX[] = "do local s, m = _ug_filePathRequireStack, _currentModIdTr local n = s and #s local ok, e = pcall(require, \"mpfever_1::/mpfever_early.lua\") if not ok then if s then for i = #s, n + 1, -1 do s[i] = nil end end _currentModIdTr = m print(\"[MPFEVER-EARLY] \" .. tostring(e)) end end local mpfeverFile = function(...) ";
+static volatile long g_earlyInjected = 0;
 static volatile long g_pauseToolInjected = 0;
 static bool EnvIsZero(const char* name) { char v[4] = {}; return GetEnvironmentVariableA(name, v, 3) == 1 && v[0] == '0'; }
 
-struct MenuReader { LuaReader reader; void* data; int stage; const char* held; size_t heldSize; const char* prefix; size_t prefixSize; };
+struct MenuReader { LuaReader reader; void* data; int stage; const char* held; size_t heldSize; const char* prefix; size_t prefixSize; const char* suffix; size_t suffixSize; };
 
 extern "C" const char* MenuReaderFn(void* L, void* ud, size_t* size)
 {
@@ -9975,13 +9982,20 @@ extern "C" const char* MenuReaderFn(void* L, void* ud, size_t* size)
     if (m->stage == 0) {
         size_t n = 0;
         const char* blk = m->reader(L, m->data, &n);
-        if (!blk || n == 0 || blk[0] == 0x1B) { m->stage = 2; *size = n; return blk; }   // empty or precompiled: untouched
+        if (!blk || n == 0 || blk[0] == 0x1B) { m->stage = 2; m->suffix = 0; *size = n; return blk; }   // empty or precompiled: untouched
         m->held = blk; m->heldSize = n; m->stage = 1;
         *size = m->prefixSize;
         return m->prefix;
     }
     if (m->stage == 1) { m->stage = 2; *size = m->heldSize; return m->held; }
-    return m->reader(L, m->data, size);
+    if (m->stage == 3) { *size = 0; return 0; }
+    const char* blk = m->reader(L, m->data, size);
+    if ((!blk || *size == 0) && m->suffix) {   // the file's end: the suffix, once (the reader is not asked again)
+        m->stage = 3;
+        *size = m->suffixSize;
+        return m->suffix;
+    }
+    return blk;
 }
 
 static bool EndsWith(const char* s, const char* tail)
@@ -10013,6 +10027,12 @@ extern "C" int LuaLoadDetour(void* L, LuaReader reader, void* data, const char* 
         MenuReader m = { reader, data, 0, 0, 0, PAUSE_PREFIX, sizeof(PAUSE_PREFIX) - 1 };
         int r = g_luaLoadOrig(L, MenuReaderFn, &m, chunkname, mode);
         if (_InterlockedIncrement(&g_pauseToolInjected) == 1) { Buf b; b.str("pause menu (40444): MPFever card hook added on its frame (").str(chunkname).str(")"); LogLine(b); }
+        return r;
+    }
+    if (chunkname && EndsWith(chunkname, "game_mechanics/achievements/achievements.script.tl") && !EnvIsZero("MPFEVER_EARLYRNG")) {
+        MenuReader m = { reader, data, 0, 0, 0, EARLY_PREFIX, sizeof(EARLY_PREFIX) - 1, EARLY_SUFFIX, sizeof(EARLY_SUFFIX) - 1 };
+        int r = g_luaLoadOrig(L, MenuReaderFn, &m, chunkname, mode);
+        if (_InterlockedIncrement(&g_earlyInjected) == 1) { Buf b; b.str("simulation scripts: MPFever's shared draws put before them (").str(chunkname).str(")"); LogLine(b); }
         return r;
     }
     return g_luaLoadOrig(L, reader, data, chunkname, mode);
