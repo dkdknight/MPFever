@@ -207,7 +207,9 @@ check("Mg2NoteBuild(cmd);\n    return g_addOrig(list, out, cmd, done, progress);
 check(ab.count("Mg2NoteBuild(cmd);") == 2, "  and a tool's build that is not held", ab.count("Mg2NoteBuild(cmd);"))
 rel = re.search(r"static void ReleaseOne\(\)\n\{.*?\n\}\n", nat, re.S)
 rb = rel.group(0) if rel else ""
-check("if (g_mg2.heldId == h->id) Mg2Gone(&g_mg2, h->id); else Mg2NoteBuild(h->cmd);" in rb and rb.index("Mg2Gone") < rb.index("g_addOrig("),
+# (0.9.14) its own build leaves through Mg2Released (the latch, the own-build rule: tests/test_modguard2own0914.py)
+check("if (g_mg2.heldId == h->id) { g_mg2OwnAt = GetTickCount64(); g_mg2OwnIter = g_iter; Mg2Released(&g_mg2, h->id, g_mg2OwnAt); } else Mg2NoteBuild(h->cmd);" in rb
+      and rb.index("Mg2Released") < rb.index("g_addOrig("),
       "a held build released: the module editor's own ends its watch, any other one is counted (FailOne releases through it)")
 check("ReleaseOne();" in (re.search(r"static void FailOne\(\)\n\{.*?\n\}\n", nat, re.S) or [""])[0], "  FailOne ends with ReleaseOne")
 drop = re.search(r"static void DropOne\(\)\n\{.*?\n\}\n", nat, re.S)
@@ -285,7 +287,7 @@ except ImportError:
     lupa = None
     print("note lupa is not installed (pip install lupa): the mod's functions are not run")
 if lupa is not None:
-    piece = src[src.index("G.mbStaleSay = function(origin)"):src.index("G.restaleBody = function(r, at)")]
+    piece = src[src.index("G.mbStaleSay = function(origin, why)"):src.index("G.restaleBody = function(r, at)")]   # (0.9.14: its reason)
     hand = src[src.index("H.mb_stale = function(from, p)"):src.index("H.nat_cancel = function(from, p)")]
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     L.execute("""

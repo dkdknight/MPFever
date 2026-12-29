@@ -50,15 +50,16 @@ names = set(re.findall(r"[a-z_0-9]+", " ".join(re.findall(r'"([^"]*)"', kinds.gr
 for k in ("tutorial", "modguard"):
     check("'" + k + "' loads the module (G.AUTOTEST_KINDS)", k in names)
 check("the bridge still has what the scenarios use", all(s in bridge for s in (
-    "G.tutorialOff = function(found)", "G.tutorialChecked", "G.tutorialSentAt", "G.tutorialReq", "G.mbStaleSay = function(origin)",
+    "G.tutorialOff = function(found)", "G.tutorialChecked", "G.tutorialSentAt", "G.tutorialReq", "G.mbStaleSay = function(origin, why)",
     "G.mbStaled = (G.mbStaled or 0) + 1", 'local mbId = tonumber(line:match("^mbstale (%d+)"))')))
 
 print("the native module's test line")
 check("only with MPFEVER_MG2TEST=1", 'GetEnvironmentVariableA("MPFEVER_MG2TEST", v, 3) == 1 && v[0] == \'1\'' in native
       and "if (!Mg2TestOn() || !Mg2On()) return;" in native)
 check("read in the control file", 'memcmp(l, "mg2test ", 8) == 0' in native and "if (mg2Want >= 0) Mg2TestPoll(mg2Want);" in native)
+# (0.9.14: the test click that ends leaves as a released build does, for the scenario's second click)
 check("the real decisions: held, gone, let go", "Mg2Held(&g_mg2, 900000 + want, GetTickCount64());" in native
-      and "Mg2Gone(&g_mg2, 900000 + was);" in native and "if (g_mg2Test > 0) Mg2LetGo();" in native)
+      and "Mg2Released(&g_mg2, 900000 + was, GetTickCount64());" in native and "if (g_mg2Test > 0) Mg2LetGo();" in native)
 check("the players' path is untouched (the tool's site test, the two guards)", "if (Mg2On() && IsModuleBuilderSite(caller)) {" in native
       and native.count("if (Mg2LetGo()) *(i32*)(self + ") == 2)
 
@@ -194,10 +195,52 @@ TICK = function() if G.frames == 1300 then G.mbStaled = G.mbStaled + 1 end end  
 MODGUARD("launcher", { role = "host" })
 run(2500)
 """)
-check("the test line written after a quiet time, taken off at the end", ev('CTL[1] == "mg2test 1"') and ev('CTL[2] == "mg2test 0"'))
+check("the test line written after a quiet time, taken off at the end", ev('CTL[1] == "mg2test 1"') and ev('CTL[#CTL] == "mg2test 0"'))
 check("no event while nobody builds", ev('has(AUTO.results, "5 s with no build: 0 event(s) (as it must)")'))
 check("the event after the other game's build", ev('has(AUTO.results, "1 mbstale event(s)")') and ev('has(AUTO.results, "the tool would have let its station go")'))
 check("finished once", ev("FINISHED == 1"))
+# (0.9.14, #679 #682) a second click as the first one ends, a third one well after the second one's end
+check("0.9.14: the second click replaces the first one (no 'mg2test 0' between), the third comes after one",
+      ev('CTL[2] == "mg2test 2"') and ev('CTL[3] == "mg2test 0"') and ev('CTL[4] == "mg2test 3"') and ev("#CTL == 5"))
+check("  without MPFEVER_MG2OWN: no event of its own is the expected result",
+      ev('has(AUTO.results, "a second click right after the first one\'s build: 0 \'own\' event(s) of 0 -> none of its own, as it must (MPFEVER_MG2OWN is not set)")'))
+check("  the third click: nothing", ev('has(AUTO.results, "a third click well after the second one\'s build: 0 event(s) (as it must)")'))
+
+lua.execute("""
+fresh("host", { MPFEVER_MG2TEST = "1", MPFEVER_MG2OWN = "1" })
+G.mbStaled = 0
+ONCTL = function(l) if l == "mg2test 2" then OWNAT = G.frames + 30 end end
+TICK = function()
+	if G.frames == 1300 then G.mbStaled = G.mbStaled + 1 end                                                         -- the other game's build
+	if OWNAT and G.frames == OWNAT then G.mbStaled = G.mbStaled + 1; G.mbStaledOwn = (G.mbStaledOwn or 0) + 1 end    -- "mbstale <id> own"
+end
+MODGUARD("launcher", { role = "host" })
+run(2500)
+""")
+check("  MPFEVER_MG2OWN=1: the second click's 'own' event is the expected result",
+      ev('has(AUTO.results, "1 \'own\' event(s) of 1 -> the tool would have let its station go (#679)")') and ev("FINISHED == 1"))
+check("  and the third click, 4 s after the second one's end: nothing", ev('has(AUTO.results, "a third click well after the second one\'s build: 0 event(s) (as it must)")'))
+lua.execute("""
+fresh("host", { MPFEVER_MG2TEST = "1", MPFEVER_MG2OWN = "2500" })
+G.mbStaled = 0
+TICK = function() if G.frames == 1300 then G.mbStaled = G.mbStaled + 1 end end
+MODGUARD("launcher", { role = "host" })
+run(2600)
+""")
+check("  MPFEVER_MG2OWN=2500 and no event: said as a failure; the third click waits past that window",
+      ev('has(AUTO.results, "NO \'own\' event: its own previous build was not counted")') and ev("FINISHED == 1"))
+lua.execute("""
+fresh("host", { MPFEVER_MG2TEST = "1" })
+G.mbStaled = 0
+ONCTL = function(l) if l == "mg2test 2" then OWNAT = G.frames + 30 end end
+TICK = function()
+	if G.frames == 1300 then G.mbStaled = G.mbStaled + 1 end
+	if OWNAT and G.frames == OWNAT then G.mbStaled = G.mbStaled + 1; G.mbStaledOwn = (G.mbStaledOwn or 0) + 1 end
+end
+MODGUARD("launcher", { role = "host" })
+run(2500)
+""")
+check("  an 'own' event without MPFEVER_MG2OWN: said as a failure", ev('has(AUTO.results, "\'own\' EVENT although MPFEVER_MG2OWN is not set")'))
 
 lua.execute("""
 fresh("host", { MPFEVER_MG2TEST = "1", MPFEVER_NOMODGUARD2 = "1" })

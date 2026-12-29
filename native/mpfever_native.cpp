@@ -470,14 +470,27 @@ static void AppendEvent(Buf& b)
 // go at its next read (ModuleBuilderGuard, ModuleBuilderGuard464) instead of the game stopping on a strip that is gone. The
 // module editor's Add site is known on the builds with a list of sites (not on a build found by its signatures: off there).
 // "mbstale <id>" in native_events.log: the mod's script tells the player. MPFEVER_NOMODGUARD2=1: off, as in 0.9.11.
+// (0.9.14, #635) a watch that ended passed before the tool looked is remembered for its next look (MPFEVER_MG2LATCH=0: as in
+// 0.9.13). (0.9.14, #679 #682) the module editor's own previous build can count for its next click ("mbstale <id> own"), OFF
+// unless MPFEVER_MG2OWN=1 or =<milliseconds>; each click's line says how long after its own previous build it comes (see
+// mb_guard2.h for both).
 #include "mb_guard2.h"
 static bool Readable(const void* p, u64 n);
 static Mg2State g_mg2 = { 0, 0, 0, 0, 0 };
 static volatile long g_mg2Let = 0;
+// (0.9.14) the two 0.9.14 rules' switches, read once: MPFEVER_MG2OWN (see Mg2OwnWindow) and MPFEVER_MG2LATCH (0: off)
+static void Mg2Config()
+{
+    char v[12] = {};
+    DWORD n = GetEnvironmentVariableA("MPFEVER_MG2OWN", v, sizeof(v) - 1);
+    g_mg2.ownMs = Mg2OwnWindow(n > 0 && n < sizeof(v) - 1 ? v : 0);
+    char l[4] = {};
+    g_mg2.latchMs = (GetEnvironmentVariableA("MPFEVER_MG2LATCH", l, 3) == 1 && l[0] == '0') ? 0 : MG2_LATCH_MS;
+}
 static bool Mg2On()
 {
     static int on = -1;
-    if (on < 0) { char v[4] = {}; on = (GetEnvironmentVariableA("MPFEVER_NOMODGUARD2", v, 3) == 1 && v[0] == '1') ? 0 : 1; }
+    if (on < 0) { char v[4] = {}; Mg2Config(); on = (GetEnvironmentVariableA("MPFEVER_NOMODGUARD2", v, 3) == 1 && v[0] == '1') ? 0 : 1; }
     return on == 1;
 }
 static bool IsModuleBuilderSite(u32 rva)
@@ -500,12 +513,29 @@ static bool Mg2LetGo()
 {
     if (!Mg2On()) return false;
     long id = Mg2Stale(&g_mg2);
-    if (!id) return false;
+    if (!id) {
+        // (0.9.14) the latch: its click's watch ended passed by another build before the tool looked (both released in one
+        // loop): the tool lets go at this look, once
+        id = Mg2Latched(&g_mg2, GetTickCount64());
+        if (g_mg2.latchId) Mg2Consume(&g_mg2);
+        if (!id) return false;
+        if (Mg2TellFor(&g_mg2, id)) {
+            _InterlockedIncrement(&g_mg2Let);
+            Buf b; b.str("module builder: another build went to the engine while its click (held build ").dec(id).str(") waited, and both were given to the engine before the tool looked: the tool lets its station go now instead of the game stopping (#635)");
+            LogLine(b);
+            Buf e; e.str("mbstale ").dec(id); AppendEvent(e);
+        }
+        return true;
+    }
     if (Mg2Tell(&g_mg2)) {
         _InterlockedIncrement(&g_mg2Let);
-        Buf b; b.str("module builder: another build went to the engine while its click (held build ").dec(id).str(") waits for its step: the tool lets its station go instead of the game stopping (#635)");
+        // (0.9.14, #679 #682) passed from its click on by the module editor's own previous build only: said so, to the mod too
+        bool own = g_mg2.why == 2 && g_mg2.world - g_mg2.heldWorld == 1;
+        Buf b;
+        if (own) b.str("module builder: its own previous build (").dec(g_mg2.ownId).str(") was given to the engine just before this click (held build ").dec(id).str("): the tool lets its station go instead of the game stopping (#679)");
+        else b.str("module builder: another build went to the engine while its click (held build ").dec(id).str(") waits for its step: the tool lets its station go instead of the game stopping (#635)");
         LogLine(b);
-        Buf e; e.str("mbstale ").dec(id); AppendEvent(e);
+        Buf e; e.str("mbstale ").dec(id).str(own ? " own" : ""); AppendEvent(e);
     }
     return true;
 }
@@ -514,6 +544,8 @@ static bool Mg2LetGo()
 // module editor is held (under the id 900000+n, which no real held build has) until "mg2test 0", and the control file's reader
 // then looks as the tool's Step does (Mg2LetGo): the builds given to the engine are counted on the real paths, "mbstale" goes
 // to the mod's script. The tool itself is not there: its site and what it does when it lets go are not what this proves
+// (0.9.14) the test click that ends ("mg2test 0", or another number) leaves as a released build does (Mg2Released): the next
+// test click within the window is passed by "its own previous build" (#679), as a real second click would be
 static volatile long g_mg2Test = 0;
 static bool Mg2TestOn()
 {
@@ -527,7 +559,7 @@ static void Mg2TestPoll(long want)
     long was = g_mg2Test;
     if (want != was) {
         g_mg2Test = want;
-        if (was > 0) Mg2Gone(&g_mg2, 900000 + was);
+        if (was > 0) Mg2Released(&g_mg2, 900000 + was, GetTickCount64());
         if (want > 0) Mg2Held(&g_mg2, 900000 + want, GetTickCount64());
         Buf b; b.str("module builder TEST (MPFEVER_MG2TEST): ").str(want > 0 ? "a click held under " : "no click held (was ").dec(900000 + (want > 0 ? want : was)).str(want > 0 ? "" : ")")
             .str(", builds given to the engine so far ").dec(g_mg2.world);
@@ -2591,13 +2623,21 @@ static u64 ApplyBody(void* a, void* b, bool inLoop)
 typedef void (*Dtor)(void*);
 typedef void* (*MoveCtor)(void*, void*);
 
+// (0.9.14, #679 #682) when, and at which iteration of the simulation loop, the module editor's own last build was given to the
+// engine: its next click's line says how long and how many iterations before (the reports' logs have whole seconds only, and
+// the click of #679 came about 1.9 s after: more than the window)
+static u64 g_mg2OwnAt = 0;
+static long g_mg2OwnIter = 0;
+
 static void ReleaseOne()
 {
     if (g_heldHead == g_heldTail) return;
     Held* h = g_held[g_heldHead % 64];
     g_heldHead++;
     // (0.9.12, #635) the module editor's own build leaves: its watch ends; any other one is a build that passes it
-    if (g_mg2.heldId == h->id) Mg2Gone(&g_mg2, h->id); else Mg2NoteBuild(h->cmd);
+    // (0.9.14, #635 #679 #682) a watch that ends passed and unseen is remembered, its own build can count for the tool's next
+    // click (Mg2Released); when and at which iteration it left is kept for the next click's line
+    if (g_mg2.heldId == h->id) { g_mg2OwnAt = GetTickCount64(); g_mg2OwnIter = g_iter; Mg2Released(&g_mg2, h->id, g_mg2OwnAt); } else Mg2NoteBuild(h->cmd);
     alignas(16) u8 out[0x10];
     memset(out, 0, sizeof(out));
     g_addOrig(h->list, out, h->cmd, h->done, h->progress);
@@ -2836,7 +2876,18 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                 // (0.9.12, #635) the module editor's click is held: the other builds given to the engine from now on are watched
                 if (Mg2On() && IsModuleBuilderSite(caller)) {
                     u8* payM = *(u8**)h->cmd;
-                    if (payM && Readable(payM, 0x9c0) && *(u8*)(payM + 0x9b8) == g_kindBuild) Mg2Held(&g_mg2, h->id, GetTickCount64());
+                    if (payM && Readable(payM, 0x9c0) && *(u8*)(payM + 0x9b8) == g_kindBuild) {
+                        Mg2Held(&g_mg2, h->id, GetTickCount64());
+                        // (0.9.14, #679 #682) how long after its own previous build this click comes, whatever the switch (within
+                        // 30 s of it only: the clicks of one piece of work)
+                        u64 nowM = GetTickCount64();
+                        if (g_mg2OwnAt && nowM >= g_mg2OwnAt && nowM - g_mg2OwnAt < 30000) {
+                            Buf g; g.str("module builder: click (held build ").dec(h->id).str(") ").dec((i64)(nowM - g_mg2OwnAt)).str(" ms and ").dec(g_iter - g_mg2OwnIter)
+                                .str(" iteration(s) after its own previous build was given to the engine")
+                                .str(g_mg2.why == 2 ? ": counted as a build that passes it" : g_mg2.why == 1 ? " (another build passes it already)" : "");
+                            LogLine(g);
+                        }
+                    }
                 }
                 // (with the tool's Context flags: the other games rebuild it with the same ones, issue #20; 8: ignoreErrors, which a
                 // signal's own window sends its changes with)
@@ -5782,6 +5833,7 @@ static MbExistsFn g_mbExists = 0;
 static MbHasFn g_mbHas = 0;
 static u64 g_mbConType = 0;            // the type_info of ecs::component::Construction, as the game passes it (a pointer to it)
 static volatile long g_mbCleared = 0;
+static int g_mbReads = 0;                // (0.9.14) how many of the tool's 4 reads of its construction are checked on this game build
 static void ModuleBuilderGuard(SavedRegs* r)
 {
     u64 self = r->rcx;
@@ -5848,9 +5900,31 @@ static void InstallModuleBuilderGuard()
     if (!miss && !mem) miss = "no memory near the game's code";
     int done = 0;
     for (int i = 0; i < 4 && !miss; i++) if (Splice(mem, at[i] + sites[i].off, sites[i].steal, ModuleBuilderGuard)) done++;
+    g_mbReads = done;
     Buf b;
     if (miss) b.str("module builder guard: OFF (").str(miss).str(")");
     else b.str("module builder guard: ").dec(done).str(" of 4 reads of its construction checked (a construction removed by another player's build is let go)");
+    LogLine(b);
+}
+
+// (0.9.14, #635) One line at the module's start: is the second module builder guard (the held click, mb_guard2.h) armed on this
+// game? It needs the module editor's build site (known on the builds with a list of tool sites only: on a build found by its
+// signatures, as after a game update, its clicks are not told from the other tools') and the tool's reads of its construction
+// (the first guard's four places, where the tool lets go). Until now it could be off without a word. Read only: changes nothing.
+static void Mg2StatusLine()
+{
+    static const u32 known[] = { 0x73e76a, 0x542eba, 0x543b2a };
+    u32 site = 0;
+    for (int i = 0; i < 3; i++) if (IsModuleBuilderSite(known[i])) site = known[i];
+    Buf b; b.str("module builder guard 2 (the held click, #635): ");
+    if (!Mg2On()) b.str("OFF (MPFEVER_NOMODGUARD2=1)");
+    else if (!site) b.str("OFF (the module editor's build site is not known on this game build)");
+    else if (g_mbReads <= 0) b.str("OFF (none of the tool's reads of its construction is checked: see the module builder guard's line)");
+    else {
+        b.str("armed (the module editor's build site ").hex(site).str(", ").dec(g_mbReads).str(" of 4 reads of its construction checked; its own previous build ");
+        if (g_mg2.ownMs) b.str("counts for ").dec((i64)g_mg2.ownMs).str(" ms (MPFEVER_MG2OWN)"); else b.str("not counted (MPFEVER_MG2OWN=1 counts it)");
+        b.str(g_mg2.latchMs ? ", latch on)" : ", latch off (MPFEVER_MG2LATCH=0))");
+    }
     LogLine(b);
 }
 
@@ -8085,6 +8159,7 @@ static void InstallModuleBuilderGuard464()
     if (!miss && !mem) miss = "no memory near the game's code";
     int done = 0;
     for (int i = 0; i < 4 && !miss; i++) if (Splice(mem, sites[i].at, 6, ModuleBuilderGuard464)) done++;
+    g_mbReads = done;
     Buf b;
     if (miss) b.str("module builder guard: OFF on 40464 (").str(miss).str(")");
     else b.str("module builder guard: ").dec(done).str(" of 4 reads of its construction checked (40464; a construction removed by another player's build is let go)");
@@ -9653,6 +9728,8 @@ static DWORD WINAPI Init(void*)
     }   // (the calls above stay at the indentation of 0.9.10: the tests read their order)
     // (0.9.14, #694 #664) the sandbox mode's town tools, on every build with a table of kinds (no fix of the simulation: not in g_fx)
     InstallSandboxTown(true);
+    // (0.9.14, #635) whether the module editor's second guard is armed on this game build
+    Mg2StatusLine();
     // (0.8.16) the list of the fixes in place, for the host's comparison (see g_fx)
     // (first line: the release this module comes from, see MPF_VERSION; then the fixes)
     { Buf f; f.str("version=").str(MPF_VERSION); f.s[f.n++] = (char)10; for (int i = 0; i < g_fx.n && f.n < 1000; i++) f.s[f.n++] = g_fx.s[i]; WriteSessionFile("native_fx.txt", f.s, f.n); }

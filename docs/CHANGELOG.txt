@@ -77,6 +77,23 @@ MPFever - Changelog
   - DIAGNOSTIC (terrain): the sum of the ground each game writes in its log after a terrain stroke was read a moment later,
     with the next strokes of a drag already in it: two games' sums proved nothing. The line now says how many strokes came
     in between; the sums are to be compared only when both games say none.
+  - FIX (#635, the station module editor's guard of 0.9.12; a path read in the code, seen in no report): when two builds of
+    one player were waiting and both went to the game in the same instant (the bulldozer's, then the module editor's
+    click), the guard forgot that the other build had passed the click before the tool had looked once: the tool kept its
+    station and the game could stop as in #635. The guard now remembers it for the tool's next look (once, two seconds at
+    most): the station is deselected and the chat says so, as when the tool looks in time. MPFEVER_MG2LATCH=0: as before.
+  - DIAGNOSTIC (#635): the native module's log says at its start whether that guard is armed on this game build
+    ("module builder guard 2 (the held click, #635): armed (...)" or "OFF (why)"): on a game build MPFever finds by its
+    signatures (after a game update) the guard is off, and nothing said so until now.
+  - EXPERIMENTAL, OFF by default (#679, #682: the same stop of the module editor with the guard in place and no other
+    build around; both players had clicked again soon after their previous module): the module editor's own previous
+    build can count as a build that passes its next click (the station is deselected, the chat says "clicked too soon after
+    the previous module"). Off because its measure is not known: the click of #679 came about 1.9 s after its previous
+    build was given to the game, more than the guard's second, and in the reports kept so far a quarter of the module
+    editor's clicks come less than a second after the previous one (the station would be deselected that often).
+    MPFEVER_MG2OWN=1: counted for one second; MPFEVER_MG2OWN=<milliseconds> (100 to 10000): for that long. What is on:
+    the native module's log says at each click of the module editor how many milliseconds and iterations of the
+    simulation after its own previous build it comes, so that the next reports give the measure.
 
 0.9.13 - 2026-12-24
 

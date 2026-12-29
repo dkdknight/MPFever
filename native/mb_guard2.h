@@ -25,10 +25,50 @@
 // The towns' and the other simulation scripts' own builds do not go through the interface's command list: not counted.
 // MPFEVER_NOMODGUARD2=1: off, as in 0.9.11.
 //
+// (0.9.14) Two holes of that guard:
+//  - #679 (beule, 2026-12-26 23:11:00) and #682 (thoma, 2026-12-26 21:38:19), the same stop (0x83ec3e under 0x741abe) with the
+//    guard in place and no other build around: the player clicked again soon after the module editor's own previous build
+//    was given to the engine (#679: "released build 107 (tool site 73e76a)" 23:10:57, shipped 23:10:58.332, "deferred build
+//    108 from tool site 73e76a" 23:10:59.543, the game still at the step 107 was applied at). The tool's own build ends its
+//    watch and is not counted, so the next click is never "passed". The rule written here: the module editor's own build
+//    counts for the next click as any other build does: given to the engine less than `ownMs` before that click is held,
+//    the tool lets its station go (Mg2Released, Mg2Held).
+//    OFF BY DEFAULT (MG2_OWN_DEFAULT_MS = 0), on purpose: the click of #679 came about 1.9 s after its previous build was
+//    given to the engine (62 frames), so one second would not have covered it, and in the reports kept so far (1510 clicks of
+//    the module editor) about a quarter of the clicks come less than a second after the previous one's release, more than
+//    half less than three seconds: the station would be deselected that often, against 2 stops known. What the two stops
+//    have in common is not proven (the game had not moved a step since the previous build's application in #679, was paused
+//    in #682). So the native module writes, at each click, how long and how many iterations of the simulation after its own
+//    previous build it comes (whatever the switch): the next reports give the measure a rule can be built on.
+//    MPFEVER_MG2OWN=1: counted for MG2_WINDOW_MS; MPFEVER_MG2OWN=<milliseconds> (100 to 10000): for that long; 0 or
+//    not set: not counted, as in 0.9.13.
+//  - (read in the code, seen in no report) two held builds of this player released in one loop of AddDetour, the other one
+//    first: the other build made the watch stale, then the module editor's own release ended the watch before the tool had
+//    looked once, and the tool kept its station (#635's own case, the bulldozer and the click, when both are due in one
+//    frame). Now a watch that ends passed and unseen is remembered (the latch) for the tool's next look, once, and for
+//    MG2_LATCH_MS at most (a tool closed meanwhile must not drop the next station). MPFEVER_MG2LATCH=0: forgotten, as in 0.9.13.
+//
 // Before including: win.h (its types).
 #pragma once
 
 static const u64 MG2_WINDOW_MS = 1000;
+static const u64 MG2_LATCH_MS = 2000;
+static const u64 MG2_OWN_DEFAULT_MS = 0;    // (0.9.14, #679 #682) the own-build rule without MPFEVER_MG2OWN: off (see above)
+
+// (0.9.14) MPFEVER_MG2OWN's value (its text, 0-ended; null or empty: not set) as the window of the own-build rule
+static u64 Mg2OwnWindow(const char* v)
+{
+    if (!v || !v[0]) return MG2_OWN_DEFAULT_MS;
+    u64 ms = 0;
+    int n = 0;
+    for (; v[n]; n++) {
+        if (v[n] < '0' || v[n] > '9' || n >= 6) return MG2_OWN_DEFAULT_MS;
+        ms = ms * 10 + (u64)(v[n] - '0');
+    }
+    if (ms == 0) return 0;
+    if (ms == 1) return MG2_WINDOW_MS;
+    return (ms >= 100 && ms <= 10000) ? ms : MG2_OWN_DEFAULT_MS;
+}
 
 struct Mg2State {
     long heldId;        // the module editor's build held now (the native module's id of it), 0: none
@@ -36,6 +76,15 @@ struct Mg2State {
     long heldWorld;     // `world` when that build was held (one less when a build was given just before the click)
     long toldId;        // the held build whose player was told already
     u64 worldTick;      // when the last of the other builds was given (milliseconds), 0: none yet
+    // (0.9.14, #679 #682) the module editor's own previous build
+    u64 ownMs;          // how long it counts for the next click after it was given to the engine, 0: never (see Mg2OwnWindow)
+    u64 ownTick;        // when the module editor's own last build was given to the engine, 0: none yet
+    long ownId;         // that build
+    long why;           // why the held build is passed from its click on: 0 it is not, 1 another build just before, 2 its own
+    // (0.9.14) the latch: a watch that ended passed, before the tool looked
+    u64 latchMs;        // how long it is remembered, 0: not at all (MPFEVER_MG2LATCH=0)
+    long latchId;       // the held build that left so, 0: none
+    u64 latchTick;      // when it left
 };
 
 // another build goes to the engine (not the module editor's own held build)
@@ -51,19 +100,35 @@ static void Mg2Held(Mg2State* s, long id, u64 nowMs)
     if (id <= 0) return;
     s->heldId = id;
     s->heldWorld = s->world;
-    if (s->worldTick && nowMs >= s->worldTick && nowMs - s->worldTick < MG2_WINDOW_MS) s->heldWorld = s->world - 1;
+    s->why = 0;
+    if (s->worldTick && nowMs >= s->worldTick && nowMs - s->worldTick < MG2_WINDOW_MS) { s->heldWorld = s->world - 1; s->why = 1; }
+    // (0.9.14, #679 #682) its own previous build, given to the engine just before this click: computed on the station before it too
+    if (s->ownMs && s->ownTick && nowMs >= s->ownTick && nowMs - s->ownTick < s->ownMs) { s->heldWorld = s->world - 1; if (!s->why) s->why = 2; }
 }
 
-// a held build left the native module's hands (released, refused on purpose, dropped): the module editor's own ends the watch
+// (0.9.14) the module editor's own held build is given to the engine (released at its step, or to be refused there): its watch
+// ends; it counts for the next click (ownTick), and a watch another build passed before the tool looked is remembered (latch)
+static void Mg2Released(Mg2State* s, long id, u64 nowMs)
+{
+    if (id <= 0 || s->heldId != id) return;
+    u64 now = nowMs ? nowMs : 1;
+    if (s->latchMs && s->world != s->heldWorld && s->toldId != id) { s->latchId = id; s->latchTick = now; }
+    if (s->ownMs) { s->ownTick = now; s->ownId = id; }
+    s->heldId = 0;
+}
+
+// a held build left the native module's hands without going to the engine (dropped): the module editor's own ends the watch
 static void Mg2Gone(Mg2State* s, long id)
 {
     if (id > 0 && s->heldId == id) s->heldId = 0;
 }
 
-// every build held for a game that was unloaded since: nothing is watched any more
+// every build held for a game that was unloaded since: nothing is watched any more, nothing remembered
 static void Mg2Reset(Mg2State* s)
 {
     s->heldId = 0;
+    s->latchId = 0;
+    s->ownTick = 0;
 }
 
 // the held build of the module editor another build passed (the tool must let its station go), or 0
@@ -72,11 +137,30 @@ static long Mg2Stale(const Mg2State* s)
     return (s->heldId > 0 && s->world != s->heldWorld) ? s->heldId : 0;
 }
 
+// (0.9.14) the build whose watch ended passed before the tool looked, while it is remembered, or 0
+static long Mg2Latched(const Mg2State* s, u64 nowMs)
+{
+    if (!s->latchMs || s->latchId <= 0) return 0;
+    if (nowMs < s->latchTick || nowMs - s->latchTick >= s->latchMs) return 0;
+    return s->latchId;
+}
+
+// (0.9.14) the tool looked (or the latch is too old): used up
+static void Mg2Consume(Mg2State* s)
+{
+    s->latchId = 0;
+}
+
+// true once for that held build: its player is told
+static bool Mg2TellFor(Mg2State* s, long id)
+{
+    if (id <= 0 || s->toldId == id) return false;
+    s->toldId = id;
+    return true;
+}
+
 // true once for each held build: its player is told (the tool lets go at every read until the build has left)
 static bool Mg2Tell(Mg2State* s)
 {
-    long id = Mg2Stale(s);
-    if (!id || s->toldId == id) return false;
-    s->toldId = id;
-    return true;
+    return Mg2TellFor(s, Mg2Stale(s));
 }

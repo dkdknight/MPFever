@@ -9374,6 +9374,9 @@ end
 -- module must write "mbstale", the mod's script must tell the chat and the other game (H.mb_stale). Lines "MODGUARD ...".
 -- With MPFEVER_NOMODGUARD2=1 no event comes. What it does not prove: the tool's own site (which build is the module
 -- editor's) and that the tool letting its station go avoids the game's assertion: that needs a player's click.
+-- (0.9.14, #679 #682) then a second test click made as the first one ends, and a third one well after: with
+-- MPFEVER_MG2OWN=1 the second brings "mbstale <id> own" (its own previous build counts), the third nothing; without it
+-- (the default) neither brings anything of its own.
 H.modguard = function(from, p)
 	local function later(sec, fn) G.waits[#G.waits + 1] = { at = G.frames + math.floor(sec * 60), fn = fn } end
 	if p.role ~= C.ROLE then
@@ -9381,7 +9384,7 @@ H.modguard = function(from, p)
 		G.modguardOther = true
 		local told = 0
 		local say0 = G.mbStaleSay
-		G.mbStaleSay = function(origin) told = told + 1; log("MODGUARD " .. C.ROLE .. " (other game): told about " .. tostring(origin) .. "'s module editor"); return say0(origin) end
+		G.mbStaleSay = function(origin, why) told = told + 1; log("MODGUARD " .. C.ROLE .. " (other game): told about " .. tostring(origin) .. "'s module editor" .. (why and " (" .. tostring(why) .. ")" or "")); return say0(origin, why) end
 		later(12, function()
 			local okr, errr = pcall(function()
 				local n, info, pn, a = matrixPlace((p.offset or 0) + 140)
@@ -9429,11 +9432,42 @@ H.modguard = function(from, p)
 			local function watch()
 				local got = (G.mbStaled or 0) - s0 - quiet
 				if got > 0 or waited >= 30 then
-					nativeCtl("mg2test 0")
 					say(C.ROLE .. ": after the other game's build: " .. got .. " mbstale event(s) in " .. waited .. " s -> "
 						.. (off and (got == 0 and "none, as asked (MPFEVER_NOMODGUARD2=1)" or "EVENT although MPFEVER_NOMODGUARD2=1")
 							or (got > 0 and "the tool would have let its station go, the chat was told" or "NO event: the guard did not see the build")))
-					later(3, autoFinish)
+					-- (0.9.14, #679 #682) the module editor's own previous build, with MPFEVER_MG2OWN=1 (or =<milliseconds>) in
+					-- the games' environment. The test click that ends leaves as a released build does (the native module's test
+					-- hook), so a second test click made at once is "passed by its own previous build": "mbstale <id> own" must
+					-- come with no other build around (the first click is kept 2.5 s more, so that the other game's build is
+					-- older than the window). A third click made well after the second one's end must bring nothing. Without
+					-- MPFEVER_MG2OWN (the default): nothing either time
+					local ownEnv = tonumber(os.getenv("MPFEVER_MG2OWN") or "") or 0
+					local win = ownEnv == 1 and 1000 or (ownEnv >= 100 and ownEnv <= 10000) and ownEnv or 0
+					local ownOff = win == 0
+					later(2.5, function()
+						local o0, a0 = G.mbStaledOwn or 0, G.mbStaled or 0
+						G.mg2TestN = G.mg2TestN + 1
+						nativeCtl("mg2test " .. G.mg2TestN)
+						later(3, function()
+							local own, all = (G.mbStaledOwn or 0) - o0, (G.mbStaled or 0) - a0
+							say(C.ROLE .. ": a second click right after the first one's build: " .. own .. " 'own' event(s) of " .. all .. " -> "
+								.. (off and (all == 0 and "none, as asked (MPFEVER_NOMODGUARD2=1)" or "EVENT although MPFEVER_NOMODGUARD2=1")
+									or ownOff and (own == 0 and "none of its own, as it must (MPFEVER_MG2OWN is not set)" or "'own' EVENT although MPFEVER_MG2OWN is not set")
+									or (own > 0 and "the tool would have let its station go (#679)" or "NO 'own' event: its own previous build was not counted")))
+							nativeCtl("mg2test 0")
+							later(math.max(4, win / 1000 + 2), function()
+								local a1 = G.mbStaled or 0
+								G.mg2TestN = G.mg2TestN + 1
+								nativeCtl("mg2test " .. G.mg2TestN)
+								later(3, function()
+									local late = (G.mbStaled or 0) - a1
+									say(C.ROLE .. ": a third click well after the second one's build: " .. late .. " event(s)" .. (late == 0 and " (as it must)" or " (NONE expected)"))
+									nativeCtl("mg2test 0")
+									later(3, autoFinish)
+								end)
+							end)
+						end)
+					end)
 					return
 				end
 				waited = waited + 1

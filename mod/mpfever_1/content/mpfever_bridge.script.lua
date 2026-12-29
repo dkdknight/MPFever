@@ -11746,6 +11746,8 @@ local function pollNativeEvents()
 		if eid then pcall(G.noteEo, tonumber(eid), tonumber(erank), ebits, emod, epath) end
 		-- (0.9.12, #635) the module editor let its station go: another build passed its held click (native/mb_guard2.h)
 		local mbId = tonumber(line:match("^mbstale (%d+)"))
+		-- (0.9.14, #679 #682) "mbstale <id> own": passed by the module editor's own previous build, given to the engine just before
+		if mbId and line:match("^mbstale %d+ own") then pcall(G.mbStale, mbId, "own"); mbId = nil end
 		if mbId then pcall(G.mbStale, mbId) end
 		-- (0.9.14, #694 #664) a town created or removed by a command of this game's command list: the sandbox mode's tool, unless
 		-- MPFever gave that command itself (native/sandbox_town.h, G.sbTown)
@@ -12324,20 +12326,37 @@ end
 -- its usual way (applied at its step, or replayed / left out when what it names changed: G.restale). Here the player is told why
 -- the station is no longer selected: every game says it (only the host's reaches the chat, as G.sameSpotSay).
 -- MPFEVER_NOMODGUARD2=1 (the game's environment): the native module does none of it, as in 0.9.11
-G.mbStaleSay = function(origin)
+-- (0.9.14, #679 #682) The same stop came twice with the guard in place and no other build around: the player had clicked again
+-- soon after the module editor's own previous build went to the engine. The native module can count that build for the next
+-- click ("mbstale <id> own", see native/mb_guard2.h): the tool lets go, and the text says what to do (wait a moment between
+-- two clicks). The chat is every player's: one such line in 20 s at most. OFF unless MPFEVER_MG2OWN=1 (or =<milliseconds>) is
+-- in the game's environment: the measure it needs is not known yet (see mb_guard2.h), nothing of this runs otherwise
+G.mbStaleSay = function(origin, why)
+	if why == "own" then
+		G.coSay(C.Tf("Éditeur de modules de %s : clic trop tôt après le module précédent. La gare a été désélectionnée pour éviter un plantage : sélectionnez-la de nouveau, vérifiez le module et attendez un instant entre deux clics.",
+			"%s's module editor: clicked too soon after the previous module. The station was deselected to avoid a crash: please select it again, check the module and wait a moment between two clicks.", tostring(origin)))
+		return
+	end
 	G.coSay(C.Tf("Éditeur de modules de %s : une autre construction est arrivée pendant le clic. La gare a été désélectionnée pour éviter un plantage : sélectionnez-la de nouveau et vérifiez le module.",
 		"%s's module editor: another build arrived during the click. The station was deselected to avoid a crash: please select it again and check the module.", tostring(origin)))
 end
-G.mbStale = function(id)
+G.mbStale = function(id, why)
 	G.mbStaled = (G.mbStaled or 0) + 1
-	log("native build " .. tostring(id) .. " (module editor): another build went to the engine while it was held: the tool let its station go (#635), "
-		.. G.mbStaled .. " so far")
+	if why == "own" then G.mbStaledOwn = (G.mbStaledOwn or 0) + 1 end
+	log("native build " .. tostring(id) .. " (module editor): "
+		.. (why == "own" and "its own previous build went to the engine just before its click" or "another build went to the engine while it was held")
+		.. ": the tool let its station go (#635), " .. G.mbStaled .. " so far")
 	-- (at most one line a second on the chat: a burst of builds in a pause)
 	local now = os.clock()
 	if G.mbStaleAt and now - G.mbStaleAt < 1 then return end
+	-- (0.9.14) the player's own quick clicks: one line in 20 s
+	if why == "own" then
+		if G.mbOwnAt and now - G.mbOwnAt < 20 then return end
+		G.mbOwnAt = now
+	end
 	G.mbStaleAt = now
-	send("mb_stale", { origin = G.me, id = id })
-	G.mbStaleSay(G.me)
+	send("mb_stale", { origin = G.me, id = id, why = why })
+	G.mbStaleSay(G.me, why)
 end
 G.restaleBody = function(r, at)
 	-- (MPFEVER_RESTALELOG=1, tests: why a held build is or is not replayed here)
@@ -12687,7 +12706,7 @@ end
 -- (0.9.12, #635) another player's module editor let its station go, see G.mbStale
 H.mb_stale = function(from, p)
 	if p.origin == G.me then return end
-	G.mbStaleSay(p.origin)
+	G.mbStaleSay(p.origin, p.why)
 end
 
 H.nat_cancel = function(from, p)
