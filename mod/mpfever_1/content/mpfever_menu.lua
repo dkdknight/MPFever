@@ -242,7 +242,8 @@ local function decodeMods(s)
 		if id and id ~= "" then
 			out[#out + 1] = { id = id, name = (f[2] or "") ~= "" and f[2] or id, source = f[3] or "", kind = f[4] or "",
 				level = f[5] or "", here = f[6] or "", note = f[7] or "", personal = f[8] or "", hub = f[9] or "", size = f[10] or "",
-				-- (0.8.1) "hub" / "local": the copy the game takes is in this player's local mods folder (see Mods.OldCopyFix)
+				-- (0.8.1) "hub" / "local": the copy the game takes is in this player's local mods folder (see Mods.OldCopyFix);
+				-- (0.9.14, #668) "game" / "hostgame": it is in the game's own mods folder, here or on the host's PC
 				fix = f[11] or "",
 				-- (0.9.6, #471) "1": the host's world uses its things, no "play without it" (see Mods.MayLeaveOut)
 				needed = f[12] or "" }
@@ -2070,6 +2071,9 @@ local function setup()
 							elseif m.state == "missing" then why = T("Aucun Mod Hub ne le propose (mod local de l'hôte) : l'hôte peut vous l'envoyer, sinon installez-le vous-même.", "No Mod Hub has it (the host's local mod): the host can send it to you, else install it yourself.")
 							elseif m.state == "differs" and m.fix == "hub" then why = T("Le jeu prend une ancienne copie de votre dossier local/mods au lieu de celle du Mod Hub, qui est la version de l'hôte : retirez l'ancienne copie.", "The game takes an old copy in your local/mods folder instead of the Mod Hub's, which is the host's version: move the old copy out.")
 							elseif m.state == "differs" and m.fix == "local" then why = T("Le jeu prend la copie de votre dossier local/mods, qui n'est pas la version de l'hôte : retirez-la, puis installez celle de l'hôte (Mod Hub, ou envoyée par l'hôte).", "The game takes the copy in your local/mods folder, which is not the host's version: move it out, then install the host's (Mod Hub, or sent by the host).")
+							-- (0.9.14, #668) the copy a game runs is in the game's own mods folder (Mods.GameFolderCompare): MPFever moves nothing there
+							elseif m.state == "differs" and m.fix == "game" then why = T("Le jeu prend la copie posée dans son propre dossier mods, qui n'est pas la version de l'hôte : sortez-la de ce dossier, ou remplacez-la par celle de l'hôte, puis relancez le jeu.", "The game takes the copy put into its own mods folder, which is not the host's version: take it out of that folder, or replace it with the host's, then restart the game.")
+							elseif m.state == "differs" and m.fix == "hostgame" then why = T("Le jeu de l'hôte prend une copie posée dans son propre dossier mods, qui n'est pas votre version : demandez ses fichiers à l'hôte, ou l'hôte la sort de ce dossier.", "The host's game takes a copy put into its own mods folder, which is not your version: ask the host for its files, or the host takes it out of that folder.")
 							elseif m.state == "differs" then why = T("Mettez-le à jour pour avoir la même version que l'hôte.", "Update it to have the host's version.")
 							elseif m.state == "restart" then why = T("Fermez le jeu et relancez-le par MPFever : il garde la copie trouvée à son démarrage.", "Close the game and start it again through MPFever: it keeps the copy it found when it started.")
 							elseif m.state == "restartnew" then why = T("Le jeu ne lit un mod entièrement qu'à son démarrage : MPFever redémarre le jeu et rejoint la partie dès que tous les mods sont là.", "The game reads a mod fully only when it starts: MPFever restarts the game and joins again as soon as every mod is here.")
@@ -2087,7 +2091,8 @@ local function setup()
 									rows[#rows + 1] = box(H, { gap(12, 1), button(T("Installer (Mod Hub)", "Install (Mod Hub)"), function() hub.install(mm) end, { font = "font-scale-body" }) })
 								end
 							end
-							if m.state == "differs" and m.fix ~= "" and not isHost then
+							-- ((0.9.14, #668) not for a copy of the game's own mods folder)
+							if m.state == "differs" and m.fix ~= "" and not isHost and m.fix ~= "game" and m.fix ~= "hostgame" then
 								rows[#rows + 1] = box(H, { gap(12, 1), button(T("Retirer l'ancienne copie", "Move the old copy out"),
 									function() request("modoldcopy", id, playerName()) end,
 									{ font = "font-scale-body", tooltip = T("Déplacée dans local/mpfever-old-mods, où le jeu ne la voit plus : rien n'est supprimé.", "Moved to local/mpfever-old-mods, where the game no longer sees it: nothing is deleted.") }) })

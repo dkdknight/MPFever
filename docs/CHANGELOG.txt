@@ -126,6 +126,44 @@ MPFever - Changelog
     head now says "after the game did not answer and was closed (code 0xCFFFFFFF): no crash file of that moment (the newest
     one is from ...)", and the issue's first line says the same instead of "The game crashed.". MPFEVER_REPORTHANG=0: as
     before.
+  - FIX (#668): the mods put by hand into the game's own mods folder (<game>\mods, where Transport Fever 2's mods went) were
+    never compared between the host and the players: the game calls them "BuiltInMods", as its own mods, and MPFever
+    skipped them. Two players with two revisions of a train mod there played together: one game hid 31 of its models at
+    every load, and the games were reloaded every 3 to 4 minutes. The host now sends the fingerprint of each of these copies
+    and every player's MPFever compares the copy its own game runs with it (the game takes the copy of its mods folder
+    before any other, also for a mod the host has from the Mod Hub): another version shows as "other version than the
+    host's" on the Multiplayer page, with the copy to take out of that folder, and the host's game is not loaded until the
+    files are the same. The game's own mods (mods\release) are left alone. MPFEVER_BUILTINCHECK=0: not compared, as before.
+  - FIX (#666): with the calendar's "Local" mode each game shows the time of its own PC, and MPFever took that time of day for
+    a state of the game: two PCs whose clocks were one second apart were "OUT OF SYNC (timeOfDay: 49910 | 49911)" at every
+    check and every game was reloaded for nothing. The time of day is now a diagnostic measure: written to the log once, never
+    a reason to reload. The sky that follows the game's time is still compared, by the calendar's own state.
+    MPFEVER_TODCHECK=1: a reason to reload, as before.
+  - FIX (#678): a host who loaded its savegame again through the game's own Load menu, with the session open, made MPFever say
+    "the games loaded the savegame differently" and turn the players' personal mods off for the session: it compared the
+    host's new load with the load the other games were still running. Only the measures of the same load are compared now.
+    The same message also came back after the resynchronisation that followed, on the old measures, though the games were
+    identical: measures already told are not told again. MPFEVER_LOADCMPOLD=1: both as before. (To go back to a savegame,
+    stop the session and host the savegame again from « Multiplayer (MPFever) ».)
+  - FIX (#688, Linux with Proton): a Steam copy of the game whose folder does not name "steamapps" (under Proton the library is
+    a drive of its own: S:\common\Transport Fever 3) was taken for a copy of another store: "experimental support", and joining
+    through Steam was turned off. A copy in a folder "common" with Steam's manifest of the game next to that folder
+    (appmanifest_3493540.acf) is now known as Steam's. MPFEVER_STEAMPATHOLD=1: by the path alone, as before.
+  - FIX (#688, Linux): « Report a problem » left the name of the Linux home folder in the logs (the game under Wine or Proton
+    writes "Z:/home/<name>/.local/share/Steam/..."): the cleaning only knew the Windows account's name. Whatever follows a
+    folder "home" at the root of a path is now replaced by "user", like the Windows account's name.
+  - DIAGNOSTIC (tool): tools/drift_diff.py, given a session folder of 0.9.13, took the other games' files that folder keeps
+    (players_drift/<player>/c<check>/) for the session's own and compared them with themselves: "alike in every step" for
+    a check whose operations differ (#687, check 1321, step 78517). players_drift is no longer walked into from above, and
+    one game's files against themselves are refused. Every "alike" the tool answered on a 0.9.13 session folder is to be
+    run again.
+  - MODS (#665, #674, #675, #692): the lobby's mods check warns about Parallel Tracks, Better Road Tools and Organic Towns:
+    the streets and tracks they build by script do not go through in a session and have stopped the game; sessions with
+    Organic Towns also resynchronise often. Shown as "risky" with a note, in every language; nothing is turned off. See
+    docs/MODS.md. Until the builds themselves are fixed.
+  - FIX (found on #661): a track a mod's script builds without a signal, rebuilt in the first replay form ("full"), lost its
+    distance from its axis (5 became 0) on every game that rebuilt it; that form only kept it for a build with a script's
+    signals or stops (0.7.7). Kept in every build now, as the other forms do. MPFEVER_GSDIST=0: as before.
 
 0.9.13 - 2026-12-24
 

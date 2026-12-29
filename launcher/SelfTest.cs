@@ -136,6 +136,11 @@ namespace MPFever
             ok &= RunLoadFail0914();
             ok &= RunCrashWhy0914();
             ok &= RunResyncFail0914();
+            ok &= RunBuiltInCheck0914();
+            ok &= RunTodCheck0914();
+            ok &= RunLoadCmp0914();
+            ok &= RunSteamManifest0914();
+            ok &= RunModWarn0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
         }
@@ -311,6 +316,262 @@ namespace MPFever
             C(n == "the game could not load a savegame (something else)", "no savegame line, another wording: said as it is (" + n + ")");
             C(Reporter.LoadFailure(A + "MPFever resync\r\n[2026-12-24 16:03:10Z - MESSAGE  - Main Thread      - Main           ]  Normal shutdown\r\n") == null
                 && Reporter.LoadFailure("") == null && Reporter.LoadFailure(null) == null, "a log without the failure, an empty one, none: no line");
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #668) The mods put by hand into the game's own mods folder (the game's source "BuiltInMods") are compared
+        /// between the host and the players: Mods.GameCopy, GameFolderInfo (the host's fingerprint), GameFolderCompare.</summary>
+        static bool RunBuiltInCheck0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 mods of the game's own folder: " + what); ok &= cond; }
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-selftest-builtin-" + Guid.NewGuid().ToString("N"));
+            var kept = Environment.GetEnvironmentVariable("MPFEVER_BUILTINCHECK");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+                // a copy of a mod, <root>\<where>\<folder>: its mod.json and one script, whose content is its revision
+                string Copy(string where, string folder, string id, string rev)
+                {
+                    var d = Path.Combine(root, where, folder);
+                    Directory.CreateDirectory(Path.Combine(d, "res"));
+                    File.WriteAllText(Path.Combine(d, "mod.json"), "{\"modId\":\"" + id + "\"}");
+                    File.WriteAllText(Path.Combine(d, "res", "models.lua"), "return { rev = " + rev + " }");
+                    return d;
+                }
+                // one PC: the copy MPFever finds first of each mod, and the copies of its game's own mods folder
+                void Pc(Dictionary<string, string> found, Dictionary<string, string> inGame)
+                {
+                    Mods.TestDirs = new Dictionary<string, string>(found, StringComparer.OrdinalIgnoreCase);
+                    Mods.TestGameCopies = new Dictionary<string, string>(inGame, StringComparer.OrdinalIgnoreCase);
+                    Mods.Rescan();
+                    Mods.NoteLaunch();
+                }
+                var none = new Dictionary<string, string>();
+                string[] Row(Mods.Check c, string id) => c.View.Split(new[] { ";;" }, StringSplitOptions.None).Select(r => r.Split('|')).First(r => r[0] == id);
+
+                // 1. the host (#668): BR 189 "rev. 2" put into <game>\mods, the game's own campaign in <game>\mods\release
+                var hostBr = Copy("host-game", "mw_br189", "mw_br189", "2");
+                var campaign = Copy("release", "urbangames_campaign", "urbangames_campaign", "1");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hostBr, ["urbangames_campaign"] = campaign }, new Dictionary<string, string> { ["mw_br189"] = hostBr });
+                const string menu = "mw_br189|BR 189|BuiltInMods|;;urbangames_campaign|Campaign|BuiltInMods|";
+                var hostList = Mods.Describe(menu);
+                var sent = Mods.Parse(hostList);
+                Check(sent.First(e => e.Id == "mw_br189").Fp != "" && sent.First(e => e.Id == "mw_br189").Fp == Mods.Fingerprint(hostBr), "the host: a copy put into the game's mods folder is sent with its fingerprint");
+                Check(sent.First(e => e.Id == "urbangames_campaign").Fp == "", "  the game's own mod (mods\\release): none, as before");
+                var own = Row(Mods.Compare(hostList, true), "mw_br189");
+                Check(own[5] == "" && own[10] == "", "  the host's own list: nothing compared");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", "0");
+                Check(Mods.Parse(Mods.Describe(menu)).All(e => e.Fp == ""), "  MPFEVER_BUILTINCHECK=0: no fingerprint, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+
+                // 2. a player with the same files in its game's mods folder
+                var same = Copy("p-same", "mw_br189", "mw_br189", "2");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = same, ["urbangames_campaign"] = campaign }, new Dictionary<string, string> { ["mw_br189"] = same });
+                var c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "ok" && c.Differs.Count == 0 && c.Missing.Count == 0, "a player with the same copy in its game's mods folder: ok");
+                Check(Row(c, "urbangames_campaign")[5] == "", "  the game's own mod: not compared");
+
+                // 3. #668: "rev. 1" in the player's game folder
+                var old = Copy("p-old", "mw_br189_rev1", "mw_br189", "1");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = old }, new Dictionary<string, string> { ["mw_br189"] = old });
+                c = Mods.Compare(hostList, false);
+                var r = Row(c, "mw_br189");
+                Check(r[5] == "differs" && r[7] == "" && r[10] == "game" && r[11] == "1", "another revision there (#668): other version than the host's, needed, the copy to take away told to the menu");
+                Check(c.Differs.Count == 1 && c.Differs[0].StartsWith("BR 189 (") && c.Differs[0].Contains("mods\\mw_br189_rev1") && !c.Differs[0].Contains(root), "  the join stops; the message names the folder, not its full path");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", "0");
+                c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "" && Row(c, "mw_br189")[10] == "" && c.Differs.Count == 0, "  MPFEVER_BUILTINCHECK=0: not compared (the bug: the games loaded with two revisions)");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+                // ... also when the same PC holds the host's version elsewhere: the game takes its own folder's copy
+                var hub = Copy("p-hub", "4711", "mw_br189", "2");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hub }, new Dictionary<string, string> { ["mw_br189"] = old });
+                Check(Row(Mods.Compare(hostList, false), "mw_br189")[10] == "game", "  the host's version installed elsewhere too: the game folder's copy is the one compared");
+
+                // 4. a player with no copy in its game's mods folder: the installed one compared
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hub }, none);
+                c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "ok" && c.Differs.Count == 0, "no copy in the player's game folder, the host's version installed: ok");
+                var hubOld = Copy("p-hub-old", "4711", "mw_br189", "1");
+                Pc(new Dictionary<string, string> { ["mw_br189"] = hubOld }, none);
+                c = Mods.Compare(hostList, false);
+                r = Row(c, "mw_br189");
+                Check(r[5] == "differs" && r[10] == "hostgame" && r[11] == "1" && c.Differs.Count == 1 && c.Differs[0] == "BR 189", "  another version installed: other version, the host's game folder copy told to the menu");
+                Pc(none, none);
+                c = Mods.Compare(hostList, false);
+                Check(Row(c, "mw_br189")[5] == "" && c.Differs.Count == 0 && c.Missing.Count == 0, "  not found on this PC: left to the menu, which asks the game, as before");
+
+                // 5. a host of an older version sends no fingerprint: not compared
+                Pc(new Dictionary<string, string> { ["mw_br189"] = old }, new Dictionary<string, string> { ["mw_br189"] = old });
+                c = Mods.Compare("mw_br189|BR 189|BuiltInMods||assets||||", false);
+                Check(Row(c, "mw_br189")[5] == "" && c.Differs.Count == 0, "a host of an older version (no fingerprint): not compared");
+
+                // 6. the other way round: the host has the mod from the Mod Hub, the player a copy in its game's mods folder
+                var hostHub = Copy("host-hub", "9000", "selftest_wagons", "7");
+                var wagons = "selftest_wagons|Wagons|mod.io|" + Mods.Fingerprint(hostHub) + "|assets||9000|1|1";
+                var mine = Copy("p-wagons-hub", "9000", "selftest_wagons", "7");
+                var mineGame = Copy("p-wagons-game", "wagons_old", "selftest_wagons", "6");
+                Pc(new Dictionary<string, string> { ["selftest_wagons"] = mine }, new Dictionary<string, string> { ["selftest_wagons"] = mineGame });
+                c = Mods.Compare(wagons, false);
+                r = Row(c, "selftest_wagons");
+                Check(r[5] == "differs" && r[10] == "game" && c.Differs.Count == 1 && c.Differs[0].Contains("mods\\wagons_old"), "a Mod Hub mod of the host, another copy in the player's game folder: that copy is the one compared");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", "0");
+                c = Mods.Compare(wagons, false);
+                Check(Row(c, "selftest_wagons")[5] == "ok" && c.Differs.Count == 0, "  MPFEVER_BUILTINCHECK=0: the Mod Hub's copy compared, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", null);
+                // (the installed copy is an old one, the game folder's is the host's version: the game runs the host's version)
+                Pc(new Dictionary<string, string> { ["selftest_wagons"] = mineGame }, new Dictionary<string, string> { ["selftest_wagons"] = mine });
+                c = Mods.Compare(wagons, false);
+                Check(Row(c, "selftest_wagons")[5] == "ok" && Row(c, "selftest_wagons")[10] == "" && c.Differs.Count == 0, "  the game folder's copy is the host's version: ok, nothing listed");
+                // (no copy in the game's folder: as before)
+                Pc(new Dictionary<string, string> { ["selftest_wagons"] = mineGame }, none);
+                c = Mods.Compare(wagons, false);
+                Check(Row(c, "selftest_wagons")[5] == "differs" && Row(c, "selftest_wagons")[10] == "" && c.Differs.Count == 1 && c.Differs[0] == "Wagons", "  no copy in the game's folder: as before");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_BUILTINCHECK", kept);
+                Mods.TestDirs = null;
+                Mods.TestGameCopies = null;
+                Mods.Rescan();
+                Mods.NoteLaunch();
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #666) The time of day is a diagnostic part of the sync checks (two PCs' clocks in the calendar's "Local"
+        /// mode): MainForm.TodDiagnostic, DiagSignature, WantsWorldDump.</summary>
+        static bool RunTodCheck0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 time of day: " + what); ok &= cond; }
+            bool old = Environment.GetEnvironmentVariable("MPFEVER_TODCHECK") == "1";
+            Check(MainForm.TodIsDiagnostic == !old && MainForm.WantsWorldDump("timeOfDay") == old, "a diagnostic part: no whole dump asked for it (MPFEVER_TODCHECK=1: as before)");
+            Check(MainForm.WantsWorldDump("script:gametime") && MainForm.WantsWorldDump("vehicles"), "  the calendar's own state and the vehicles: compared as before");
+            var diag = new HashSet<string> { "buildIds", "timeOfDay" };
+            var never = new HashSet<string> { "money", "timeOfDay" };
+            Check(MainForm.TodDiagnostic(diag, never, null) && diag.Contains("timeOfDay") && never.Contains("timeOfDay"), "  by default: in both lists (logged, never \"a local measure\")");
+            Check(MainForm.TodDiagnostic(diag, never, "0") && diag.Count == 2, "  MPFEVER_TODCHECK=0: the same");
+            Check(!MainForm.TodDiagnostic(diag, never, "1") && !diag.Contains("timeOfDay") && !never.Contains("timeOfDay") && diag.Contains("buildIds") && never.Contains("money"),
+                "  MPFEVER_TODCHECK=1: out of both lists, a reason to reload as before");
+            // #666: two checks, the clocks one second apart both times: one line in the log, not one per check
+            var c1099 = new[] { "timeOfDay: laura=49910 | rafael#4=49911" };
+            var c1100 = new[] { "timeOfDay: laura=49920 | rafael#4=49921" };
+            Check(MainForm.DiagSignature(c1099) == MainForm.DiagSignature(c1100) && MainForm.DiagSignature(c1099) != "", "#666's two checks: the same diagnostic, logged once");
+            Check(MainForm.DiagSignature(new[] { "buildIds: a=1 | b=2" }) != MainForm.DiagSignature(new[] { "buildIds: a=1 | b=3" })
+                && MainForm.DiagSignature(new[] { "buildIds: a=1 | b=2", c1099[0] }) != MainForm.DiagSignature(c1099), "  the other diagnostic parts: logged again when a value changes, as before");
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #678) "The games loaded the savegame differently" only for two measures of the same load, and not for the
+        /// measures already told: MainForm.LoadSplitProven, LoadSplitShown, LoadSplitSame.</summary>
+        static bool RunLoadCmp0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 load split (#678): " + what); ok &= cond; }
+            string strict = Environment.GetEnvironmentVariable("MPFEVER_LOADCHKSTRICT"), old = Environment.GetEnvironmentVariable("MPFEVER_LOADCMPOLD");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", null);
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", null);
+                // #678's check at 22:15:45: the host's own reload (step 105082) against the session's load on marce's game (104915)
+                var two = new[] { "105082/2169065497", "104915/1675933612" };
+                Check(!MainForm.LoadSplitProven(two), "the measures of two different loads (the host loaded again by the game's menu): no message");
+                Check(MainForm.LoadSplitProven(new[] { "274619/4086880949", "274619/4122356283" }), "  two measures of the same load that differ (#648): the message, as before");
+                Check(!MainForm.LoadSplitProven(new[] { "274619/1", "274619/2", "274620/2" }), "  three games, one of another load: no message");
+                Check(MainForm.LoadSplitProven(new[] { "\"3763/17\"", "\"3763/16\"", "\"3763/17\"" }), "  three games of the same load, one apart: the message");
+                var names = new List<string> { "Erdzengel", "marce#1" };
+                var got = new Dictionary<string, Dictionary<object, object>>
+                {
+                    ["Erdzengel"] = new Dictionary<object, object> { ["loadDigest"] = "274619/4086880949", ["loadMods"] = "none" },
+                    ["marce#1"] = new Dictionary<object, object> { ["loadDigest"] = "274619/4122356283" },
+                };
+                string shown = MainForm.LoadSplitShown(names, got);
+                Check(shown == "Erdzengel=274619/4086880949|marce#1=274619/4122356283", "the measures of a check as one text (" + shown + ")");
+                got["marce#1"] = null;
+                Check(MainForm.LoadSplitShown(names, got) == "Erdzengel=274619/4086880949|marce#1=absent", "  a game without a measure: \"absent\"");
+                Check(!MainForm.LoadSplitSame(shown, null) && !MainForm.LoadSplitSame(shown, ""), "nothing told yet in the session: told");
+                Check(MainForm.LoadSplitSame(shown, shown), "  the measures last told, shown again after a reload: not told again");
+                Check(!MainForm.LoadSplitSame("Erdzengel=274700/1|marce#1=274700/2", shown), "  the measures of a new load: told");
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", "1");
+                Check(MainForm.LoadSplitProven(two) && !MainForm.LoadSplitSame(shown, shown), "MPFEVER_LOADCMPOLD=1: two loads compared and the message repeated, as before");
+                Check(!MainForm.LoadSplitProven(new[] { "274619/4086880949", "off" }), "  a measure against \"off\": still no message (0.9.12)");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", strict);
+                Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", old);
+            }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #688) A Steam copy of the game whose path does not name "steamapps" (Proton's own drive for the library)
+        /// is known by Steam's manifest next to its "common" folder: GameInstall.NotSteamCopy, SteamManifestNear.</summary>
+        static bool RunSteamManifest0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 Steam copy (#688): " + what); ok &= cond; }
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-selftest-steamcopy-" + Guid.NewGuid().ToString("N"));
+            string old = Environment.GetEnvironmentVariable("MPFEVER_STEAMPATHOLD"), gog = Environment.GetEnvironmentVariable("MPFEVER_GOG");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", null);
+                Environment.SetEnvironmentVariable("MPFEVER_GOG", null);
+                // the library as Proton shows it: <drive>\common\Transport Fever 3, the manifests in the drive's root
+                var lib = Path.Combine(root, "S");
+                var game = Path.Combine(lib, "common", "Transport Fever 3");
+                Directory.CreateDirectory(game);
+                Check(GameInstall.NotSteamCopy(game), "a folder \"common\" without Steam's manifest: not a Steam copy, as before");
+                File.WriteAllText(Path.Combine(lib, "appmanifest_1066780.acf"), "");
+                Check(GameInstall.NotSteamCopy(game), "  another game's manifest: not a Steam copy");
+                File.WriteAllText(Path.Combine(lib, "appmanifest_3493540.acf"), "");
+                Check(!GameInstall.NotSteamCopy(game) && !GameInstall.NotSteamCopy(game + "\\") && !GameInstall.NotSteamCopy(game.Replace('\\', '/')), "the game's manifest next to \"common\" (Proton, #688): a Steam copy");
+                Check(GameInstall.SteamManifestNear(game), "  SteamManifestNear");
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", "1");
+                Check(GameInstall.NotSteamCopy(game), "  MPFEVER_STEAMPATHOLD=1: the path alone, as before");
+                Check(!GameInstall.NotSteamCopy(@"E:\SteamLibrary\steamapps\common\Transport Fever 3"), "  a Steam library's path: Steam's, either way");
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", null);
+                // a copy elsewhere with a manifest lying around: its folder is not "common"
+                var gogGame = Path.Combine(root, "GOG Games", "Transport Fever 3");
+                Directory.CreateDirectory(gogGame);
+                File.WriteAllText(Path.Combine(root, "appmanifest_3493540.acf"), "");
+                Check(GameInstall.NotSteamCopy(gogGame), "a copy outside a folder \"common\": not a Steam copy, as before");
+                Check(!GameInstall.SteamManifestNear(null) && !GameInstall.SteamManifestNear("") && !GameInstall.SteamManifestNear(@"S:\"), "  no folder: no manifest");
+                Environment.SetEnvironmentVariable("MPFEVER_GOG", "0");
+                Check(!GameInstall.NotSteamCopy(gogGame), "  MPFEVER_GOG=0: any copy taken for Steam's, as before");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", old);
+                Environment.SetEnvironmentVariable("MPFEVER_GOG", gog);
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #665 #674 #675 #692) The lobby warns about the mods whose builds do not go through in a session and have
+        /// stopped the game: Parallel Tracks, Better Road Tools, Organic Towns (Mods.Judge).</summary>
+        static bool RunModWarn0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 mods warned about: " + what); ok &= cond; }
+            try
+            {
+                var pt = Mods.Judge("parallel_tracks_1", Mods.Sim);
+                var brt = Mods.Judge("mt_road_builder", Mods.Sim);
+                var ot = Mods.Judge("square_organic_towns", Mods.Sim);
+                Check(pt.Level == "caution" && pt.Note.Contains("#674"), "Parallel Tracks: a warning with its note (" + pt.Level + ": " + pt.Note + ")");
+                Check(brt.Level == "caution" && brt.Note == pt.Note, "Better Road Tools: the same warning");
+                Check(ot.Level == "caution" && ot.Note.Contains("#692") && ot.Note.Contains("#665") && ot.Note != pt.Note, "Organic Towns: frequent resynchronisations (" + ot.Level + ": " + ot.Note + ")");
+                Check(Mods.Judge("parallel_tracks_1", Mods.Sim, true).Level == "caution" && Mods.Judge("square_organic_towns", Mods.Load).Level == "caution", "  whatever their files do or ask: the known verdict wins");
+                Check(Mods.Judge("parallel_roads_1", Mods.Sim).Level == "ok" && Mods.Judge("line_role_renamer", Mods.Sim).Level == "fixed" && Mods.Judge("auto_signals_1", Mods.Sim).Level == "fixed",
+                    "  the other mods read or made compatible: as before");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
             return ok;
         }
 
@@ -2602,7 +2863,8 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
             // (0.7.0: no longer incompatible, its automatic builds go from one game only; to confirm in a session)
             Check(Mods.Judge("devers_1", Mods.Sim).Level == "caution", "mods: Real Track Cant (devers_1) to confirm (0.7.0)");
             // (0.7.0: the script mods read one by one)
-            Check(Mods.Judge("parallel_tracks_1", Mods.Sim).Level == "ok", "mods: Parallel Tracks read, works");
+            // (0.9.14: Parallel Tracks itself is warned about since, see RunModWarn0914; Parallel Roads stands for the mods read)
+            Check(Mods.Judge("parallel_roads_1", Mods.Sim).Level == "ok", "mods: Parallel Roads read, works");
             Check(Mods.Judge("line_role_renamer", Mods.Sim).Level == "fixed", "mods: Line Roles made compatible (0.7.0)");
             Check(Mods.Judge("stombor_zoning", Mods.Sim).Level == "caution", "mods: Town Zoning still to check");
             Check(Mods.Judge("some_unknown_mod", Mods.Sim).Level == "caution" && Mods.Judge("some_unknown_mod", Mods.Assets).Level == "ok", "mods: an unknown mod judged by its files, as before");
@@ -2787,6 +3049,11 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 && c.Contains("100.80.1.2") && c.Contains("10.0.26200.6584") && c.Contains("0.4.6") && !c.Contains("2a01:cb00") && c.Contains("fe80::1"), "report: public addresses only (" + c + ")");
             string d = Redact.Text("mail me at someone.name@example.org please, time 21:34:08");
             Check(!d.Contains("example.org") && d.Contains("21:34:08"), "report: e-mail addresses (" + d + ")");
+            // (0.9.14, #688) a Linux home folder's name, as a game under Proton writes it
+            string h = Redact.Text("Saving to file Z:/home/tux-fan/.local/share/Steam/x and folders: Z:\\home\\tux-fan\\.local, /home/tux-fan/mp \"/home/tux-fan\"\n/home/tux-fan\nhttps://example.net/home/page res/home/textures Z:/home/user/kept (/home/tux-fan) PATH=/home/tux-fan:/usr/bin, /home/tux-fan, x");
+            Check(!h.Contains("tux-fan") && h.Contains("Z:/home/user/.local/share/Steam/x") && h.Contains("Z:\\home\\user\\.local") && h.Contains("/home/user/mp \"/home/user\"\n/home/user\n") && h.Contains("(/home/user) PATH=/home/user:/usr/bin, /home/user, x"),
+                "report: a Linux home folder's name in paths (" + h + ")");
+            Check(h.Contains("example.net/home/page") && h.Contains("res/home/textures") && h.Contains("Z:/home/user/kept"), "report:   a folder \"home\" inside a path or an address: kept");
 
             // the savegame's differences (0.5.0): a raw zstd frame reads back, and a changed copy is rebuilt from its base
             try

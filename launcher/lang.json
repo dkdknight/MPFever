@@ -28119,6 +28119,71 @@
       "ko": "%s 님이 샌드박스 모드의 도시 도구(도시 생성 또는 삭제)를 자신의 게임에서만 사용했습니다. 재동기화하면 취소됩니다. 세션에서는 호스트의 게임만 샌드박스의 도시 도구를 사용할 수 있습니다.",
       "zh-CN": "%s 仅在自己的游戏中使用了沙盒模式的城镇工具（创建或移除了城镇）：重新同步会将其撤销。在会话中，只有主机的游戏可以使用沙盒的城镇工具。",
       "zh-TW": "%s 僅在自己的遊戲中使用了沙盒模式的城鎮工具（建立或移除了城鎮）：重新同步會將其復原。在工作階段中，只有主機的遊戲可以使用沙盒的城鎮工具。"
+    },
+    "copy in the game's mods folder: {0}": {
+      "de": "Kopie im mods-Ordner des Spiels: {0}",
+      "es": "copia en la carpeta mods del juego: {0}",
+      "it": "copia nella cartella mods del gioco: {0}",
+      "nl": "kopie in de map mods van het spel: {0}",
+      "pl": "kopia w folderze mods gry: {0}",
+      "pt-BR": "cópia na pasta mods do jogo: {0}",
+      "ru": "копия в папке mods игры: {0}",
+      "ja": "ゲームの mods フォルダーにあるコピー: {0}",
+      "ko": "게임의 mods 폴더에 있는 사본: {0}",
+      "zh-CN": "游戏 mods 文件夹中的副本：{0}",
+      "zh-TW": "遊戲 mods 資料夾中的副本：{0}"
+    },
+    "The game takes the copy put into its own mods folder, which is not the host's version: take it out of that folder, or replace it with the host's, then restart the game.": {
+      "de": "Das Spiel nimmt die Kopie aus seinem eigenen mods-Ordner, die nicht der Version des Hosts entspricht: Nimm sie aus diesem Ordner heraus oder ersetze sie durch die des Hosts und starte dann das Spiel neu.",
+      "es": "El juego usa la copia colocada en su propia carpeta mods, que no es la versión del anfitrión: sácala de esa carpeta o sustitúyela por la del anfitrión, y luego reinicia el juego.",
+      "it": "Il gioco usa la copia messa nella sua cartella mods, che non è la versione dell'host: toglila da quella cartella o sostituiscila con quella dell'host, poi riavvia il gioco.",
+      "nl": "Het spel neemt de kopie uit zijn eigen map mods, die niet de versie van de host is: haal hem uit die map of vervang hem door die van de host, en start het spel dan opnieuw.",
+      "pl": "Gra używa kopii umieszczonej w jej własnym folderze mods, która nie jest wersją hosta: wyjmij ją z tego folderu albo zastąp wersją hosta, a potem uruchom grę ponownie.",
+      "pt-BR": "O jogo usa a cópia colocada na própria pasta mods dele, que não é a versão do anfitrião: tire-a dessa pasta ou substitua-a pela do anfitrião, depois reinicie o jogo.",
+      "ru": "Игра берёт копию из своей собственной папки mods, которая не совпадает с версией хоста: уберите её из этой папки или замените версией хоста, затем перезапустите игру.",
+      "ja": "ゲームは自身の mods フォルダーに置かれたコピーを使っていますが、ホストのバージョンではありません。そのフォルダーから取り出すか、ホストのものに置き換えてから、ゲームを再起動してください。",
+      "ko": "게임이 자체 mods 폴더에 넣어 둔 사본을 사용하지만 호스트 버전이 아닙니다. 그 폴더에서 꺼내거나 호스트의 사본으로 바꾼 뒤 게임을 다시 시작하세요.",
+      "zh-CN": "游戏使用的是放在它自己 mods 文件夹中的副本，但它不是主机的版本：请把它移出该文件夹，或替换为主机的版本，然后重新启动游戏。",
+      "zh-TW": "遊戲使用的是放在它自己 mods 資料夾中的副本，但它不是主機的版本：請把它移出該資料夾，或替換為主機的版本，然後重新啟動遊戲。"
+    },
+    "The host's game takes a copy put into its own mods folder, which is not your version: ask the host for its files, or the host takes it out of that folder.": {
+      "de": "Das Spiel des Hosts nimmt eine Kopie aus seinem eigenen mods-Ordner, die nicht deiner Version entspricht: Bitte den Host um seine Dateien, oder der Host nimmt sie aus diesem Ordner heraus.",
+      "es": "El juego del anfitrión usa una copia colocada en su propia carpeta mods, que no es tu versión: pide sus archivos al anfitrión, o que el anfitrión la saque de esa carpeta.",
+      "it": "Il gioco dell'host usa una copia messa nella sua cartella mods, che non è la tua versione: chiedi all'host i suoi file, oppure l'host la toglie da quella cartella.",
+      "nl": "Het spel van de host neemt een kopie uit zijn eigen map mods, die niet jouw versie is: vraag de host om zijn bestanden, of de host haalt hem uit die map.",
+      "pl": "Gra hosta używa kopii umieszczonej w jej własnym folderze mods, która nie jest twoją wersją: poproś hosta o jego pliki albo host wyjmuje ją z tego folderu.",
+      "pt-BR": "O jogo do anfitrião usa uma cópia colocada na própria pasta mods dele, que não é a sua versão: peça os arquivos ao anfitrião, ou o anfitrião a tira dessa pasta.",
+      "ru": "Игра хоста берёт копию из своей собственной папки mods, которая не совпадает с вашей версией: попросите у хоста его файлы, либо хост убирает её из этой папки.",
+      "ja": "ホストのゲームは自身の mods フォルダーに置かれたコピーを使っていますが、あなたのバージョンではありません。ホストにそのファイルをもらうか、ホストがそのフォルダーから取り出してください。",
+      "ko": "호스트의 게임이 자체 mods 폴더에 넣어 둔 사본을 사용하지만 내 버전이 아닙니다. 호스트에게 파일을 요청하거나, 호스트가 그 폴더에서 꺼내야 합니다.",
+      "zh-CN": "主机的游戏使用的是放在它自己 mods 文件夹中的副本，但它不是你的版本：请向主机索取其文件，或由主机把它移出该文件夹。",
+      "zh-TW": "主機的遊戲使用的是放在它自己 mods 資料夾中的副本，但它不是你的版本：請向主機索取其檔案，或由主機把它移出該資料夾。"
+    },
+    "Risky: its builds do not go through in a session and can stop the game (#674, #675).": {
+      "de": "Riskant: seine Bauten kommen in einer Partie nicht durch und können das Spiel beenden (#674, #675).",
+      "es": "Arriesgado: sus construcciones no pasan en una partida y pueden cerrar el juego (#674, #675).",
+      "it": "Rischioso: le sue costruzioni non passano in una partita e possono chiudere il gioco (#674, #675).",
+      "nl": "Riskant: zijn bouwwerken komen in een sessie niet door en kunnen het spel stoppen (#674, #675).",
+      "pl": "Ryzykowny: jego budowy nie przechodzą w rozgrywce i mogą zamknąć grę (#674, #675).",
+      "pt-BR": "Arriscado: suas construções não passam em uma partida e podem fechar o jogo (#674, #675).",
+      "ru": "Рискованно: его постройки не проходят в сессии и могут закрыть игру (#674, #675).",
+      "ja": "危険：セッションではこのMODの建設が通らず、ゲームが停止することがあります (#674, #675)。",
+      "ko": "위험: 세션에서 이 모드의 건설이 적용되지 않으며 게임이 멈출 수 있습니다 (#674, #675).",
+      "zh-CN": "有风险：其建造在联机中无法完成，并可能使游戏停止 (#674, #675)。",
+      "zh-TW": "有風險：其建造在連線中無法完成，並可能使遊戲停止 (#674, #675)。"
+    },
+    "Risky: causes frequent resynchronisations in a session; its town streets are not built there and can stop the game (#665, #692).": {
+      "de": "Riskant: verursacht in einer Partie häufige Resynchronisationen; seine Stadtstraßen werden dort nicht gebaut und können das Spiel beenden (#665, #692).",
+      "es": "Arriesgado: provoca resincronizaciones frecuentes en una partida; sus calles de ciudad no se construyen en ella y pueden cerrar el juego (#665, #692).",
+      "it": "Rischioso: provoca risincronizzazioni frequenti in una partita; le sue strade cittadine non vi vengono costruite e possono chiudere il gioco (#665, #692).",
+      "nl": "Riskant: veroorzaakt vaak resyncs in een sessie; zijn stadsstraten worden daar niet gebouwd en kunnen het spel stoppen (#665, #692).",
+      "pl": "Ryzykowny: powoduje częste resynchronizacje w rozgrywce; jego ulice miejskie nie są w niej budowane i mogą zamknąć grę (#665, #692).",
+      "pt-BR": "Arriscado: causa ressincronizações frequentes em uma partida; suas ruas de cidade não são construídas nela e podem fechar o jogo (#665, #692).",
+      "ru": "Рискованно: вызывает частые ресинхронизации в сессии; его городские улицы в ней не строятся и могут закрыть игру (#665, #692).",
+      "ja": "危険：セッションで再同期が頻発します。このMODの町の道路は建設されず、ゲームが停止することがあります (#665, #692)。",
+      "ko": "위험: 세션에서 재동기화가 자주 발생합니다. 이 모드의 도시 도로는 건설되지 않으며 게임이 멈출 수 있습니다 (#665, #692).",
+      "zh-CN": "有风险：在联机中导致频繁重新同步；其城镇街道不会被建造，并可能使游戏停止 (#665, #692)。",
+      "zh-TW": "有風險：在連線中導致頻繁重新同步；其城鎮街道不會被建造，並可能使遊戲停止 (#665, #692)。"
     }
   }
 }

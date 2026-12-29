@@ -15,13 +15,22 @@ This compares two games' files of the same check:
 
     python tools/drift_diff.py <folder of game A> <folder of game B> [check]
     (a folder: a session folder, or a report's folder, or a player's folder in a report; searched below for drift_*_steps.txt)
+    Since 0.9.13 a session folder also keeps the other games' files of a drift (players_drift/<player>/c<check>/): they are
+    not read as that folder's own (0.9.14). To compare a game with another one's files it keeps:
+    python tools/drift_diff.py <session folder> <session folder>/players_drift/<player> [check]
 """
 import collections, os, re, sys
 
 
 def find_all(folder):
+    """{check: the folder that holds its files} below `folder`.
+    (0.9.14, found on #687 and #690) The other games' files a session folder keeps since 0.9.13 (players_drift/<player>/
+    c<check>/) are not this game's: walked into, they took the place of the session's own files of the same check, and the
+    tool compared the other player's files with themselves ("alike in every step": #687's check 1321, whose operations differ
+    at step 78517). Not walked into from above; given itself (players_drift/<player>), the folder is read as before."""
     found = {}
     for dp, dn, fn in os.walk(folder):
+        dn[:] = [d for d in dn if d.lower() != "players_drift"]
         for f in fn:
             m = re.match(r"drift_(\d+)_steps\.txt$", f)
             if m:
@@ -208,6 +217,10 @@ def compare(dir_a, dir_b, check=None, out=print):
     na, pa, nb, pb = pick(dir_a, dir_b, check)
     if not pa or not pb:
         out("no drift files in both folders (A: %s, B: %s)" % (na, nb))
+        return None
+    # (0.9.14) one game's files against themselves say nothing: never answered "alike"
+    if na == nb and os.path.normcase(os.path.abspath(pa)) == os.path.normcase(os.path.abspath(pb)):
+        out("both folders lead to the same files of check %d (%s): give each game's own folder" % (na, pa))
         return None
     sa, sb = steps(os.path.join(pa, "drift_%d_steps.txt" % na)), steps(os.path.join(pb, "drift_%d_steps.txt" % nb))
     common = sorted(set(sa) & set(sb))

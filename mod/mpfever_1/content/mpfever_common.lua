@@ -1674,7 +1674,11 @@ function C.rebuildProposal(m, opts)
 				C.errors[#C.errors + 1] = "segment " .. i .. ": no lanes for template " .. tostring(tmpl)
 			end
 		end
-		if scriptEO > 0 and variant == "full" then
+		-- (0.9.14, found on #661) the form "full" kept a segment's distance (a track's distance from its axis: 5 for the tracks
+		-- the tools lay, see C.minimalSegment) only for a build with a script's edge objects: without one, a track rebuilt in
+		-- this form got 0, while the forms "minimal" and the native form (segmentFrom) give it its 5. Kept in every build
+		-- now. MPFEVER_GSDIST=0: only with a script's edge objects, as before
+		if (scriptEO > 0 or os.getenv("MPFEVER_GSDIST") ~= "0") and variant == "full" then
 			for i, e in ipairs(edges) do
 				local s = (st.edgesToAdd or st.addedSegments)[i]
 				local d = type(s) == "table" and type(s.comp) == "table" and s.comp.distance or nil

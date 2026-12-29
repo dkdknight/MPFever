@@ -2607,7 +2607,27 @@ namespace MPFever
         {
             if (string.IsNullOrEmpty(gameDir) || Environment.GetEnvironmentVariable("MPFEVER_GOG") == "0") return false;
             var d = gameDir.Replace('/', '\\').TrimEnd('\\') + "\\";
-            return d.IndexOf(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase) < 0;
+            if (d.IndexOf(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            // (0.9.14, #688: two players on Linux with Proton) their Steam copy is at "S:\common\Transport Fever 3" for the game: a
+            // drive of its own for the library's steamapps folder, whose name is not in the path. It was taken for another store's
+            // copy: "experimental support", no steam_appid.txt, joining through Steam turned off. A copy in a folder "common" with
+            // Steam's manifest of the game next to that folder is Steam's. MPFEVER_STEAMPATHOLD=1: the path alone, as before
+            return Environment.GetEnvironmentVariable("MPFEVER_STEAMPATHOLD") == "1" || !SteamManifestNear(gameDir);
+        }
+
+        /// <summary>(0.9.14, #688) Whether Steam's manifest of the game (appmanifest_3493540.acf) lies where a Steam library keeps
+        /// it for this game folder: &lt;library&gt;\steamapps\appmanifest_3493540.acf for &lt;library&gt;\steamapps\common\&lt;game&gt;,
+        /// whatever the steamapps folder is called here (a drive's root under Proton, a mounted library).</summary>
+        internal static bool SteamManifestNear(string gameDir)
+        {
+            try
+            {
+                var common = Path.GetDirectoryName(gameDir.Replace('/', '\\').TrimEnd('\\'));
+                if (common == null || !Path.GetFileName(common).Equals("common", StringComparison.OrdinalIgnoreCase)) return false;
+                var apps = Path.GetDirectoryName(common);
+                return apps != null && File.Exists(Path.Combine(apps, "appmanifest_" + AppId + ".acf"));
+            }
+            catch { return false; }
         }
 
         /// <summary>(0.6.4.1) The diagnostic build sent to the players whose sessions resync without a known cause (#107, #109): a
