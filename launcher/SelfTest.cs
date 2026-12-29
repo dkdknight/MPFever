@@ -134,8 +134,92 @@ namespace MPFever
             ok &= RunLoadUnsafe0913();
             ok &= RunModFlood0913();
             ok &= RunLoadFail0914();
+            ok &= RunCrashWhy0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
+        }
+
+        /// <summary>(0.9.14, the plan's D5) A crash summary that cannot be made says why; the dump is read in pieces; a game closed
+        /// because it no longer answered (0xCFFFFFFF) is not called a crash. The minidump is the one of RunCrashSummary0715.</summary>
+        static bool RunCrashWhy0914()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.14 crash summary, why none: " + what); ok &= c; }
+            const ulong B = 0x140000000UL;
+            var d = new byte[1600];
+            void W32(int o, uint v) => BitConverter.GetBytes(v).CopyTo(d, o);
+            void W64(int o, ulong v) => BitConverter.GetBytes(v).CopyTo(d, o);
+            W32(0, 0x504D444D); W32(4, 0xA793); W32(8, 3); W32(12, 32);
+            W32(32, 4); W32(36, 112); W32(40, 68); W32(44, 6); W32(48, 168); W32(52, 400); W32(56, 3); W32(60, 52); W32(64, 1300);
+            W32(68, 1); W64(72, B); W32(80, 0x5000000); W32(92, 180);
+            var name = System.Text.Encoding.Unicode.GetBytes(@"C:\Users\Someone\Games\TransportFever3.exe");
+            W32(180, (uint)name.Length); name.CopyTo(d, 184);
+            W32(400, 7); W32(408, 0xC0000005); W64(424, B + 0x1234); W32(432, 2); W64(440, 0); W64(448, 0x10);
+            W32(560, 0x4D0); W32(564, 700);
+            W64(700 + 0x98, 0x1000000UL + 16); W64(700 + 0xF8, B + 0x1234);
+            W32(1300, 1); W32(1304, 7); W64(1328, 0x1000000UL); W32(1336, 64); W32(1340, 1400);
+            ulong[] stack = { B + 0x9999, 0, B + 0x2000, 0x12345, B + 0x3000, B, 0, B + 0x4abc };
+            for (int k = 0; k < stack.Length; k++) W64(1400 + 8 * k, stack[k]);
+            string want = CrashSummary.Make(d) ?? "";
+            var dir = Path.Combine(Path.GetTempPath(), "mpfever-crashwhy-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var prev = Environment.GetEnvironmentVariable("MPFEVER_CRASHSUMMARYWHY");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_CRASHSUMMARYWHY", null);
+                string P(string n) => Path.Combine(dir, n);
+                File.WriteAllBytes(P("a.dmp"), d);
+                var got = CrashSummary.Make(P("a.dmp"), out string why);
+                C(want.Contains("at TransportFever3.exe+0x1234") && got == want && why == null, "a dump read from its file: the same summary as from its bytes, no reason");
+                // the same dump with 3 MB after it: the parts the summary needs only
+                var big = new byte[3 << 20];
+                d.CopyTo(big, 0);
+                File.WriteAllBytes(P("big.dmp"), big);
+                using (var fs = new FileStream(P("big.dmp"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    var src = new CrashSummary.Src(fs);
+                    var s2 = CrashSummary.Read(src);
+                    C(s2 == want && src.PiecesRead >= 1 && src.PiecesRead <= 2, "a 3 MB file: the same summary, read in pieces (" + src.PiecesRead + " of 48 pieces of 64 KB)");
+                }
+                // a value that lies across two pieces
+                var cross = new byte[(1 << 16) + 64];
+                BitConverter.GetBytes(0x1122334455667788UL).CopyTo(cross, (1 << 16) - 3);
+                File.WriteAllBytes(P("cross.bin"), cross);
+                using (var fs = new FileStream(P("cross.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    var src = new CrashSummary.Src(fs);
+                    bool past = false;
+                    try { src.Bytes((ulong)cross.Length - 4, 8); } catch (InvalidDataException) { past = true; }
+                    C(BitConverter.ToUInt64(src.Bytes((1 << 16) - 3, 8), 0) == 0x1122334455667788UL && past, "a value across two pieces is read whole; past the file's end: refused");
+                }
+                File.WriteAllBytes(P("small.dmp"), new byte[10]);
+                C(CrashSummary.Make(P("small.dmp"), out why) == null && why != null && why.Contains("10 byte(s)") && why.Contains("too small"), "a file of 10 bytes: no summary, the reason says its size (" + why + ")");
+                File.WriteAllText(P("text.dmp"), new string('x', 200));
+                C(CrashSummary.Make(P("text.dmp"), out why) == null && why != null && why.Contains("not a minidump") && why.Contains("200 bytes") && why.Contains("starts with 78 78 78 78"),
+                    "another kind of file: the reason says its size and its first bytes (" + why + ")");
+                C(CrashSummary.Make(P("none.dmp"), out why) == null && why == "no such file", "no file: said");
+                C(CrashSummary.Make(P("small.dmp")) == null && CrashSummary.Make(P("a.dmp")) == want, "the call without a reason: as before");
+                Environment.SetEnvironmentVariable("MPFEVER_CRASHSUMMARYWHY", "0");
+                C(CrashSummary.Make(P("small.dmp"), out why) == null && why == null && CrashSummary.Make(P("text.dmp"), out why) == null && why == null
+                    && CrashSummary.Make(P("a.dmp"), out why) == want, "MPFEVER_CRASHSUMMARYWHY=0: read whole, no reason given, as before");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_CRASHSUMMARYWHY", prev);
+                try { Directory.Delete(dir, true); } catch { }
+            }
+            // a game that no longer answered and was closed
+            var end = new DateTime(2026, 12, 27, 19, 23, 12);
+            var h = Reporter.HangNote(Reporter.HangExitCode, new DateTime(2026, 12, 27, 19, 9, 48), end) ?? "";
+            C(h.StartsWith("the game did not answer and was closed (code 0xCFFFFFFF): no crash file of that moment (the newest one is from 19:09:48, 13 min before"), "0xCFFFFFFF, a crash file 13 min older (#687): no crash file of that moment (" + h + ")");
+            C((Reporter.HangNote(Reporter.HangExitCode, end.AddSeconds(-5), end) ?? "").Contains("a crash file was written at 19:23:07"), "  a crash file of that moment: said");
+            C(Reporter.HangNote(Reporter.HangExitCode, null, end) == "the game did not answer and was closed (code 0xCFFFFFFF): no crash file", "  no crash file at all: said");
+            C(Reporter.HangNote(unchecked((int)0xC0000005), end, end) == null && Reporter.HangNote(0, null, end) == null && Reporter.HangNote(null, null, null) == null, "another exit code, or none: nothing (a crash stays a crash)");
+            var body = Reporter.IssueBody("r.zip", 10, "Report made 2026-12-27 19:25:00 after " + h, true, sent: true);
+            C(body.Contains("The game did not answer and was closed (code 0xCFFFFFFF).") && !body.Contains("The game crashed."), "the issue says it in place of 'The game crashed.'");
+            var body2 = Reporter.IssueBody("r.zip", 10, "Report made 2026-12-27 19:25:00 after a crash of the game", true, sent: true);
+            C(body2.Contains("The game crashed.") && !body2.Contains("did not answer"), "  a crash: 'The game crashed.', as before");
+            return ok;
         }
 
         /// <summary>(0.9.14, #666 #667) The report's line for a savegame the game could not load (Reporter.LoadFailure), on the

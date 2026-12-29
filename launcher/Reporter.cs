@@ -168,6 +168,40 @@ namespace MPFever
             return before != null ? before + " (the game's previous run)" : null;
         }
 
+        /// <summary>(0.9.14, D5) 0xCFFFFFFF is the exit code of a game that no longer answered and was closed (24 kept reports
+        /// end with it: 10 after an assertion, 5 after "Possible hang detected", 5 after an error caught earlier). MPFever
+        /// called them crashes whenever an older crash file of the same run existed (#687: a mod's error caught at 19:09, the
+        /// game closed at 19:23), and the crash summary shown was that older error's. What the report says instead, or null
+        /// for another exit code. newestDump: when the newest crash file was written; gameEnd: when the game's log was last.</summary>
+        public const int HangExitCode = unchecked((int)0xCFFFFFFF);
+        public const string HangWords = "the game did not answer and was closed (code 0xCFFFFFFF)";
+        public static string HangNote(int? exitCode, DateTime? newestDump, DateTime? gameEnd)
+        {
+            if (exitCode != HangExitCode) return null;
+            if (newestDump == null) return HangWords + ": no crash file";
+            string at = newestDump.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            if (gameEnd != null && (gameEnd.Value - newestDump.Value).TotalSeconds > 60)
+                return HangWords + ": no crash file of that moment (the newest one is from " + at + ", "
+                    + Math.Round((gameEnd.Value - newestDump.Value).TotalMinutes).ToString(CultureInfo.InvariantCulture) + " min before the game's last line: an earlier error the game went on after; game/crash_summary.txt is that error's)";
+            return HangWords + "; a crash file was written at " + at + " (game/crash_summary.txt)";
+        }
+
+        /// <summary>(0.9.14, D5) HangNote for this PC's files now: the newest crash file of the last two days, the game's log.</summary>
+        public static string HangNoteNow(int? exitCode)
+        {
+            if (exitCode != HangExitCode) return null;
+            DateTime? dump = null, end = null;
+            foreach (var d in CrashDumpDirs().Take(1))
+                try
+                {
+                    var f = Directory.GetFiles(d, "*.dmp").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+                    if (f != null && File.GetLastWriteTime(f) > DateTime.Now.AddDays(-2)) dump = File.GetLastWriteTime(f);
+                }
+                catch { }
+            try { var log = GameLog(); if (log != null) end = File.GetLastWriteTime(log); } catch { }
+            return HangNote(exitCode, dump, end);
+        }
+
         /// <summary>Did the game crash after <paramref name="since"/>? (a crash dump written since, and its log does not end with
         /// the game's normal shutdown: the game writes dumps of its own while it loads, at Steam events and when it quits,
         /// and every normal close was reported as a crash)</summary>
@@ -704,7 +738,9 @@ namespace MPFever
                     if (dmp != null && File.GetLastWriteTime(dmp) > DateTime.Now.AddDays(-2)) Add(dmp, "game/" + Path.GetFileName(dmp));
                     if (withSummary)
                     {
-                        var text = CrashSummary.Make(dmp);
+                        var text = CrashSummary.Make(dmp, out string why);
+                        // (0.9.14, D5) no summary: the report says why (the file's size, its first bytes) instead of nothing
+                        if (text == null && why != null) text = "No crash summary: " + why + "\r\n";
                         if (text != null)
                         {
                             var tmp = Path.Combine(Path.GetTempPath(), "mpfever-crash-summary-" + stamp + ".txt");
@@ -924,14 +960,16 @@ namespace MPFever
             summary = Redact.Text(summary);
             var sb = new StringBuilder();
             sb.AppendLine("### What happened");
+            // (0.9.14, D5) a game closed because it no longer answered is not called a crash (the summary says it, see HangNote)
+            string crashWords = summary != null && summary.Contains(HangWords) ? "The game did not answer and was closed (code 0xCFFFFFFF)." : "The game crashed.";
             if (sent)
             {
-                sb.AppendLine(crashed ? "The game crashed." : "A player sent this report from MPFever.");
+                sb.AppendLine(crashed ? crashWords : "A player sent this report from MPFever.");
                 sb.AppendLine("At " + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " (the player's clock). What they were doing can be added in a comment.");
             }
             else
             {
-                sb.AppendLine(crashed ? "The game crashed. What was I doing just before:" : "What I did just before (built a station, bulldozed a road, bought a vehicle...):");
+                sb.AppendLine(crashed ? crashWords + " What was I doing just before:" : "What I did just before (built a station, bulldozed a road, bought a vehicle...):");
                 sb.AppendLine();
                 sb.AppendLine("At what time (my clock): " + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture));
                 sb.AppendLine("Does it happen again:");

@@ -108,6 +108,16 @@ MPFever - Changelog
     game (the file is wanted: the next resynchronisation overwrites it)"); the previous run of the game is read too. Until
     now the report said "after a crash of the game" and nothing else. MPFEVER_REPORTLOADFAIL=0: no such line. (Setting the
     failed copy aside, naming the autosave to host and hosting an autosave from the Host tab are not in this version.)
+  - REPORTS (crash summary): when the summary of the game's crash file cannot be made, the report now says why
+    (game/crash_summary.txt: "No crash summary: the file holds 0 byte(s)...", "not a minidump: the file (...) starts with
+    ..."); it said nothing (#674, #675, #651). The crash file is read in pieces (the parts the summary needs) instead of
+    being loaded whole, so its size no longer matters (2 GB at most before). MPFEVER_CRASHSUMMARYWHY=0: as before.
+  - REPORTS (exit code 0xCFFFFFFF: the game no longer answered and was closed; 24 reports kept end so, 10 of them after an
+    assertion, 5 after "Possible hang detected", 5 after an error caught earlier): such a report said "after a crash of the game" whenever an older crash file of the same run existed
+    (#687: a mod's error the game had caught 13 minutes before) and showed that older error's summary as the crash. Its
+    head now says "after the game did not answer and was closed (code 0xCFFFFFFF): no crash file of that moment (the newest
+    one is from ...)", and the issue's first line says the same instead of "The game crashed.". MPFEVER_REPORTHANG=0: as
+    before.
 
 0.9.13 - 2026-12-24
 

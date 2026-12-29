@@ -48,7 +48,8 @@ body = rep[i:rep.find("using (var z = ZipFile.Open(zip, ZipArchiveMode.Create))"
 check('Private(dmp) && Environment.GetEnvironmentVariable("MPFEVER_CRASHSUMMARY") != "0"' in body
       and "(!Private(dmp) || withSummary)" in body and "WaitWritten(dmp, 15)" in body,
       "Reporter: the summary when the dump stays out, after the dump is written (MPFEVER_CRASHSUMMARY=0: none)")
-check('var text = CrashSummary.Make(dmp);' in body and 'Add(tmp, "game/crash_summary.txt");' in body,
+# (0.9.14, D5: with the reason when there is none, see tests/test_crashwhy0914.py)
+check('var text = CrashSummary.Make(dmp, out string why);' in body and 'Add(tmp, "game/crash_summary.txt");' in body,
       "  in the report as game/crash_summary.txt")
 check("what it says of the crash is in game/crash_summary.txt" in rep, "  the report's note on the dump says where the summary is")
 check(re.search(r"static bool Private\(string name\)[\s\S]*?\.dmp", rep) is not None, "  the dump itself still never goes (Reporter.Private)")

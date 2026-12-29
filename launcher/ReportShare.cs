@@ -93,7 +93,12 @@ namespace MPFever
             // said here with the savegame and the error, see Reporter.LoadFailure. MPFEVER_REPORTLOADFAIL=0: no such line
             if (Environment.GetEnvironmentVariable("MPFEVER_REPORTLOADFAIL") != "0")
                 try { var lf = Reporter.LoadFailureNow(); if (lf != null) sb.AppendLine("Load failed: " + lf); } catch { }
-            sb.AppendLine("Report made " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + (crashed ? " after a crash of the game" : "")
+            // (0.9.14, D5) a game that no longer answered and was closed (exit code 0xCFFFFFFF) is said as that, with whether a crash
+            // file of that moment exists, see Reporter.HangNote. MPFEVER_REPORTHANG=0: "after a crash of the game", as before
+            string hang = null;
+            if (crashed && Environment.GetEnvironmentVariable("MPFEVER_REPORTHANG") != "0")
+                try { hang = Reporter.HangNoteNow(games.Select(x => x.ExitCode).LastOrDefault(x => x != null)); } catch { }
+            sb.AppendLine("Report made " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + (hang != null ? " after " + hang : crashed ? " after a crash of the game" : "")
                 + (forWhom != null ? " for " + forWhom + "'s report" : ""));
             return sb.ToString();
         }

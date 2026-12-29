@@ -11,28 +11,106 @@ namespace MPFever
     /// in the game's code could not be told. The summary reads from the dump only: the error code, the thread, where the error
     /// came (a module's file name and the offset in it) and, up the crashed thread's stack, the values that point into a module
     /// (the likely return addresses, as module+offset). No memory content, no address outside a module, no path (file names
-    /// only), no account number. MPFEVER_CRASHSUMMARY=0: none, as in 0.7.13.</summary>
+    /// only), no account number. MPFEVER_CRASHSUMMARY=0: none, as in 0.7.13.
+    /// (0.9.14, the plan's D5) A report whose dump gave no summary said nothing: no file, a file still empty, one too big
+    /// (the whole dump was loaded in memory, 2 GB at most), another kind of file? Make(path, out why) now says why, the
+    /// report writes it (Reporter.Collect), and the dump is read in pieces (Src: the parts the summary needs, whatever the
+    /// file's size) instead of whole. MPFEVER_CRASHSUMMARYWHY=0: as before (whole, 2 GB at most, no reason given).</summary>
     static class CrashSummary
     {
         sealed class Mod { public ulong Base; public uint Size; public string Name; }
 
-        /// <summary>The summary of the dump at that path, or null (no dump, not a minidump, unreadable).</summary>
-        public static string Make(string path)
+        /// <summary>(0.9.14) The dump's bytes, all in memory (the tests) or read from its file in pieces of 64 KB as they are
+        /// asked for (the last pieces kept).</summary>
+        internal sealed class Src
         {
+            readonly byte[] all;
+            readonly Stream file;
+            const int Piece = 1 << 16;
+            readonly Dictionary<long, byte[]> pieces = new Dictionary<long, byte[]>();
+            readonly Queue<long> order = new Queue<long>();
+            public readonly long Length;
+            public int PiecesRead;
+            public Src(byte[] d) { all = d; Length = d.Length; }
+            public Src(Stream f) { file = f; Length = f.Length; }
+            byte[] PieceAt(long k)
+            {
+                if (pieces.TryGetValue(k, out var p)) return p;
+                p = new byte[(int)Math.Min(Piece, Length - k * Piece)];
+                file.Seek(k * Piece, SeekOrigin.Begin);
+                int n = 0, r;
+                while (n < p.Length && (r = file.Read(p, n, p.Length - n)) > 0) n += r;
+                if (n < p.Length) throw new InvalidDataException();
+                pieces[k] = p; order.Enqueue(k); PiecesRead++;
+                if (order.Count > 64) pieces.Remove(order.Dequeue());
+                return p;
+            }
+            /// <summary>n bytes at o (n small: a number, a name), or an InvalidDataException past the end.</summary>
+            public byte[] Bytes(ulong o, int n)
+            {
+                if (n < 0 || o + (ulong)n > (ulong)Length) throw new InvalidDataException();
+                var b = new byte[n];
+                if (all != null) { Buffer.BlockCopy(all, (int)o, b, 0, n); return b; }
+                for (int done = 0; done < n;)
+                {
+                    long at = (long)o + done, k = at / Piece;
+                    var p = PieceAt(k);
+                    int from = (int)(at - k * Piece), take = Math.Min(n - done, p.Length - from);
+                    Buffer.BlockCopy(p, from, b, done, take);
+                    done += take;
+                }
+                return b;
+            }
+        }
+
+        /// <summary>The summary of the dump at that path, or null (no dump, not a minidump, unreadable).</summary>
+        public static string Make(string path) => Make(path, out _);
+
+        /// <summary>(0.9.14) The same, and why there is none (a text for the report), or null when there is one.</summary>
+        public static string Make(string path, out string why)
+        {
+            why = null;
+            bool old = Environment.GetEnvironmentVariable("MPFEVER_CRASHSUMMARYWHY") == "0";
             try
             {
                 var fi = new FileInfo(path);
-                if (!fi.Exists || fi.Length < 64 || fi.Length > (1L << 31)) return null;
-                return Make(File.ReadAllBytes(path));
+                if (old)
+                {
+                    if (!fi.Exists || fi.Length < 64 || fi.Length > (1L << 31)) return null;
+                    return Make(File.ReadAllBytes(path));
+                }
+                if (!fi.Exists) { why = "no such file"; return null; }
+                if (fi.Length < 64) { why = "the file holds " + fi.Length.ToString(CultureInfo.InvariantCulture) + " byte(s): too small for a crash dump (the game had not written it, or not to its end)"; return null; }
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    var d = new Src(fs);
+                    var head = d.Bytes(0, 4);
+                    if (BitConverter.ToUInt32(head, 0) != 0x504D444D)
+                    {
+                        why = "not a minidump: the file (" + Size(fi.Length) + ") starts with " + BitConverter.ToString(head).Replace("-", " ") + " and not with 4D 44 4D 50 (MDMP)";
+                        return null;
+                    }
+                    var text = Read(d);
+                    if (text == null) why = "not a minidump the summary can read (" + Size(fi.Length) + ")";
+                    return text;
+                }
             }
-            catch { return null; }
+            catch (Exception e) { if (!old) why = "the file could not be read (" + e.GetType().Name + ")"; return null; }
         }
+
+        static string Size(long n) => n < (1L << 20) ? n.ToString(CultureInfo.InvariantCulture) + " bytes" : (n / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
 
         public static string Make(byte[] d)
         {
+            if (d == null || d.Length < 32 || BitConverter.ToUInt32(d, 0) != 0x504D444D) return null;   // "MDMP"
+            return Read(new Src(d));
+        }
+
+        internal static string Read(Src d)
+        {
             try
             {
-                if (d == null || d.Length < 32 || BitConverter.ToUInt32(d, 0) != 0x504D444D) return null;   // "MDMP"
+                if (d == null || d.Length < 32 || U32(d, 0) != 0x504D444D) return null;
                 uint n = U32(d, 8), dir = U32(d, 12);
                 var streams = new Dictionary<uint, (uint size, uint rva)>();
                 for (uint i = 0; i < n && i < 512; i++)
@@ -50,8 +128,8 @@ namespace MPFever
                         uint o = ml.rva + 4 + 108 * i;
                         var m = new Mod { Base = U64(d, o), Size = U32(d, o + 8) };
                         uint nr = U32(d, o + 20), ln = U32(d, nr);
-                        if (ln > 2048 || nr + 4 + ln > d.Length) continue;
-                        var name = Encoding.Unicode.GetString(d, (int)nr + 4, (int)ln);
+                        if (ln > 2048 || (ulong)nr + 4 + ln > (ulong)d.Length) continue;
+                        var name = Encoding.Unicode.GetString(d.Bytes((ulong)nr + 4, (int)ln));
                         m.Name = name.Substring(name.LastIndexOfAny(new[] { '\\', '/' }) + 1);
                         mods.Add(m);
                     }
@@ -128,7 +206,7 @@ namespace MPFever
             }
         }
 
-        static uint U32(byte[] d, ulong o) => o + 4 <= (ulong)d.Length ? BitConverter.ToUInt32(d, (int)o) : throw new InvalidDataException();
-        static ulong U64(byte[] d, ulong o) => o + 8 <= (ulong)d.Length ? BitConverter.ToUInt64(d, (int)o) : throw new InvalidDataException();
+        static uint U32(Src d, ulong o) => BitConverter.ToUInt32(d.Bytes(o, 4), 0);
+        static ulong U64(Src d, ulong o) => BitConverter.ToUInt64(d.Bytes(o, 8), 0);
     }
 }

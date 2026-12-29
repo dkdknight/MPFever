@@ -53,6 +53,8 @@ Most of them can be turned off in MPFever's ⚙ Settings window. They are kept i
   Since 0.7.15, a crash summary made from that dump on your PC goes in its place (game/crash_summary.txt): the error's
   code and where it came in the game's code, as the name of a part of the game (a program or DLL file name, no folder)
   and an offset in it. No memory content, no other address, no account number (turn off: MPFEVER_CRASHSUMMARY=0).
+  Since 0.9.14, when no summary can be made, that file says why: the crash dump's size, or the first four bytes of a file
+  that is no crash dump (its kind's mark); nothing else of it.
   Since 0.7.9, in a session, the zip also holds the other players' reports (made the same way on their PCs and sent through
   the session's connections), and it is sent to MPFever's report service (mpfever.knight-hd.fr, the server list's PC), which
   keeps it 60 days and opens a public GitHub issue with a link to it, in the project's name. GitHub issues and their links are
