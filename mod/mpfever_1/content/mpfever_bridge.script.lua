@@ -13765,6 +13765,28 @@ G.sameStepWait = function(at, origin)
 	return false
 end
 
+-- (0.9.14, R2, #666 #667) Two actions of one player at the same step, replayed in the other order. A native build may go to the
+-- engine before its step, as the simulation comes to it (G.nstopWillStand, since 0.8); an asset placement, a terrain edit and a
+-- company join only go at their step. rafael placed an asset (rafael#4:150) and made a build (151) at t=38685800, in that order
+-- on his game. On laura's host the build went first, a step before ("REPLAY SEND rafael#4:151 at=38685800 now=38685600"), and
+-- the asset after it ("NATIVE REPLAY rafael#4:150: due at t=38685800, the replay before it still under way"): what the two
+-- made was numbered the other way round on that game, and the games drifted. The queue is sorted by step, player and that
+-- player's own order (before): a build does not go before its step while an entry of the same player and the same step,
+-- sorted before it, was kept in this pass of the queue (kept: the entry kept last, the same player's are next to each other).
+-- It then goes at its step, after that entry, as on its player's game. Other players' entries of that step keep their own rules
+-- (G.sameStepWait, G.terrainWaitsBuilds). MPFEVER_SAMESTEPORDER=0: as before
+G.sameStepOrderOn = function() return os.getenv("MPFEVER_SAMESTEPORDER") ~= "0" end
+G.sameStepFirst = function(a, kept)
+	if type(kept) ~= "table" or kept.at ~= a.at or (kept.origin or "") ~= (a.origin or "") or not G.sameStepOrderOn() then return false end
+	if not a.orderWaitLogged then
+		a.orderWaitLogged = true
+		G.sameStepHeld = (G.sameStepHeld or 0) + 1
+		log("NATIVE REPLAY " .. tostring(a.uid) .. ": not sent before its step t=" .. tostring(a.at) .. ": " .. tostring(kept.uid) .. " (" .. tostring(kept.fn)
+			.. "), made before it for that step by the same player, still waits here; in their order at that step [frame " .. tostring(G.frames) .. "]")
+	end
+	return true
+end
+
 -- (0.8.6, #272) A terrain edit and a build at the same step, in one order on every game. yoyo's held build and Bence's terrain
 -- edit were both at t=19676400: yoyo's game applied its build, then the edit; Bence's game, standing at t for that build (Bence led
 -- with the terrain tool), had the edit first. The games took other free ids from there and drifted apart 20 minutes later.
@@ -13945,7 +13967,10 @@ local function runNativeReplays()
 	-- before the first was built, issue #19). Not forever: an engine that never answers lets the queue go after 20 s.
 	-- (0.9.3, #447: also while its command is still unanswered, see G.replayQueueBusy)
 	local function replayBusy() return G.replayQueueBusy() end
+	-- (0.9.14, R2: the entry kept last in this pass, see G.sameStepFirst)
+	local kept = nil
 	for _, a in ipairs(G.nativeQueue) do
+		local nKept = #keep
 		-- (a paused build: in its turn, see G.pt)
 		local seq = a.paused and (a.pseq or (a.natId ~= nil and G.pt.of[G.ptKey(a.origin, a.natId)])) or nil
 		-- (a player's announcement in a pause: its turn from the host, see G.joinTurn)
@@ -13959,6 +13984,8 @@ local function runNativeReplays()
 		if et then seq = et end
 		-- (a native build of the engine's own kind may go as the simulation is about to stand at its time, see G.nstopWillStand)
 		local due = a.at <= now or (a.native and not G.reallyPaused(a, seq) and a.fn ~= "terrainEdit" and a.fn ~= "mpfCoJoin" and a.fn ~= "assetBuild" and G.nstopWillStand(a.at))
+		-- (0.9.14, R2: not before its step while an entry of that step, sorted before it, still waits here, see G.sameStepFirst)
+		if due and a.at > now and G.sameStepFirst ~= nil and G.sameStepFirst(a, kept) then due = false end
 		if due and ((a.fn == "terrainEdit" and G.terrainBusy) or (a.fn == "mpfCoJoin" and (G.coBusy or jt == false or G.frames - (a.recvFrame or 0) < K.JOIN_GATHER))
 			or (a.fn ~= "terrainEdit" and a.fn ~= "mpfCoJoin" and replayBusy()) or et == false
 			-- (0.8.6, #272: a terrain edit and the builds of its step in one order, see G.terrainWaitsBuilds)
@@ -14051,6 +14078,7 @@ local function runNativeReplays()
 		else
 			keep[#keep + 1] = a
 		end
+		if #keep > nKept then kept = a end
 	end
 	G.nativeQueue = keep
 end

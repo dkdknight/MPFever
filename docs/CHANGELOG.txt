@@ -181,6 +181,12 @@ MPFever - Changelog
     scheduled (two strokes of that session were received 2 steps before their time). Off until it has been tried in a
     game (autotest MPFEVER_SCENARIO=terrainpause): it changes when a game reaches a pause while another player has a
     terrain tool in hand. Test: tests/test_pauselead0914.py.
+  - FIX (#666, #667): an asset placed and a build made by the same player at the same step could be replayed in the other
+    order on another game: the build may go to the engine a step before its time, the asset only at its step, so the build
+    went first ("REPLAY SEND rafael#4:151 ... now=38685600", then "rafael#4:150: due at t=38685800, the replay before it still
+    under way"). What the two made was numbered the other way round there, and the games drifted. A build now waits for
+    its step when an action of the same player, made before it for that step, has not gone yet (said in the log: "not sent
+    before its step"). MPFEVER_SAMESTEPORDER=0: as before. Test: tests/test_assetorder0914.py.
 
 0.9.13 - 2026-12-24
 
