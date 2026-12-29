@@ -67,6 +67,10 @@ MPFever - Changelog
     the path, speed, stop, passengers...). MPFEVER_VEHCHECK=0: not compared. Not on by default, to be tried first
     (MPFEVER_VEHCHECK=wait): when the vehicles alone differ and every game's vehicles were identical at the kept check, the
     host waits one more check before it resynchronises.
+  - DIAGNOSTIC (the kept drifts): the check made right after a resynchronisation was kept as a drift on every game and sent
+    to every player, although nothing has parted yet on a savegame just loaded; with 4 kept drifts a session, these pushed
+    out the files of real drifts. That check is no longer kept: the 4 kept ones are the first check of the session's first
+    drift and of the last three. MPFEVER_DRIFTKEEPRELOAD=1: as before.
 
 0.9.13 - 2026-12-24
 

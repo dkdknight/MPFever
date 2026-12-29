@@ -5198,7 +5198,8 @@ namespace MPFever
             if (worldDumpNext) { worldDumpNext = false; if (Environment.GetEnvironmentVariable("MPFEVER_SDUMPAFTER") != "0") world = ",[\"world\"]=true"; }
             // (0.9.13) and which of these checks every game keeps the dump of: see DriftKeepField
             bool driftKeep = false;
-            if (world != "") { var dkf = DriftKeepField(n, resyncId, ref driftForcedN, ref driftKeptResync); world += dkf; driftKeep = dkf.EndsWith("=1", StringComparison.Ordinal); }
+            // ((0.9.14: D1) never the check right after a reload, see DriftKeepField)
+            if (world != "") { var dkf = DriftKeepField(n, resyncId, ref driftForcedN, ref driftKeptResync, n == postResyncHashN); world += dkf; driftKeep = dkf.EndsWith("=1", StringComparison.Ordinal); }
             if (p.HasValue && MaxClock() >= p.Value)
             {
                 // the games may have stopped a batch apart: the check is taken at the latest of their times (the others
@@ -5225,9 +5226,21 @@ namespace MPFever
         /// one after a resynchronisation (so the first drift of every resynchronisation), dkeep=0 for the others; the games write
         /// it under the check's number (see SDUMP.keepDrift in the mod). MPFEVER_DRIFTSAME=0: nothing said, each game's own
         /// count as before.</summary>
-        internal static string DriftKeepField(int n, int resync, ref int forcedN, ref int keptResync)
+        internal static string DriftKeepField(int n, int resync, ref int forcedN, ref int keptResync) => DriftKeepField(n, resync, ref forcedN, ref keptResync, false);
+
+        /// <summary>(0.9.14: D1) NEVER THE CHECK AFTER A RELOAD. The check MPFever asks right after a resynchronisation was asked
+        /// whole (the last differing check before the reload had asked for it, and the reload came first) and, the count of
+        /// resynchronisations having changed, it was named to keep: every game kept the files of a check taken on the savegame
+        /// just loaded, where nothing has parted yet, and every other player sent its own. In #697 the kept checks were 48, 114,
+        /// 118, 219 and 221: 118 and 221 are those of after a reload, and with a budget of 4 they pushed out check 114, the
+        /// first check of a real drift, whose files came with 0 bytes (and "0.6 MB of diagnostic files sent for nothing").
+        /// afterReload: this check is the one asked right after a reload (postResyncHashN): told not to keep, and not counted
+        /// as one of a run, so that a drift found right after the reload has its own first check kept (the next one asked
+        /// whole). MPFEVER_DRIFTKEEPRELOAD=1: kept as before.</summary>
+        internal static string DriftKeepField(int n, int resync, ref int forcedN, ref int keptResync, bool afterReload)
         {
             if (Environment.GetEnvironmentVariable("MPFEVER_DRIFTSAME") == "0") return "";
+            if (afterReload && Environment.GetEnvironmentVariable("MPFEVER_DRIFTKEEPRELOAD") != "1") return ",[\"dkeep\"]=0";
             bool keep = forcedN != n - 1 || keptResync != resync;
             forcedN = n;
             if (keep) keptResync = resync;

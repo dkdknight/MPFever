@@ -1143,6 +1143,23 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                     var seq = new List<string>();
                     foreach (var q in new[] { new[] { 16, 1 }, new[] { 22, 2 }, new[] { 23, 2 }, new[] { 24, 2 }, new[] { 25, 3 }, new[] { 28, 3 } }) seq.Add(q[0] + MainForm.DriftKeepField(q[0], q[1], ref fN, ref kR).Replace(",[\"dkeep\"]=", ":"));
                     C(string.Join(" ", seq) == "16:1 22:1 23:0 24:0 25:1 28:1", "the host names the check to keep: the first of a run and the first after a resynchronisation (" + string.Join(" ", seq) + ")");
+                    // (0.9.14: D1) never the check asked right after a reload (#697: checks 118 and 221 pushed out check 114)
+                    {
+                        int f2 = int.MinValue, k2 = int.MinValue;
+                        var s2 = new List<string>();
+                        // a drift (114 kept, 115 and 116 of the same run), the reload, its check (117), then a drift found right after
+                        // it (118: the first check of that drift), a later one (131), another reload (140) and a drift (150)
+                        foreach (var q in new[] { new[] { 114, 1, 0 }, new[] { 115, 1, 0 }, new[] { 116, 1, 0 }, new[] { 117, 2, 1 }, new[] { 118, 2, 0 }, new[] { 119, 2, 0 }, new[] { 131, 2, 0 }, new[] { 140, 3, 1 }, new[] { 150, 3, 0 } })
+                            s2.Add(q[0] + MainForm.DriftKeepField(q[0], q[1], ref f2, ref k2, q[2] == 1).Replace(",[\"dkeep\"]=", ":"));
+                        C(string.Join(" ", s2) == "114:1 115:0 116:0 117:0 118:1 119:0 131:1 140:0 150:1", "0.9.14 D1: the check right after a reload is never kept, the first check of each drift is (" + string.Join(" ", s2) + ")");
+                        f2 = k2 = int.MinValue;
+                        Environment.SetEnvironmentVariable("MPFEVER_DRIFTKEEPRELOAD", "1");
+                        var s3 = new List<string>();
+                        foreach (var q in new[] { new[] { 114, 1, 0 }, new[] { 115, 1, 0 }, new[] { 117, 2, 1 }, new[] { 118, 2, 0 } })
+                            s3.Add(q[0] + MainForm.DriftKeepField(q[0], q[1], ref f2, ref k2, q[2] == 1).Replace(",[\"dkeep\"]=", ":"));
+                        Environment.SetEnvironmentVariable("MPFEVER_DRIFTKEEPRELOAD", null);
+                        C(string.Join(" ", s3) == "114:1 115:0 117:1 118:0", "0.9.14 D1:   MPFEVER_DRIFTKEEPRELOAD=1: kept as before (" + string.Join(" ", s3) + ")");
+                    }
                     Environment.SetEnvironmentVariable("MPFEVER_DRIFTSAME", "0");
                     C(MainForm.DriftKeepField(40, 3, ref fN, ref kR) == "", "  MPFEVER_DRIFTSAME=0: nothing said");
                     Environment.SetEnvironmentVariable("MPFEVER_DRIFTSAME", null);

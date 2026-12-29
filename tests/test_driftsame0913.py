@@ -47,7 +47,7 @@ check("  MPFEVER_DRIFTSAME=0: nothing said", 'if (Environment.GetEnvironmentVari
 rh = main[main.index("void RequestHash()"):]
 rh = rh[:rh.index("volatile bool worldDumpNext")]
 check("RequestHash: added to the checks asked whole only, in the message every game gets",
-      'if (world != "") { var dkf = DriftKeepField(n, resyncId, ref driftForcedN, ref driftKeptResync); world += dkf;' in rh
+      'if (world != "") { var dkf = DriftKeepField(n, resyncId, ref driftForcedN, ref driftKeptResync, n == postResyncHashN); world += dkf;' in rh
       and rh.count("+ world + \"}\"") == 2)
 check("  a new session starts the count again", "driftForcedN = driftKeptResync = int.MinValue;\n            hashN = 0;" in main)
 
