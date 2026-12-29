@@ -39,6 +39,8 @@ namespace MPFever
             var names = new[]
             {
                 "sdump_drift_c" + check + ".txt", "drift_" + check + "_steps.txt", "drift_" + check + "_ops.txt", "ids_" + check + ".txt",
+                // (0.9.14, #692: D8) who sent the script events and the script commands of the last steps (the mod's SDUMP.src)
+                "drift_" + check + "_src.txt",
                 "vdump_drift_c" + check + ".txt", "sdump_epochs_c" + check + ".txt",
             };
             return names.Select(n => Path.Combine(dir, n)).Where(File.Exists).ToList();

@@ -46,6 +46,13 @@ MPFever - Changelog
     MPFever while the games run and in a pause, then given to one game's engine alone as the sandbox's tool gives its
     command; lines "SANDBOXTOWN ...": no event, "MPFever's own", "a tool's: said and asked"). It does not click the tool: the
     reload after the request needs two players with the Sandbox mod.
+  - DIAGNOSTIC (who sent it, #692 #694 #688): the rings of a kept drift told a command by its kind only. In #692 a mod's custom
+    entity commands landed on other steps on the two games until one came with 23 entities removed, and nothing named the
+    script that sent them; in #694 and #688 the script event applied before the split had no name. The mod now notes, in
+    memory, each script event it is given (its script, id and name; never its parameters) and which script sent each command,
+    with the step, and writes them at a kept drift to drift_<check>_src.txt, sent and reported with the other drift files;
+    tools/drift_diff.py prints both games' notes around the first differing step. Once a minute at most, mod.log names the
+    scripts that sent custom entity commands, and how many of each kind. MPFEVER_RINGSRC=0: nothing noted.
 
 0.9.13 - 2026-12-24
 

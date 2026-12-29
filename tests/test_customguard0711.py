@@ -90,6 +90,7 @@ end
         S = lupa.LuaRuntime(unpack_returned_tuples=True)
         S.execute(MOCK + fns + nce + '''
 DET = {}
+SDUMP = { src = { on = false } }   -- (0.9.14: the senders' ring, a table of the bridge's main chunk; its own test is test_ringsrc0914.py)
 SENT = {}
 CBS = {}
 local function factory(name) return function(...) return { fn = name, args = { ... } } end end

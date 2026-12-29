@@ -101,6 +101,109 @@ def cmds(path):
     return by
 
 
+# (0.9.14, #692 #694 #688) drift_<check>_src.txt, the mod's own note of who sent what (MPFEVER_RINGSRC): one part per Lua state
+# of the simulation ("# state A|B from step <a> to step <b> ..."), "= <hash> <script>" names a script, "total <hash> create <n>
+# destroy <n> move <n> state <n>" its custom entity commands since the load, then "<step> e <script> <id> <name> x<n>" (a script
+# event applied), "<step> c <script> x<n> [create <n>] [destroy <n>] [move <n>] [state <n>]" (commands that script sent in that
+# step) and "<step> + x<n>" (more of that step, counted only)
+SRC_STATE = re.compile(r"# state (\S+) from step (-?\d+) to step (-?\d+) ")
+SRC_NAME = re.compile(r"= (\S+) (.*)")
+SRC_TOTAL = re.compile(r"total (\S+) create (\d+) destroy (\d+) move (\d+) state (\d+)")
+SRC_EV = re.compile(r"(\d+) e (\S+) (\S+) (\S+) x(\d+)$")
+SRC_CMD = re.compile(r"(\d+) c (\S+) x(\d+)((?: (?:create|destroy|move|state) \d+)*)$")
+SRC_MORE = re.compile(r"(\d+) \+ x(\d+)$")
+
+
+def src_file(path):
+    """drift_<check>_src.txt read: None when the file is not there, else {"steps": {step: Counter of what was noted},
+    "lo", "hi": the steps every part holds whole (lo < step <= hi), "states": parts in the file (2: both Lua states),
+    "totals": {script: [create, destroy, move, state]}}. A script is shown by its name where the file gives it."""
+    if not os.path.exists(path):
+        return None
+    names, raw, totals, parts = {}, [], collections.defaultdict(lambda: [0, 0, 0, 0]), []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for l in f:
+            l = l.rstrip("\r\n")
+            m = SRC_STATE.match(l)
+            if m:
+                parts.append((int(m.group(2)), int(m.group(3))))
+                continue
+            m = SRC_NAME.match(l)
+            if m:
+                names[m.group(1)] = m.group(2)
+                continue
+            m = SRC_TOTAL.match(l)
+            if m:
+                for i in range(4):
+                    totals[m.group(1)][i] += int(m.group(2 + i))
+                continue
+            m = SRC_EV.match(l)
+            if m:
+                raw.append((int(m.group(1)), ("event", m.group(2), m.group(3) + "/" + m.group(4)), int(m.group(5))))
+                continue
+            m = SRC_CMD.match(l)
+            if m:
+                raw.append((int(m.group(1)), ("commands", m.group(2), ""), int(m.group(3))))
+                for word, k in re.findall(r"(create|destroy|move|state) (\d+)", m.group(4)):
+                    raw.append((int(m.group(1)), ("custom entity " + word, m.group(2), ""), int(k)))
+                continue
+            m = SRC_MORE.match(l)
+            if m:
+                raw.append((int(m.group(1)), ("more, counted only", "", ""), int(m.group(2))))
+    by = collections.defaultdict(collections.Counter)
+    for step, (what, script, detail), n in raw:
+        by[step][" ".join(x for x in (what, names.get(script, script), detail) if x)] += n
+    return {"steps": by, "lo": max((p[0] for p in parts), default=-1), "hi": min((p[1] for p in parts), default=-1), "states": len(parts),
+            "totals": {names.get(h, h): t for h, t in totals.items()}}
+
+
+def src_report(pa, na, pb, nb, ref, res, out):
+    """What the mod noted on each game around step `ref`, and the first step where the two games' notes differ."""
+    a, b = src_file(os.path.join(pa, "drift_%d_src.txt" % na)), src_file(os.path.join(pb, "drift_%d_src.txt" % nb))
+    if a is None and b is None:
+        return
+
+    def show(c):
+        return ", ".join("%s x%d" % kv for kv in sorted(c.items())) or "-"
+
+    def at(g, x):
+        return +g["steps"].get(x, collections.Counter()) if g else collections.Counter()
+
+    out("who sent what (drift_<check>_src.txt, the mod's note: its steps are game time / 200, a command sent in a step is applied in"
+        " the next ones):")
+    for label, g in (("A", a), ("B", b)):
+        if g is None:
+            out("  %s: no file (a game before 0.9.14, or MPFEVER_RINGSRC=0)" % label)
+        elif g["states"] < 2:
+            out("  %s: one Lua state's part only (%d): the other state's batches are missing" % (label, g["states"]))
+    if ref is not None:
+        rows = []
+        for x in range(ref - 4, ref + 2):
+            ca, cb = at(a, x), at(b, x)
+            rows.append((x, dict(ca), dict(cb)))
+            if ca or cb:
+                out("  step %d: A %s | B %s%s" % (x, show(ca), show(cb), "" if ca == cb else "   <- NOT THE SAME"))
+        if not any(r[1] or r[2] for r in rows):
+            out("  nothing noted in steps %d to %d on either game" % (ref - 4, ref + 1))
+        res["src_rows"] = rows
+    if a and b:
+        lo, hi = max(a["lo"], b["lo"]), min(a["hi"], b["hi"])
+        both = sorted(x for x in set(a["steps"]) | set(b["steps"]) if lo < x <= hi)
+        first = next((x for x in both if at(a, x) != at(b, x)), None)
+        res["src_first"] = first
+        if first is None:
+            out("  the two games noted the same events and commands in every step both hold (%d to %d)" % (lo + 1, hi))
+        else:
+            out("  FIRST STEP WHOSE NOTES DIFFER: %d (of the steps both hold, %d to %d)" % (first, lo + 1, hi))
+            out("    A %s" % show(at(a, first)))
+            out("    B %s" % show(at(b, first)))
+    for label, g in (("A", a), ("B", b)):
+        if g and g["totals"]:
+            out("  %s, custom entity commands since the load: %s" % (label, "; ".join(
+                "%s create %d destroy %d move %d state %d" % ((k,) + tuple(v)) for k, v in sorted(g["totals"].items()))))
+    res["src_totals"] = ((a or {}).get("totals"), (b or {}).get("totals"))
+
+
 def compare(dir_a, dir_b, check=None, out=print):
     na, pa, nb, pb = pick(dir_a, dir_b, check)
     if not pa or not pb:
@@ -180,6 +283,8 @@ def compare(dir_a, dir_b, check=None, out=print):
                 out("  commands applied after step %d: A %s | B %s%s" % (x, ", ".join(la) or "-", ", ".join(lb) or "-",
                                                                         "" if sorted(la) == sorted(lb) else "   <- NOT THE SAME"))
             res["commands"] = rows
+    # (0.9.14, #692 #694 #688) who sent them: the script events and the scripts' commands each game's mod noted around that step
+    src_report(pa, na, pb, nb, ref, res, out)
     if first_q is not None:
         out("first step whose free-id queue differs: %d (A %s, B %s)" % (first_q, sa[first_q]["queue"], sb[first_q]["queue"]))
     else:

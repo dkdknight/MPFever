@@ -263,7 +263,7 @@ function SDUMP.keepBudget(n)
 	local gone
 	list, gone = SDUMP.keepList(list, n, tonumber(os.getenv("MPFEVER_DRIFTKEEPN") or "") or 4)
 	for _, k in ipairs(gone) do
-		for _, name in ipairs({ "sdump_drift_c" .. k .. ".txt", "sdump_epochs_c" .. k .. ".txt", "ids_" .. k .. ".txt", "vdump_drift_c" .. k .. ".txt" }) do
+		for _, name in ipairs({ "sdump_drift_c" .. k .. ".txt", "sdump_epochs_c" .. k .. ".txt", "ids_" .. k .. ".txt", "drift_" .. k .. "_src.txt", "vdump_drift_c" .. k .. ".txt" }) do
 			local p = C.DIR .. BS .. name
 			-- (removed; where the game's Lua has no os.remove, emptied)
 			if not (os.remove and pcall(os.remove, p) and not C.IO.open(p, "rb")) then
@@ -315,9 +315,272 @@ function SDUMP.keepDrift(n, dump)
 	-- in sdump_epochs_<slot>.txt: the two games' files compared line by line name the segments. MPFEVER_EPOCHDUMP=0: not written
 	if os.getenv("MPFEVER_EPOCHDUMP") ~= "0" then pcall(SDUMP.epochs, slot, n) end
 	if named then pcall(SDUMP.keepBudget, n) end
+	-- (0.9.14, #692: D8) who sent the events and the commands of the last steps: drift_<check>_src.txt, see SDUMP.src
+	if named then
+		local okS, errS = pcall(SDUMP.srcWrite, n)
+		if not okS then log("drift diagnostic: check " .. tostring(n) .. ": the senders' ring not written (" .. tostring(errS):sub(1, 120) .. ")") end
+	end
 	-- (0.9.13) what the entities of the rings' last steps are: ids_<check>.txt, written once the native module's file is there
 	if os.getenv("MPFEVER_IDS") ~= "0" then SDUMP.idsPending = { n = n, t0 = os.clock(), size = -1 } end
 	log("drift diagnostic: check " .. tostring(n) .. " kept (sdump_drift_" .. tostring(slot) .. ".txt, " .. (named and "the check the host named, " or "") .. "the native module's rings asked for)")
+end
+
+-- (0.9.14, #692 #694 #688: D8) WHO SENT IT. The native rings tell a command by its kind only ("211116 c6 script -") and a script
+-- event by "c28" and nothing more. In #692 batches of 2 to 6 custom entity commands landed on other steps on the two games all
+-- along (host 211101, 211103, 211106...; client 211104, 211105, 211106...), until one came with 23 entities removed, at step
+-- 211116 on one game and 211117 on the other: from there every new entity took another id. Neither mod.log nor the rings named the
+-- script that sent them (a mod's custom entity commands are let through on each game, the rule of 0.7.11). In #694 and #688 the
+-- script event applied before the split had no name either. The native module cannot tell more safely: it knows a command's kind,
+-- not where the engine keeps an event's script, id and name, and the scripts have no call into it. So each Lua state of the
+-- simulation notes it itself, in memory:
+--   - every script event it is given (handleEvent): a short hash of the script's name, the event's id and name; NEVER its
+--     parameters;
+--   - every command a script of this state sends (the wrapper of api.cmd.sendCommand, DET.installModCmds): the sending script,
+--     the first Lua function up the stack, and for a custom entity command which of the four it is;
+-- each with the simulation step (game time / 200). At a kept drift the state that runs the check writes its ring to
+-- drift_<check>_src.txt, next to the native rings (shared and reported with them), and asks the other state for its own
+-- (drift_src_ask.txt, looked for once a second: the simulation runs in two Lua states that take the batches in turn, each
+-- with half of the notes). tools/drift_diff.py prints both games' notes around the first differing step. Once a minute at most,
+-- one line of mod.log says which scripts sent custom entity commands, and how many of each kind.
+-- What it costs, and how it is bounded:
+--   - a step with no event and no script command: one test and one os.clock() in the script's update;
+--   - a note: the game time read, for a command the walk up the stack (a few microseconds); only the first 16 notes between two
+--     updates are looked up (SDUMP.src.PER), those after them are counted and nothing else ("+" in the file); the same event, or
+--     the commands of one script, in one step share one record;
+--   - memory: the last 2000 records of each state (MPFEVER_RINGSRCN, 100 to 20000), 256 script names; nothing written to the
+--     disk while the games agree.
+-- No personal data: a script is named by its place in its mod (the folder of the mod and what follows "res/", never what comes
+-- before), ids and names are cut to 40 characters of letters, digits, "_", "." and "-". It only reads: the commands and the
+-- events themselves are untouched. MPFEVER_RINGSRC=0: nothing noted, no file, no line.
+SDUMP.src = { on = os.getenv("MPFEVER_RINGSRC") ~= "0", max = math.max(100, math.min(20000, math.floor(tonumber(os.getenv("MPFEVER_RINGSRCN") or "") or 2000))),
+	PER = 16, ring = {}, at = 0, n = 0, noted = 0, over = 0, keys = {}, nKeys = 0, cust = {}, custList = {}, custN = 0, custSaid = 0,
+	CUSTOM = { makeCustomEntityCreateCmd = 1, makeCustomEntityDestroyCmd = 2, makeCustomEntityUpdateTransformationCmd = 3, makeCustomEntityUpdateStateCmd = 4 },
+	WORDS = { "create", "destroy", "move", "state" },
+	MORE = { key = "(more than 16 notes in one step: sender not looked up)", hash = "--------" } }
+
+-- an event's id or name as it is written: 40 characters at most, letters, digits, "_", "." and "-" (listed: %w follows the
+-- process locale); of something that looks like a path, its last part only
+function SDUMP.srcWord(v)
+	local s = tostring(v)
+	if #s > 200 then s = s:sub(1, 200) end
+	s = s:gsub(BS, "/"):match("([^/]*)$") or ""
+	if #s > 40 then s = s:sub(1, 40) end
+	s = s:gsub("[^A-Za-z0-9_%.%-]", "?")
+	if s == "" then s = "-" end
+	return s
+end
+
+-- A script as every game names it, whatever folder the game and the mods are in: the mod's folder (<name>_<version>, or a
+-- number) and what follows "res/"; the game's own scripts from "res/" on; anything else by its last part. Returns
+-- { key = the name, hash = 8 hex digits of it }, kept per source text (256 at most).
+function SDUMP.srcKey(source)
+	local S = SDUMP.src
+	local known = S.keys[source]
+	if known then return known end
+	local s = tostring(source)
+	if #s > 300 then s = s:sub(-300) end
+	s = s:gsub(BS, "/")
+	if s:sub(1, 1) == "@" then s = s:sub(2) end
+	local parent, rel = s:match(".*/([^/]+)/(res/.*)$")
+	local key
+	if rel then
+		key = (parent:find("_%d+$") or parent:find("^%d+$")) and (parent .. "/" .. rel) or rel
+	else
+		key = s:match("([^/]*)$") or s
+	end
+	key = key:gsub("[^A-Za-z0-9_%.%-/]", "?")
+	if #key > 72 then key = key:sub(-72) end
+	if key == "" then key = "-" end
+	local h = C.hashStr(0, key)
+	local k = { key = key, hash = string.format("%04x%04x", math.floor(h / 65536), h % 65536) }
+	if S.nKeys < 256 then S.keys[source] = k; S.nKeys = S.nKeys + 1 end
+	return k
+end
+
+function SDUMP.srcPush(r)
+	local S = SDUMP.src
+	S.at = S.at % S.max + 1
+	S.ring[S.at] = r
+	S.n = S.n + 1
+end
+
+-- a script event given to this state (from handleEvent, in a pcall)
+function SDUMP.srcEvent(src, id, name)
+	local S = SDUMP.src
+	if S.noted >= S.PER then S.over = S.over + 1; return end
+	S.noted = S.noted + 1
+	local step = math.floor(gameTime() / STEP + 0.5)
+	S.last = step
+	local key = step .. "e" .. tostring(src) .. "|" .. tostring(id) .. "|" .. tostring(name)
+	local idx = S.idx
+	if not idx then idx = {}; S.idx = idx end
+	local r = idx[key]
+	if r then r.n = r.n + 1; return end
+	r = { s = step, k = "e", h = SDUMP.srcKey(src), id = SDUMP.srcWord(id), nm = SDUMP.srcWord(name), n = 1 }
+	idx[key] = r
+	SDUMP.srcPush(r)
+end
+
+-- A command a script of this state sends: called by the wrapper of api.cmd.sendCommand through pcall, so the stack is this
+-- function (1), pcall (2), the wrapper (3), then who called it (4 and up; the first Lua function: a command sent through pcall
+-- has a C function in between). kind: 1 to 4 for a custom entity command (SDUMP.src.CUSTOM), nil for any other.
+function SDUMP.srcCmd(kind, getinfo)
+	local S = SDUMP.src
+	local who
+	if S.noted >= S.PER then
+		S.over = S.over + 1
+		who = S.MORE
+	else
+		S.noted = S.noted + 1
+		local source = "-"
+		for lv = 4, 14 do
+			local info = getinfo(lv, "S")
+			if not info then break end
+			if info.what ~= "C" then source = info.source; break end
+		end
+		who = SDUMP.srcKey(source)
+		local step = math.floor(gameTime() / STEP + 0.5)
+		S.last = step
+		local key = step .. "c" .. who.hash
+		local idx = S.idx
+		if not idx then idx = {}; S.idx = idx end
+		local r = idx[key]
+		if not r then r = { s = step, k = "c", h = who, n = 0 }; idx[key] = r; SDUMP.srcPush(r) end
+		r.n = r.n + 1
+		if kind then r[kind] = (r[kind] or 0) + 1 end
+	end
+	if kind then
+		local c = S.cust[who.key]
+		if not c then
+			if #S.custList >= 64 then who = S.MORE; c = S.cust[who.key] end
+			if not c then c = { 0, 0, 0, 0, l = { 0, 0, 0, 0 }, who = who }; S.cust[who.key] = c; S.custList[#S.custList + 1] = c end
+		end
+		c[kind] = c[kind] + 1
+		S.custN = S.custN + 1
+	end
+end
+
+-- (the first failure of a note is said once; a note never stops the event or the command it is about)
+function SDUMP.srcFail(err)
+	local S = SDUMP.src
+	if S.failed then return end
+	S.failed = true
+	log("drift diagnostic: the senders' ring failed once (" .. tostring(err):sub(1, 160) .. "); MPFEVER_RINGSRC=0 turns it off")
+end
+
+-- once a minute at most: the scripts that sent custom entity commands since the last line, to mod.log only (#692)
+function SDUMP.srcMinute(now)
+	local S = SDUMP.src
+	local secs = now - S.custAt
+	S.custAt = now
+	if S.custN == S.custSaid then return end
+	S.custSaid = S.custN
+	local parts, more = {}, 0
+	for _, c in ipairs(S.custList) do
+		local d1, d2, d3, d4 = c[1] - c.l[1], c[2] - c.l[2], c[3] - c.l[3], c[4] - c.l[4]
+		if d1 + d2 + d3 + d4 > 0 then
+			if #parts < 8 then
+				parts[#parts + 1] = c.who.key .. " create " .. d1 .. ", destroy " .. d2 .. ", move " .. d3 .. ", state " .. d4
+			else
+				more = more + 1
+			end
+			c.l[1], c.l[2], c.l[3], c.l[4] = c[1], c[2], c[3], c[4]
+		end
+	end
+	S.say = S.say or C.fileLogger("mod.log")
+	S.say(string.format("mod custom entity commands in the last %.0f s (#692, this Lua state of the simulation): ", secs) .. table.concat(parts, "; ")
+		.. (more > 0 and ("; and " .. more .. " more script(s)") or ""))
+end
+
+-- From the script's update, every step: the notes of the last step closed; then once a second the minute's line, and the other
+-- state's ask (a kept drift's check number in drift_src_ask.txt: this state adds its ring to that check's file).
+function SDUMP.srcStep()
+	local S = SDUMP.src
+	if S.noted > 0 then
+		if S.over > 0 then SDUMP.srcPush({ s = S.last or -1, k = "+", n = S.over }) end
+		S.noted, S.over, S.idx = 0, 0, nil
+	end
+	local now = os.clock()
+	if S.pollAt and now - S.pollAt < 1 then return end
+	S.pollAt = now
+	if not S.custAt then S.custAt = now end
+	if not S.since then
+		local okT, t = pcall(gameTime)
+		if okT and type(t) == "number" then S.since = math.floor(t / STEP + 0.5) end
+	end
+	if now - S.custAt >= 60 then SDUMP.srcMinute(now) end
+	local n
+	local f = C.IO and C.IO.open(C.DIR .. BS .. "drift_src_ask.txt", "rb")
+	if f then n = tonumber((f:read("*a") or ""):match("^(%d+)")); f:close() end
+	-- (this state's first look: an ask from before its load is not for it)
+	if S.asked == nil then S.asked = n or -1; return end
+	if n and n ~= S.asked then S.asked = n; SDUMP.srcWrite(n, true) end
+end
+
+-- This state's ring in drift_<check>_src.txt: written by the state that runs the check (which then asks the other one), added
+-- to by the other state (answer). A part: "# state ... from step <a> to step <b>" (what it holds whole: the steps after a, up
+-- to b), "= <hash> <script>" for each script named, "total <hash> create <n> destroy <n> move <n> state <n>" (a script's custom
+-- entity commands since this state was loaded), then the records, oldest first:
+--   <step> e <script> <id> <name> x<count>     a script event given to this state
+--   <step> c <script> x<count> [create <n>] [destroy <n>] [move <n>] [state <n>]     commands that script sent in that step
+--   <step> + x<count>     more notes of that step, counted only
+function SDUMP.srcWrite(n, answer)
+	local S = SDUMP.src
+	if not S.on then return false end
+	if not answer then S.asked = n end
+	local okT, t = pcall(gameTime)
+	local now = okT and math.floor(t / STEP + 0.5) or -1
+	local count = math.min(S.n, S.max)
+	local first = S.n > S.max and (S.at % S.max + 1) or 1
+	-- (whole from this state's first update on; once the ring has turned, after its oldest record's step)
+	local from = (S.since or now) - 1
+	if S.n > S.max then from = S.ring[first].s end
+	local out, names, seen = {}, {}, {}
+	local function name(w)
+		if not seen[w.hash .. w.key] then seen[w.hash .. w.key] = true; names[#names + 1] = "= " .. w.hash .. " " .. w.key end
+	end
+	for i = 0, count - 1 do
+		local r = S.ring[(first - 1 + i) % S.max + 1]
+		if r.k == "e" then
+			name(r.h)
+			out[#out + 1] = r.s .. " e " .. r.h.hash .. " " .. r.id .. " " .. r.nm .. " x" .. r.n
+		elseif r.k == "c" then
+			name(r.h)
+			local l = r.s .. " c " .. r.h.hash .. " x" .. r.n
+			for k = 1, 4 do if r[k] then l = l .. " " .. S.WORDS[k] .. " " .. r[k] end end
+			out[#out + 1] = l
+		else
+			out[#out + 1] = r.s .. " + x" .. r.n
+		end
+	end
+	if S.over > 0 then out[#out + 1] = (S.last or -1) .. " + x" .. S.over end
+	local totals = {}
+	for _, c in ipairs(S.custList) do
+		name(c.who)
+		totals[#totals + 1] = "total " .. c.who.hash .. " create " .. c[1] .. " destroy " .. c[2] .. " move " .. c[3] .. " state " .. c[4]
+	end
+	local file = "drift_" .. tostring(n) .. "_src.txt"
+	local f = C.IO.open(C.DIR .. BS .. file, answer and "ab" or "wb")
+	if not f then
+		log("drift diagnostic: check " .. tostring(n) .. ": " .. file .. " cannot be opened, the senders' ring of this Lua state is not written")
+		return false
+	end
+	if not answer then
+		f:write("# (0.9.14, #692) the script events this game applied and the commands its scripts sent, by simulation step (game time / 200);", NL,
+			"# one part per Lua state of the simulation (they take the batches in turn); never an event's parameters. MPFEVER_RINGSRC=0: off", NL)
+	end
+	f:write("# state " .. (answer and "B" or "A") .. " from step " .. from .. " to step " .. now .. " check " .. tostring(n) .. " records " .. count .. " of " .. S.n, NL)
+	if #names > 0 then f:write(table.concat(names, NL), NL) end
+	if #totals > 0 then f:write(table.concat(totals, NL), NL) end
+	if #out > 0 then f:write(table.concat(out, NL), NL) end
+	f:close()
+	if not answer then
+		local a = C.IO.open(C.DIR .. BS .. "drift_src_ask.txt", "wb")
+		if a then a:write(tostring(n), NL); a:close() end
+	end
+	log("drift diagnostic: check " .. tostring(n) .. ": " .. #out .. " record(s) of script events and script commands "
+		.. (answer and "added to " or "written to ") .. file .. (answer and " (the other Lua state's)" or " (the other Lua state asked for its own)"))
+	return true
 end
 
 -- (0.9.13, #150's remaining cases) WHAT AN ENTITY OF THE RINGS IS. drift_<check>_ops.txt names an entity by its number and the
@@ -3156,6 +3419,25 @@ function DET.installModCmds()
 			end
 		end
 	end
+	-- (0.9.14, #692: D8) the four custom entity commands told apart for the senders' ring (SDUMP.srcCmd): the one that makes an
+	-- entity, and all four when the guard above is off, tagged the same way (the command itself is untouched)
+	local stags = setmetatable({}, { __mode = "k" })
+	if SDUMP.src.on then
+		for name, kind in pairs(SDUMP.src.CUSTOM) do
+			if not (C.CUSTOM_ENTITY_FNS[name] and os.getenv("MPFEVER_CUSTOMGUARD") ~= "0") then
+				local okF, fn = pcall(function() return api.cmd[name] end)
+				if okF and fn ~= nil then
+					pcall(function()
+						api.cmd[name] = function(...)
+							local cmd = fn(...)
+							if cmd ~= nil then stags[cmd] = kind end
+							return cmd
+						end
+					end)
+				end
+			end
+		end
+	end
 	local seen, dropped = {}, 0
 	api.cmd.sendCommand = function(cmd, cb, ...)
 		local ct = cmd ~= nil and ctags[cmd] or nil
@@ -3169,6 +3451,12 @@ function DET.installModCmds()
 				if cb then pcall(cb, nil, false, {}) end
 				return
 			end
+		end
+		-- (0.9.14, #692: D8) which script sends it, at which step: noted for a kept drift, nothing else (see SDUMP.srcCmd; through
+		-- pcall: a failure of the note never stops the command)
+		if SDUMP.src.on then
+			local okS, errS = pcall(SDUMP.srcCmd, cmd ~= nil and (ct and SDUMP.src.CUSTOM[ct.name] or stags[cmd]) or nil, getinfo)
+			if not okS then SDUMP.srcFail(errS) end
 		end
 		local tag = cmd ~= nil and tags[cmd] or nil
 		-- (the first Lua function up the stack: MPFever applies the commands it ships through pcall, a C function)
@@ -3972,6 +4260,11 @@ local function update(userParams, state, dt)
 	if SIM.api == nil then pcall(SIM.installApi) end
 	if not C.ACTIVE then return end
 	if SDUMP.idsPending then pcall(SDUMP.idsPoll) end
+	-- (0.9.14, #692: D8) the senders' ring: the last step's notes closed, the other Lua state's ask looked for once a second
+	if SDUMP.src.on then
+		local okS, errS = pcall(SDUMP.srcStep)
+		if not okS then SDUMP.srcFail(errS) end
+	end
 	if SIM.ksoQueue then
 		local okK, errK = pcall(SIM.keepStreetFlush)
 		if not okK then log("companies: street owners: " .. tostring(errK)) end
@@ -5165,6 +5458,11 @@ end
 local function handleEvent(userParams, state, src, id, name, param)
 	if not C.ACTIVE then return end
 	SIM.evN = (SIM.evN or 0) + 1
+	-- (0.9.14, #692 #694 #688: D8) which event, of which script, at which step: noted for a kept drift (never its parameters)
+	if SDUMP.src.on then
+		local okS, errS = pcall(SDUMP.srcEvent, src, id, name)
+		if not okS then SDUMP.srcFail(errS) end
+	end
 	if id == "apply_command" and name == "onPostBuildProposal" then
 		log("engine: post build t=" .. tostring(gameTime()))
 		-- (0.8.6) the build's own ids, read as soon as the engine has applied it: with Responsive builds a player's next build
