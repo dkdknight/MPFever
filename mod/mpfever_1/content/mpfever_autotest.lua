@@ -1832,6 +1832,195 @@ H.gscon = function(from, p)
 	if not ok then say("error " .. tostring(err)); autoFinish() end
 end
 
+-- (0.9.14, #665 #674 #675) A mod's street build with new nodes (MPFEVER_SCENARIO=modstreet): MPFEVER_MODSTREET_N (2) times, two
+-- street segments from a dead end of the savegame over two new nodes, written as a mod's game script sends a build: a
+-- makeWorldBuildProposalCmd in the game's own form (streetProposal) with a "gsmod-" token, numbered as the mods number theirs,
+-- without overlap. As Parallel Tracks (#674): the nodes -1001 and -1002, the segments -1 and -2, the player's own, the player's
+-- context with the terrain aligned, playerInitiated true. MPFEVER_MODSTREET_NUM=ot, as Organic Towns (#665): the segments -1 and
+-- -2 first, the nodes -3 and -4 after, nobody's, a context with player -1, playerInitiated false. The form is first given to this
+-- game's own factory, as the mod does before it sends (refused there: the scenario's form is wrong, nothing is shipped, nothing
+-- is proven). What it must show:
+--   - as it is (MPFEVER_GSRAWFIRST not set): each game says "refused on every game: a script's build that adds nodes (2)" for
+--     each build, no street is built on any game, NO "Assertion" line (pr.second, street_util::CreateShapes) in any game's
+--     stdout.txt, the games stay in sync;
+--   - MPFEVER_GSRAWFIRST=1 (to be proven on two PCs before it is on by default): each game says "rebuilt as 'full/raw'", the
+--     street is built on every game with the same nodes and segments (the last line: "2 of 2 built"), no "Assertion" line, the
+--     games stay in sync;
+--   - MPFEVER_GSNORENUM=0 (as before; test games only: it raises the assertions on purpose and can end the game): three
+--     "pr.second" lines per build in each game's stdout.txt, "rebuilt as 'bare' after 3 refused form(s)", no street.
+-- With MPFEVER_TOGETHER=1 both games send at once, as two players' mods do (each game's log then counts both games' builds).
+H.modstreet = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST modstreet " .. t); AUTO.results[#AUTO.results + 1] = t end
+	local ok, err = pcall(function()
+		local n = tonumber(os.getenv("MPFEVER_MODSTREET_N") or "2") or 2
+		local ot = os.getenv("MPFEVER_MODSTREET_NUM") == "ot"
+		local ends, edgeOf = deadEnds()
+		if #ends == 0 then say("no dead end on this map"); return autoFinish() end
+		-- (every node's place, once: a dead end is taken only with nothing of the network where its two new nodes go)
+		local all = {}
+		for _, e in ipairs(R.allNodes()) do local q = nodePosition(e); if q then all[#all + 1] = q end end
+		local function free(q)
+			for _, o in ipairs(all) do
+				local dx, dy = o.x - q.x, o.y - q.y
+				if dx * dx + dy * dy < 30 * 30 then return false end
+			end
+			return true
+		end
+		-- (this game's mod.log from here on, for the last line)
+		local logAt = 0
+		pcall(function() local fh = io.open(C.DIR .. BS .. "mod.log", "rb"); if fh then logAt = fh:seek("end") or 0; fh:close() end end)
+		local function logCounts()
+			local txt = ""
+			pcall(function() local fh = io.open(C.DIR .. BS .. "mod.log", "rb"); if fh then fh:seek("set", logAt); txt = fh:read("*a") or ""; fh:close() end end)
+			local function count(pat) local c = 0; for _ in txt:gmatch(pat) do c = c + 1 end; return c end
+			return { refused = count("refused on every game: a script's build that adds nodes"), raw = count("rebuilt as 'full/raw'"),
+				bare = count("rebuilt as 'bare'"), lost = count("BUILD NOT REPLAYABLE") }
+		end
+		-- (the game scripts' hook of this state, when it is there: the builds go with its token and their answers come back to
+		-- the callbacks below, as a mod's; else a token of the scenario's own, without answers)
+		local h = package.loaded["mpfever_gs_hook"]
+		local withCb = type(h) == "table" and type(h.tok) == "string" and type(h.pending) == "table"
+		local answered, applied = 0, 0
+		local places = {}
+		-- (the host's dead ends from the start of the list, the client's further on: never the same place)
+		local candidate = (p.offset or 0) + (C.ROLE == "host" and 0 or 7)
+		local k = 0
+		local step
+		step = function()
+			k = k + 1
+			if k > n then
+				G.waits[#G.waits + 1] = { at = G.frames + 600, fn = function()
+					-- (a node within 2 m of each place, whatever its height: the terrain may have been aligned)
+					local now = {}
+					for _, e in ipairs(R.allNodes()) do local q = nodePosition(e); if q then now[#now + 1] = q end end
+					local function nodeAt(q)
+						for _, o in ipairs(now) do
+							local dx, dy = o.x - q.x, o.y - q.y
+							if dx * dx + dy * dy < 4 then return true end
+						end
+						return false
+					end
+					local built = 0
+					for _, pl in ipairs(places) do
+						if nodeAt(pl.a) and nodeAt(pl.b) then built = built + 1 end
+					end
+					local c = logCounts()
+					local mode, good = "MPFEVER_GSRAWFIRST not set: refused before any form is made", built == 0 and c.refused >= #places and c.bare == 0 and c.raw == 0
+					if os.getenv("MPFEVER_GSNORENUM") == "0" then
+						mode, good = "MPFEVER_GSNORENUM=0: the ten forms of before", c.bare >= #places
+					elseif os.getenv("MPFEVER_GSRAWFIRST") == "1" then
+						mode, good = "MPFEVER_GSRAWFIRST=1: the mod's own form", built == #places and c.raw >= #places and c.bare == 0
+					end
+					say(built .. " of " .. #places .. " built (both new nodes here); this game's log: " .. c.refused .. " refused before any form, " .. c.raw
+						.. " rebuilt as 'full/raw', " .. c.bare .. " as 'bare', " .. c.lost .. " not replayable"
+						.. (withCb and ("; answers " .. answered .. " of " .. #places .. " (" .. applied .. " said built)") or "")
+						.. " (" .. mode .. ": " .. ((#places > 0 and good) and "OK" or "NOT AS EXPECTED") .. "; look for \"Assertion\" in each game's stdout.txt)")
+					autoFinish()
+				end }
+				return
+			end
+			-- the next dead end with room for two new nodes, 40 m and 80 m straight on
+			local nd, info, pn, a, b = nil, nil, nil, nil, nil
+			for _ = 1, #ends do
+				candidate = candidate + 1
+				local e = ends[(candidate * 37) % #ends + 1]
+				local i2 = edgeOf[e]
+				local q, qo = nodePosition(e), i2 and nodePosition(i2.other) or nil
+				if q and qo then
+					local dx, dy = q.x - qo.x, q.y - qo.y
+					local len = math.sqrt(dx * dx + dy * dy)
+					if len >= 1 then
+						dx, dy = dx / len, dy / len
+						local qa = { x = q.x + dx * 40, y = q.y + dy * 40 }
+						qa.z = groundZ(qa.x, qa.y, q.z)
+						local qb = { x = qa.x + dx * 40, y = qa.y + dy * 40 }
+						qb.z = groundZ(qb.x, qb.y, qa.z)
+						if free(qa) and free(qb) then nd, info, pn, a, b = e, i2, q, qa, qb; break end
+					end
+				end
+			end
+			if not nd then say("build " .. k .. ": no dead end with room for two new nodes"); return step() end
+			all[#all + 1] = a
+			all[#all + 1] = b
+			local idS1, idS2, idA, idB = -1, -2, -1001, -1002
+			if ot then idA, idB = -3, -4 end
+			local function node(id, at)
+				local ne = api.type.NodeAndEntity.new()
+				ne.entity = id
+				local bn = ne.comp
+				bn.position = vec(at)
+				ne.comp = bn
+				return ne
+			end
+			local function seg(id, n0, n1, q0, q1)
+				local e = api.type.SegmentAndEntity.new()
+				e.entity = id
+				e.type = 0
+				local c = e.comp
+				c.node0 = n0
+				c.node1 = n1
+				local t = { x = q1.x - q0.x, y = q1.y - q0.y, z = q1.z - q0.z }
+				c.tangent0 = vec(t)
+				c.tangent1 = vec(t)
+				c.type = 0
+				c.typeIndex = -1
+				c.roadTemplate = info.c.roadTemplate
+				c.roadStyle = info.c.roadStyle
+				c.roadType = info.c.roadType
+				e.comp = c
+				e.streetEdge = api.type.BaseEdgeStreet.new()
+				if not ot then
+					local po = C.newOf("PlayerOwned")
+					po.player = api.engine.util.getPlayer()
+					e.playerOwned = po
+				end
+				return e
+			end
+			local sp = api.type.SimpleProposal.new()
+			local ssp = sp.streetProposal
+			ssp.nodesToAdd = { node(idA, a), node(idB, b) }
+			ssp.edgesToAdd = { seg(idS1, nd, idA, pn, a), seg(idS2, idA, idB, a, b) }
+			sp.streetProposal = ssp
+			local ctx = nil
+			if ot then
+				ctx = api.type.Context.new()
+				ctx.player = -1
+			else
+				ctx = playerContext()
+				ctx.checkTerrainAlignment = true
+			end
+			-- (the mod's own factory call, on its own game, with its own numbers)
+			local okF, made = pcall(function() return api.cmd.makeWorldBuildProposalCmd(sp, ctx, false, not ot) end)
+			if not okF or not made then
+				say("build " .. k .. " from dead end " .. nd .. ": this game's factory refuses the scenario's own form (" .. shortErr(made) .. "): not shipped, nothing proven")
+				G.waits[#G.waits + 1] = { at = G.frames + 30, fn = step }
+				return
+			end
+			local margs = { n = 4, [1] = C.marshal(sp), [2] = C.marshal(ctx), [3] = false, [4] = not ot }
+			pcall(R.translateOut, "makeWorldBuildProposalCmd", margs, G.rev or {})
+			local tok, id = "gsmod-auto-" .. C.ROLE, 7100 + k
+			if withCb then
+				tok = h.tok
+				h.seq = (h.seq or 0) + 1
+				id = h.seq
+				h.pending[id] = { cb = function(_, success) answered = answered + 1; if success then applied = applied + 1 end end, at = os.clock(), name = "makeWorldBuildProposalCmd" }
+			end
+			places[#places + 1] = { a = a, b = b }
+			AUTO.points[#AUTO.points + 1] = a
+			C.appendFile(C.DIR .. BS .. "ui.log", C.line("act_req", { tok = tok, id = id, fn = "makeWorldBuildProposalCmd", args = margs }))
+			say("build " .. k .. " of " .. n .. " written as a game script's: 2 segments (" .. idS1 .. ", " .. idS2 .. ") and 2 new nodes (" .. idA .. ", " .. idB
+				.. ") from dead end " .. nd .. string.format(" to %.0f,%.0f", b.x, b.y) .. (withCb and ", its answer waited for" or ""))
+			G.waits[#G.waits + 1] = { at = G.frames + 180, fn = step }
+		end
+		step()
+	end)
+	if not ok then say("error " .. tostring(err)); autoFinish() end
+end
+
 -- Build and demolish scenario (MPFEVER_SCENARIO=dozenew): this game lays a road and demolishes its new segments a second after
 -- the engine's answer, three times, each sent like a tool's build (with MPFEVER_BUILDLEAD=1 once it leads, with the street tool
 -- in hand). The game gives money back for something just built; the costs of both are logged on every game ("build stats"),

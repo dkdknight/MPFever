@@ -1477,6 +1477,39 @@ local function missingEntities(fn, margs)
 	return missing
 end
 
+-- (0.9.14, #665 #674 #675 #689) A build a mod's script sends itself (api.cmd.sendCommand in a game script or in a mod's interface
+-- code: Organic Towns' town streets, Parallel Tracks, Better Road Tools, Auto Signals, Dévers, Railway Underpass) that adds nodes
+-- was rebuilt with its new nodes numbered again from -1 and its new segments from -1 (C.renumberStreet) and without the
+-- configurations of its new nodes. The game's factory asserted on each of the forms 'full', 'minimal' and 'minimalNoOwner'
+-- (street_util::CreateShapes, "pr.second"), the 'bare' form passed the factory, the engine refused it ("Construction not
+-- possible") and the mod was told its build was made. In the stored reports more than a thousand such builds went that way and
+-- none was built; on the game's build 40464 the first of these assertions in a game process ended the game four times out of ten
+-- (#651 #665 #674 #675: one "pr.second" line, then nothing, exit code 0xCFFFFFFF). Such a build is no longer tried in a renumbered
+-- form nor in the 'bare' one: it is refused before the factory is called, the same way on every game, and the mod's callback gets
+-- the failure. MPFEVER_GSRAWFIRST=1 (off: not proven in the game yet, autotest "modstreet"): the mod's own form is tried instead,
+-- as the mod numbered it and with all its node configurations ('full/raw', the form its own game's factory accepted; the two
+-- builds of the reports that got as far as that form passed, and the one with a known verdict was built, #565); refused, the
+-- build is not replayable, on every game alike. Not concerned: a build that adds no node (about 3100 in the reports, all rebuilt
+-- as 'full' at once), a window's build (C.winOf), a computer company's builds (tok "ai": left on the forms of before).
+-- MPFEVER_GSNORENUM=0: the ten forms of before, in their order.
+-- Returns the number of nodes the build adds, or nil (not concerned)
+C.gsNodeBuild = function(a)
+	if type(a) ~= "table" or a.fn ~= "makeWorldBuildProposalCmd" or a.tok == "ai" then return nil end
+	if os.getenv("MPFEVER_GSNORENUM") == "0" then return nil end
+	local m = type(a.args) == "table" and a.args[1] or nil
+	local st = type(m) == "table" and (m.streetProposal or m.proposal) or nil
+	local nodes = type(st) == "table" and (st.nodesToAdd or st.addedNodes) or nil
+	if type(nodes) ~= "table" then return nil end
+	-- (counted as C.rebuildProposal reads them: a list)
+	local n = #nodes
+	return n > 0 and n or nil
+end
+-- the forms tried for such a build: none, or the mod's own alone (MPFEVER_GSRAWFIRST=1)
+C.gsNodeTries = function()
+	if os.getenv("MPFEVER_GSRAWFIRST") == "1" then return { { v = "full", raw = true } } end
+	return {}
+end
+
 -- Ways to rebuild a captured build, tried in this order; a factory failure has no side effect, so the same sequence
 -- gives the same outcome on every machine. ie/pi: the ignoreErrors and playerInitiated flags given to the factory
 -- (the game's own scripts pass true/false; the native tools true... as captured).
@@ -2046,7 +2079,17 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	local isBuild = a.fn == "makeWorldBuildProposalCmd"
 	-- (0.9.4) a railroad crossing's or a signal's window build: made again here from what it was made of (C.winCommand)
 	local winBuild = isBuild and C.winOf(a) ~= nil
-	local cmd, label, errs, cargs = buildCommand(a.fn, C.ser(a.args or {}), winBuild and { { win = a } } or (isBuild and BUILD_TRIES or { { v = "full" } }))
+	-- (0.9.14, #665 #674 #675) a script's build that adds nodes: no renumbered form and no 'bare' form any more, see C.gsNodeBuild.
+	-- Refused here, before the factory is called, as any build refused on every game (its replay count is given back by the
+	-- callers); with MPFEVER_GSRAWFIRST=1, the mod's own form alone
+	local gsNodes = (isBuild and not winBuild) and C.gsNodeBuild(a) or nil
+	local gsTries = gsNodes and C.gsNodeTries() or nil
+	if gsTries and #gsTries == 0 then
+		result.err = "a script's build that adds nodes (" .. gsNodes .. ") is not rebuilt in a session yet: its renumbered forms can stop the game"
+		log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " refused on every game: " .. result.err)
+		return result
+	end
+	local cmd, label, errs, cargs = buildCommand(a.fn, C.ser(a.args or {}), gsTries or (winBuild and { { win = a } } or (isBuild and BUILD_TRIES or { { v = "full" } })))
 	local rcfgs = C.rebuiltCfgs
 	if not cmd then
 		result.err = table.concat(errs, " | ")
@@ -8039,6 +8082,123 @@ local function replayFailed(a, why)
 end
 G.replayFailedFn = replayFailed
 
+-- (0.9.14, #694: Anwender's game, 2026-12-28 22:34:56) Lang's new street (3 new nodes, 2 segments, no existing node joined) was
+-- refused here with "Kollision": its place was taken by two nodes and two segments of a town street (130145, 130147, 130156,
+-- 130157) that Lang's game did not have (a town made with the sandbox's town tool, which no game relays). The seven script forms
+-- were tried all the same: six refused with the same collision, and the renumbered one ('minimal/terrain') made the game's factory
+-- assert ("factory Unknown exception": street_util::CreateShapes, the assertion that ended six games since 0.9.13), then "every
+-- form refused". A street or track build refused with a collision that names nodes or segments of this game that are no part of
+-- the build cannot be built here by any form: its place is taken, the games differ already. It ends at that first refusal as
+-- "every form refused" does (replayFailed: the resynchronisation; a copy shipped at the click still waits for its builder's
+-- verdict), and no other form is tried.
+-- Told by what the colliding entities are on this game, never by the message (the game's language: "Kollision", "Collision",
+-- "Kolize"). Part of the build, never counted: what it removes, the existing nodes its new segments end at or whose
+-- configuration it changes, and their neighbours (the segments at such a node and their other ends). Left as before: a collision
+-- with town buildings, trees, vehicles or constructions (a form with the clean-up, or the two steps, can still build those: in
+-- the stored reports 13 replays refused by every script form were built that way, none of them with a street in the way), and
+-- every build that adds or removes a construction (the engine reports a construction against its own street connection, see
+-- replayTwoStep), but for the town buildings the engine moves itself (townAuto). MPFEVER_COLLSTOP=0: as before.
+-- G.collForeign: the nodes and segments in the way that are no part of the build m (this game's ids), as texts; nil: not such a build
+G.collForeign = function(res, m, townAuto)
+	local st = type(m) == "table" and (m.proposal or m.streetProposal) or nil
+	if type(st) ~= "table" then return nil end
+	if not townAuto and (#(m.toAdd or m.constructionsToAdd or {}) > 0 or #(m.toRemove or m.constructionsToRemove or {}) > 0) then return nil end
+	local CT = api.type.ComponentType
+	local function comp(e, name)
+		local okC, c = pcall(function() return api.engine.getComponent(e, CT[name]) end)
+		return okC and c or nil
+	end
+	local ownEdge, ownNode, any = {}, {}, false
+	local function ent(x)
+		if type(x) == "table" then x = x.entity end
+		return (type(x) == "number" and x >= 0) and x or nil
+	end
+	local function node(x)
+		local e = ent(x)
+		if e then ownNode[e] = true; any = true end
+	end
+	for _, x in ipairs(st.removedSegments or st.edgesToRemove or {}) do
+		local e = ent(x)
+		if e then
+			ownEdge[e] = true; any = true
+			local be = comp(e, "BASE_EDGE")
+			if be then node(be.node0); node(be.node1) end
+			if type(x) == "table" and type(x.comp) == "table" then node(x.comp.node0); node(x.comp.node1) end
+		end
+	end
+	for _, x in ipairs(st.removedNodes or st.nodesToRemove or {}) do node(x) end
+	for _, x in ipairs(st.addedSegments or st.edgesToAdd or {}) do
+		if type(x) == "table" and type(x.comp) == "table" then node(x.comp.node0); node(x.comp.node1) end
+	end
+	for _, x in ipairs(st.nodeConfigsToAdd or {}) do node(x) end
+	for _, x in ipairs(st.nodeConfigsToRemove or {}) do node(x) end
+	-- a neighbour of the build: a segment at one of its nodes, or a node at the other end of such a segment (the street system's
+	-- map read once, and only for a build that touches something here; not readable: taken for a neighbour, as before)
+	local segmap = nil
+	local function near(e, be)
+		if not any then return false end
+		if be then return ownNode[be.node0] == true or ownNode[be.node1] == true end
+		if segmap == nil then
+			local okM, mp = pcall(function() return api.engine.system.streetSystem.getNode2SegmentMap() end)
+			segmap = (okM and mp) or false
+		end
+		if not segmap then return true end
+		local segs, n = nil, 0
+		if not pcall(function() segs = segmap[e]; n = segs and #segs or 0 end) then return true end
+		for i = 1, n do
+			local s = segs[i]
+			if ownEdge[s] then return true end
+			local b2 = comp(s, "BASE_EDGE")
+			if b2 and (ownNode[b2.node0] or ownNode[b2.node1]) then return true end
+		end
+		return false
+	end
+	local list = res.resultProposalData.collisionInfo.collisionEntities
+	local out, seen, count = {}, {}, 0
+	pcall(function() count = #list end)
+	for i = 1, count do
+		local e = nil
+		pcall(function() local x = list[i]; if type(x) == "number" then e = x else e = x.entity end end)
+		if type(e) == "number" and e >= 0 and not seen[e] then
+			seen[e] = true
+			local okE, there = pcall(function() return api.engine.entityExists(e) end)
+			if okE and there then
+				local be = comp(e, "BASE_EDGE")
+				if be then
+					if not ownEdge[e] and not near(e, be) then out[#out + 1] = "segment " .. e end
+				elseif comp(e, "BASE_NODE") then
+					if not ownNode[e] and not near(e, nil) then out[#out + 1] = "node " .. e end
+				end
+			end
+		end
+	end
+	return out
+end
+-- G.collStop: true when the refused replay a ends here (said in mod.log, the resynchronisation asked); where: the form refused
+G.collStop = function(a, res, where)
+	if os.getenv("MPFEVER_COLLSTOP") == "0" or type(a) ~= "table" then return false end
+	-- (first what costs nothing: no colliding entity at all, or a build with a construction: nothing to judge, nothing copied)
+	local okN, hits = pcall(function() return #res.resultProposalData.collisionInfo.collisionEntities end)
+	if not okN or type(hits) ~= "number" or hits == 0 then return false end
+	local m0 = type(a.args) == "table" and a.args[1] or nil
+	if type(m0) ~= "table" then return false end
+	if a.townAuto ~= true and (#(m0.toAdd or m0.constructionsToAdd or {}) > 0 or #(m0.toRemove or m0.constructionsToRemove or {}) > 0) then return false end
+	-- (the build as it was shipped, with this game's ids: a form's rebuild may have changed the copy it was given; a reference
+	-- not found here: not judged, as before)
+	local okT, m = pcall(function()
+		local fresh = C.copy(a.args)
+		if #R.translateIn(fresh, G.bind) > 0 then return nil end
+		return fresh[1]
+	end)
+	if not okT or type(m) ~= "table" then return false end
+	local okF, list = pcall(G.collForeign, res, m, a.townAuto == true)
+	if not okF or type(list) ~= "table" or #list == 0 then return false end
+	log("NATIVE REPLAY " .. tostring(a.uid) .. " " .. tostring(where) .. ": the collision names " .. #list .. " node(s) or segment(s) of this game that are no part of the build ("
+		.. table.concat(list, ", "):sub(1, 300) .. "): its place is taken here, no other form is tried (desync)")
+	G.replayFailedFn(a, "collision with streets or tracks that are no part of the build")
+	return true
+end
+
 -- the verdict of a replayed action for the host: a refusal is counted; an action skipped because something it refers to
 -- is missing here means the games already differ, so the host's game is reloaded at once (issue #12: the next action
 -- of the same player crashed the game before the next state check)
@@ -8918,6 +9078,8 @@ local function replayNativeStreet(a)
 			pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end)
 			log("NATIVE REPLAY " .. tostring(a.uid) .. " native street: refused " .. why .. ((a.plainStreet or eoUsed) and "" or " (desync)"))
 			logRefusal(a, res)
+			-- (0.9.14, #694) streets or tracks of this game in the way that are no part of the build: no other form, see G.collStop
+			if G.collStop(a, res, "native street") then return end
 			-- (refused, it changed nothing: the way of before)
 			if eoUsed then return G.eoAsBefore(a, "native street with its edge objects refused " .. why) end
 			failed("native street refused " .. why)
@@ -10059,6 +10221,9 @@ local function replayNative(a, formIndex)
 			local why = ""
 			pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end)
 			log("NATIVE REPLAY " .. tostring(a.uid) .. " form " .. label .. ": refused " .. why)
+			-- (0.9.14, #694) streets or tracks of this game in the way that are no part of the build: the next forms would be
+			-- refused alike, and the renumbered one made the factory assert: none is tried, see G.collStop
+			if G.collStop(a, res, "form " .. label) then return end
 			pcall(G.gateLate, "a refused form, the next one tried")
 			G.waits[#G.waits + 1] = { at = G.frames + 1, fn = function() replayNative(a, formIndex + 1) end }
 		end
@@ -15429,7 +15594,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
-	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modwait newroad " ..
+	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modstreet modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
 	"replayfile restale rmorder roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainsoak test_save tlphase townburst townburst_done towncross " ..

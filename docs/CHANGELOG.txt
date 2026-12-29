@@ -10,6 +10,24 @@ MPFever - Changelog
     downloaded file carry the project's name. A project may have its own GitHub key (github_token_mpzoo.txt), else the
     service's key is used. A report naming a project the service does not know is refused instead of landing in MPFever's
     issues. GET /api/health lists the projects ("reports"). MPFEVER_REPORTPROJECTS=0: MPFever alone, as before.
+  - FIX (#665 #674 #675 #689, game stops "street_util::CreateShapes"): a build a mod's script sends itself with new nodes
+    (Organic Towns' town streets, Parallel Tracks, Better Road Tools, Auto Signals, Dévers, Railway Underpass) was rebuilt
+    by every game with its nodes and segments numbered again. The game's factory raised an internal error on each of the
+    first three forms ("pr.second"), the fourth form was refused by the engine, and the mod was told its build was made:
+    none of the more than a thousand such builds of the reports was built, and the first of these errors in a game ended
+    the game four times out of ten (exit code 0xCFFFFFFF, six stops since 0.9.13). Such a build is no longer tried in a
+    renumbered or bare form: it is refused before the factory is called, the same way on every game, and the mod is told so.
+    The mods' builds that add nodes are still not built in a session; MPFEVER_GSRAWFIRST=1 (off: not proven in the game
+    yet) tries the mod's own form, with its own numbers, instead. The builds without new nodes, the windows' builds and the
+    computer companies' builds are not concerned. MPFEVER_GSNORENUM=0: the ten forms of before.
+  - FIX (#694): a street or track of another player refused here with a collision that names nodes or segments of this game
+    that are no part of the build (the place is taken on this game: the games differ already) ended only after every
+    other form was tried, one of which raised the same internal error of the game. The replay now ends at that first
+    refusal and the games are resynchronised, as after "every form refused". Told by what the colliding entities are, not
+    by the message (the game's language). Collisions with town buildings, trees, vehicles or constructions, and the builds
+    that add or remove a construction, are left as before. MPFEVER_COLLSTOP=0: as before.
+  - AUTOTEST: scenario "modstreet" (two street segments over two new nodes from a dead end, sent as a mod's game script
+    sends a build, with Parallel Tracks' numbers or Organic Towns'; with MPFEVER_GSRAWFIRST=1 it must be built on every game).
 
 0.9.13 - 2026-12-24
 
