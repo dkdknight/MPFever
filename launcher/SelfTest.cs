@@ -98,6 +98,7 @@ namespace MPFever
             ok &= RunNativeFx0816();
             ok &= RunServer076();
             ok &= RunReport077();
+            ok &= RunReportNoCurrent0914();
             ok &= RunReport079();
             ok &= RunModIdTop0712();
             ok &= RunDeadDirect0713();
@@ -1165,6 +1166,63 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
         /// <summary>(0.7.7) A player's report says who plays and whether the game runs (from the host's messages: it read
         /// "Players: -; game running: no" in a running game), and the build of a game MPFever does not know (issue #135: a GOG copy,
         /// build 40393, read "unknown build").</summary>
+        /// <summary>(0.9.14, #696 #697: D9) A report made with no game of this MPFever (a dedicated server stopped and started
+        /// again) takes the latest session folders of the sessions folder, and an earlier session gives the players' drift files
+        /// it received.</summary>
+        static bool RunReportNoCurrent0914()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.14 D9: " + what); ok &= c; }
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-selftest-d9-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                string Mk(string name, bool log, int minutesAgo)
+                {
+                    var d = Path.Combine(root, name);
+                    Directory.CreateDirectory(d);
+                    if (log) { var f = Path.Combine(d, "mod.log"); File.WriteAllText(f, "x"); File.SetLastWriteTime(f, DateTime.Now.AddMinutes(-minutesAgo)); }
+                    return d;
+                }
+                // (#696: the server's session, a player's game on the same PC, the new process's own folder with no game yet)
+                var server = Mk("MPFeverServer-221710-3762f0", true, 5);
+                var julian = Mk("Julian-221731-3147ee", true, 4);
+                var third = Mk("Third-200000-cccccc", true, 50);
+                Mk("Old-101010-aaaaaa", true, 60 * 30);
+                var menu = Mk("MPFeverServer-230627-bbbbbb", false, 0);
+                var none = Reporter.EarlierSessions(new string[0], root);
+                C(none.Count == 2 && none[0] == julian && none[1] == server, "no current session: the latest two sessions that ran, newest first (" + string.Join(", ", none.Select(Path.GetFileName)) + ")");
+                C(!none.Contains(menu), "  a folder with no mod.log (no game ran in it) is not one");
+                var withCur = Reporter.EarlierSessions(new[] { julian }, root);
+                C(withCur.Contains(server) && !withCur.Contains(julian) && withCur.Count == 2, "a current session: the folders next to it, as before (" + string.Join(", ", withCur.Select(Path.GetFileName)) + ")");
+                C(Reporter.EarlierSessions(new string[0], null).Count == 0 && Reporter.EarlierSessions(new string[0], Path.Combine(root, "missing")).Count == 0, "  no sessions folder: nothing");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTNOCURRENT", "0");
+                C(Reporter.EarlierSessions(new string[0], root).Count == 0, "  MPFEVER_REPORTNOCURRENT=0: nothing, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTNOCURRENT", null);
+                // the players' drift files that session received
+                var c219 = Path.Combine(server, "players_drift", "patri", "c219");
+                Directory.CreateDirectory(c219);
+                File.WriteAllText(Path.Combine(c219, "vdump_drift_c219.txt"), "t = 19830800 check 219 vehicles 204\n");
+                File.WriteAllText(Path.Combine(c219, "mod_tail.log"), "x");
+                File.WriteAllText(Path.Combine(c219, "delta_base.sav"), "a savegame");
+                File.WriteAllText(Path.Combine(c219, "tool.exe"), "x");
+                var pd = Reporter.EarlierPlayersDrift(server).Select(x => x.Value).OrderBy(x => x).ToList();
+                C(string.Join(",", pd) == "players_drift/patri/c219/mod_tail.log,players_drift/patri/c219/vdump_drift_c219.txt", "an earlier session gives the players' drift files it received, those kinds only (" + string.Join(",", pd) + ")");
+                C(Reporter.EarlierPlayersDrift(julian).Count == 0, "  none received: none");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTEARLIERDRIFT", "0");
+                C(Reporter.EarlierPlayersDrift(server).Count == 0, "  MPFEVER_REPORTEARLIERDRIFT=0: not taken, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTEARLIERDRIFT", null);
+                C(!none.Contains(third), "  three sessions that ran in the last hours: the two latest only");
+            }
+            catch (Exception e) { C(false, "exception: " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTNOCURRENT", null);
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTEARLIERDRIFT", null);
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
+        }
+
         static bool RunReport077()
         {
             bool ok = true;

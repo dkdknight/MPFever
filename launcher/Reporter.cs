@@ -499,6 +499,18 @@ namespace MPFever
         /// as before; MPFEVER_REPORTEARLIER=&lt;hours&gt; (8 by default).</summary>
         public static List<string> EarlierSessions(IEnumerable<string> current)
         {
+            string root = null;
+            try { root = GameLink.SessionRoot(); } catch { }
+            return EarlierSessions(current, root);
+        }
+
+        /// <summary>(0.9.14, #696: D9) The same, and with no current session at all the latest ones of the sessions folder `root`
+        /// (those that ran: with a mod.log). A dedicated server's report held no session folder and none of the players' drift
+        /// files: the server had been stopped ("stop": MPFever starts again as a new process, with no game), the report was made
+        /// 5 s later from that new process, and with no current folder nothing was looked for next to it. Its session folder, where
+        /// the players' files of four kept drifts were, was in no report. MPFEVER_REPORTNOCURRENT=0: nothing then, as before.</summary>
+        public static List<string> EarlierSessions(IEnumerable<string> current, string root)
+        {
             var res = new List<string>();
             var sw = Environment.GetEnvironmentVariable("MPFEVER_REPORTEARLIER");
             if (sw == "0") return res;
@@ -508,10 +520,15 @@ namespace MPFever
             {
                 var cur = new HashSet<string>(current.Select(d => Path.GetFullPath(d).TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
                 var since = DateTime.Now.AddHours(-hours);
-                foreach (var parent in cur.Select(Path.GetDirectoryName).Where(p => p != null && Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+                var parents = cur.Select(Path.GetDirectoryName).Where(p => p != null && Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                // ((0.9.14, #696: D9) no current session: the sessions folder itself, the sessions that ran only)
+                bool none = cur.Count == 0 && root != null && Directory.Exists(root) && Environment.GetEnvironmentVariable("MPFEVER_REPORTNOCURRENT") != "0";
+                if (none) parents.Add(root);
+                foreach (var parent in parents)
                 {
                     var found = Directory.GetDirectories(parent)
                         .Where(d => !cur.Contains(Path.GetFullPath(d).TrimEnd('\\', '/')))
+                        .Where(d => !none || File.Exists(Path.Combine(d, "mod.log")))
                         .Select(d => new { d, t = LastActivity(d) })
                         .Where(x => x.t >= since)
                         .OrderByDescending(x => x.t)
@@ -522,6 +539,29 @@ namespace MPFever
             }
             catch { }
             return res.Take(2).ToList();
+        }
+
+        /// <summary>(0.9.14, #696 #697: D9) The other players' drift files an earlier session received (players_drift\&lt;name&gt;\
+        /// c&lt;check&gt;\, see DriftShare.cs), as (path, name under the session's folder). An earlier session gave its top folder's
+        /// files only: in #697 the server's folder came as session-earlier/ without the files patri's and Julian's games had sent
+        /// it, and patri's vehicles of the check that differed were in no report. Only the kinds of files a drift share stores
+        /// (text, cleaned when they were sent and again here). MPFEVER_REPORTEARLIERDRIFT=0: not taken, as before.</summary>
+        internal static List<KeyValuePair<string, string>> EarlierPlayersDrift(string dir)
+        {
+            var res = new List<KeyValuePair<string, string>>();
+            if (Environment.GetEnvironmentVariable("MPFEVER_REPORTEARLIERDRIFT") == "0") return res;
+            try
+            {
+                var root = Path.Combine(dir, "players_drift");
+                if (!Directory.Exists(root)) return res;
+                foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    if (!MainForm.DriftShareName(Path.GetFileName(f))) continue;
+                    res.Add(new KeyValuePair<string, string>(f, "players_drift/" + f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/')));
+                }
+            }
+            catch { }
+            return res;
         }
 
         /// <summary>When a session folder was last written to: its mod.log, else the folder itself.</summary>
@@ -568,9 +608,16 @@ namespace MPFever
                 foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
                     Add(f, "session/" + Path.GetFileName(dir) + "/" + f.Substring(dir.Length).TrimStart('\\', '/'));
             // (0.8.6) the evening's earlier sessions too, their logs and drift files only (see EarlierSessions)
+            int earlierTaken = 0;
             foreach (var dir in EarlierSessions(current))
+            {
+                earlierTaken++;
                 foreach (var f in Directory.GetFiles(dir, "*", SearchOption.TopDirectoryOnly).Where(EarlierFile))
                     Add(f, "session-earlier/" + Path.GetFileName(dir) + "/" + Path.GetFileName(f));
+                // (0.9.14, #696 #697: D9) and the other players' drift files that session received
+                foreach (var pd in EarlierPlayersDrift(dir))
+                    Add(pd.Key, "session-earlier/" + Path.GetFileName(dir) + "/" + pd.Value);
+            }
             try
             {
                 foreach (var f in Directory.GetFiles(LogsDir, "launcher-*.log").OrderByDescending(File.GetLastWriteTimeUtc).Take(3))
@@ -637,6 +684,9 @@ namespace MPFever
                 using (var w = new StreamWriter(info.Open(), new UTF8Encoding(false)))
                 {
                     w.WriteLine(Redact.Text(summary));
+                    // (0.9.14, #696: D9) a report made with no game of this MPFever (a dedicated server stopped and started again)
+                    if (current.Count == 0 && earlierTaken > 0)
+                        w.WriteLine("No session folder of this MPFever (no game running: a server stopped and started again?): the latest session folders of this PC are in session-earlier/, with the players' drift files they received.");
                     w.WriteLine();
                     w.WriteLine("Personal data removed from the text files: Windows account and PC names in paths, Steam account numbers, public IP addresses, e-mail addresses.");
                     if (left.Count > 0) { w.WriteLine(); w.WriteLine("Left out (too large, unreadable or private):"); foreach (var l in left) w.WriteLine("  " + l); }
