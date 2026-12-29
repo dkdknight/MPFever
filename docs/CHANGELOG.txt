@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-0.9.14 - (in progress)
+0.9.14 - 2026-12-29
 
   - REPORT SERVICE (the server list's PC, not in MPFever's zip): the service that takes MPFever's problem reports now takes
     those of other projects too, first MPZoo. A report names its project in its JSON ("project":"mpzoo"; none: MPFever, so
