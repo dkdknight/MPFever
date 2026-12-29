@@ -553,8 +553,8 @@ namespace MPFever
             return ok;
         }
 
-        /// <summary>(0.9.14, #665 #674 #675 #692) The lobby warns about the mods whose builds do not go through in a session and have
-        /// stopped the game: Parallel Tracks, Better Road Tools, Organic Towns (Mods.Judge).</summary>
+        /// <summary>(0.9.14, #665 #674 #675 #692) The lobby warns about the mods whose builds go through in a session since 0.9.14
+        /// only and stopped the game before: Parallel Tracks, Better Road Tools, Organic Towns (Mods.Judge).</summary>
         static bool RunModWarn0914()
         {
             bool ok = true;

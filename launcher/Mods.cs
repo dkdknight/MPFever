@@ -77,9 +77,9 @@ namespace MPFever
             // Road Tools' track tools (#675), Organic Towns' town streets (#665), whose sessions also resynchronise often (#692:
             // 12 times in 2 h). Said in the lobby until this is fixed. These verdicts win over the lists below, where Parallel
             // Tracks ("script read") and Organic Towns ("made compatible in 0.7.0") stay as what their scripts' reading gave
-            ["parallel_tracks_1"] = () => new Verdict { Level = "caution", Note = T("Risqué : ses constructions ne passent pas en session et peuvent arrêter le jeu (#674, #675).", "Risky: its builds do not go through in a session and can stop the game (#674, #675).") },
-            ["mt_road_builder"] = () => new Verdict { Level = "caution", Note = T("Risqué : ses constructions ne passent pas en session et peuvent arrêter le jeu (#674, #675).", "Risky: its builds do not go through in a session and can stop the game (#674, #675).") },
-            ["square_organic_towns"] = () => new Verdict { Level = "caution", Note = T("Risqué : provoque des resynchronisations fréquentes en session ; ses rues de ville n'y sont pas construites et peuvent arrêter le jeu (#665, #692).", "Risky: causes frequent resynchronisations in a session; its town streets are not built there and can stop the game (#665, #692).") },
+            ["parallel_tracks_1"] = () => new Verdict { Level = "caution", Note = T("Risqué : ses constructions ne passent en session que depuis la 0.9.14, et c'est encore récent (#674, #675).", "Risky: its builds go through in a session only since 0.9.14, and that is still new (#674, #675).") },
+            ["mt_road_builder"] = () => new Verdict { Level = "caution", Note = T("Risqué : ses constructions ne passent en session que depuis la 0.9.14, et c'est encore récent (#674, #675).", "Risky: its builds go through in a session only since 0.9.14, and that is still new (#674, #675).") },
+            ["square_organic_towns"] = () => new Verdict { Level = "caution", Note = T("Risqué : provoque des resynchronisations fréquentes en session ; ses rues de ville n'y sont construites que depuis la 0.9.14, et c'est encore récent (#665, #692).", "Risky: causes frequent resynchronisations in a session; its town streets are built there only since 0.9.14, and that is still new (#665, #692).") },
         };
 
         // (0.7.0) the 83 most downloaded script mods of mod.io, read one by one (docs/MODS.md): those that work as they are, and

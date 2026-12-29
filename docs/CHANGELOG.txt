@@ -167,9 +167,9 @@ MPFever - Changelog
     one game's files against themselves are refused. Every "alike" the tool answered on a 0.9.13 session folder is to be
     run again.
   - MODS (#665, #674, #675, #692): the lobby's mods check warns about Parallel Tracks, Better Road Tools and Organic Towns:
-    the streets and tracks they build by script do not go through in a session and have stopped the game; sessions with
-    Organic Towns also resynchronise often. Shown as "risky" with a note, in every language; nothing is turned off. See
-    docs/MODS.md. Until the builds themselves are fixed.
+    the streets and tracks they build by script did not go through in a session until 0.9.13 and have stopped the game, they
+    do since this version only (see above); sessions with Organic Towns also resynchronise often. Shown as "risky" with a
+    note, in every language; nothing is turned off. See docs/MODS.md. Until these mods have been seen in long sessions.
   - FIX (found on #661): a track a mod's script builds without a signal, rebuilt in the first replay form ("full"), lost its
     distance from its axis (5 became 0) on every game that rebuilt it; that form only kept it for a build with a script's
     signals or stops (0.7.7). Kept in every build now, as the other forms do. MPFEVER_GSDIST=0: as before.

@@ -1,4 +1,4 @@
-"""Offline test (0.9.14): the lobby warns about the mods whose builds do not go through in a session and have stopped the game
+"""Offline test (0.9.14): the lobby warns about the mods whose builds go through in a session since 0.9.14 only and stopped the game before
 (launcher/Mods.cs Known, launcher/lang.json, docs/MODS.md).
 
 The stored reports of 0.9.13 (#665, #674, #675, #692): a street or track a mod's script builds with new junctions is refused in a
@@ -6,7 +6,9 @@ session (754 of the 755 seen), and on the game's build 40464 the first such buil
 (street_util::CreateShapes): Parallel Tracks (parallel_tracks_1, #674), Better Road Tools' track tools (mt_road_builder, #675),
 Organic Towns' town streets (square_organic_towns, #665). Sessions with Organic Towns also resynchronise often (#692: 12 times in
 2 h). The lobby said "script read: nothing that desynchronises" for Parallel Tracks, "made compatible" for Organic Towns, and
-judged Better Road Tools by its files. It now shows the three as "caution" with a note that says so, until this is fixed.
+judged Better Road Tools by its files. These builds are made in the mod's own form since 0.9.14 (test_gsnorenum0914.py, autotest
+"modstreet"), not yet seen with the mods themselves in a long session: the lobby shows the three as "caution" with a note that
+says so.
 Nothing else changes: a "caution" verdict is a line in the lobby and in the log, it turns nothing off.
 
 Run: python tests/test_modwarn0914.py
@@ -36,8 +38,8 @@ menu = read("mod", "mpfever_1", "content", "mpfever_menu.lua")
 docs = read("docs", "MODS.md")
 lang = json.load(open(os.path.join(ROOT, "launcher", "lang.json"), encoding="utf-8-sig"))["texts"]
 
-TRACKS = "Risky: its builds do not go through in a session and can stop the game (#674, #675)."
-TOWNS = "Risky: causes frequent resynchronisations in a session; its town streets are not built there and can stop the game (#665, #692)."
+TRACKS = "Risky: its builds go through in a session only since 0.9.14, and that is still new (#674, #675)."
+TOWNS = "Risky: causes frequent resynchronisations in a session; its town streets are built there only since 0.9.14, and that is still new (#665, #692)."
 known = mods[mods.index("static readonly Dictionary<string, Func<Verdict>> Known"):mods.index("static readonly string[] CheckedOk")]
 for mod, name, note in (("parallel_tracks_1", "Parallel Tracks", TRACKS), ("mt_road_builder", "Better Road Tools", TRACKS), ("square_organic_towns", "Organic Towns", TOWNS)):
     m = re.search(r'\["' + mod + r'"\] = \(\) => new Verdict \{ Level = "(\w+)", Note = T\("([^"]*)", "([^"]*)"\) \},', known)
