@@ -9444,6 +9444,102 @@ H.modguard = function(from, p)
 	end)
 end
 
+-- (0.9.14) The sandbox mode's town tools (#694 #664, native/sandbox_town.h, G.sbTown). Nobody clicks the town builder in an
+-- autotest, and a town cannot be made from here as the tool makes it. But a TownCreate command with no town in it is a real
+-- command of the same kind (the map editor's own script sends its TownCreate whatever the number of towns to add) and changes
+-- nothing of the world.
+-- This game sends three of them, the other game watches:
+--   1. the games running, through MPFever (an interface command, as a mod's window): every game applies it in its simulation's
+--      script, the native module must tell nothing;
+--   2. in a pause, through MPFever: every game's interface gives it to its engine itself; the native module tells it on every
+--      game, the mod's script must take it for MPFever's own (nothing said, nothing asked);
+--   3. in the pause, given to this game's engine alone, as the sandbox's tool gives its command: the native module tells it and
+--      the mod's script must take it for a tool's: the chat and the other game told, a resynchronisation asked for (an
+--      autotest's launcher reloads nothing: the requests stop by themselves after 30 s).
+-- Lines "SANDBOXTOWN ...". With MPFEVER_SANDBOXTOWN=0 no event comes. What it does not prove: that the tool's own command comes
+-- the same way (the reports' rings say so: "c34 loop") and the reload that follows the request: that needs a session of two
+-- players with the Sandbox mod on and a click of its town builder.
+H.sandboxtown = function(from, p)
+	local function later(sec, fn) G.waits[#G.waits + 1] = { at = G.frames + math.floor(sec * 60), fn = fn } end
+	local S = G.sbTownState
+	if p.role ~= C.ROLE then
+		if G.sbTownOther then return end
+		G.sbTownOther = true
+		local seen0, mine0 = S.seen, S.mine
+		later(60, function()
+			log("SANDBOXTOWN " .. C.ROLE .. " (other game): " .. (S.mine - mine0) .. " town command(s) taken for MPFever's own here, " .. (S.seen - seen0)
+				.. " for a tool's (1 and 0 expected: the pause's action is applied by every game, the lone one by the other game only; 0 and 0 with MPFEVER_SANDBOXTOWN=0)")
+			G.sbTownOther = nil
+		end)
+		return
+	end
+	if AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("SANDBOXTOWN " .. t); AUTO.results[#AUTO.results + 1] = "sandboxtown: " .. t end
+	local off = os.getenv("MPFEVER_SANDBOXTOWN") == "0"
+	local function guard(fn)
+		return function(...)
+			local okg, errg = pcall(fn, ...)
+			if not okg then say(C.ROLE .. ": error " .. tostring(errg)); autoFinish() end
+		end
+	end
+	-- cond looked at every frame, sec seconds at most; fn(true) when it came
+	local function waitFor(cond, sec, fn)
+		local n = 0
+		local poll
+		poll = guard(function()
+			n = n + 1
+			local okc, r = pcall(cond)
+			if (okc and r) or n > sec * 60 then return fn((okc and r) and true or false) end
+			G.waits[#G.waits + 1] = { at = G.frames + 1, fn = poll }
+		end)
+		G.waits[#G.waits + 1] = { at = G.frames + 1, fn = poll }
+	end
+	local function speedReq(s) C.appendFile(C.DIR .. BS .. "ui.log", C.line("speed_req", { speed = s })) end
+	guard(function()
+		if G.session.pauseAt ~= nil then say(C.ROLE .. ": the session is paused already: inconclusive (run it with the session running)"); return autoFinish() end
+		local speed = math.max(1, math.min(4, tonumber(G.session.speed) or 1))
+		local seen0, mine0, asked0, said0 = S.seen, S.mine, S.asked, S.said
+		-- 1. the games running
+		uiRequest("makeTownCreateCmd", { n = 1, [1] = {} })
+		later(6, guard(function()
+			local seen1, mine1 = S.seen - seen0, S.mine - mine0
+			say(C.ROLE .. ": running, an empty TownCreate through MPFever: " .. (seen1 + mine1) .. " event(s) of the native module"
+				.. ((seen1 + mine1) == 0 and " (as it must: applied by the simulation's script)" or (" (NONE expected: " .. seen1 .. " taken for a tool's)")))
+			seen0, mine0 = S.seen, S.mine
+			speedReq(0)
+			waitFor(function() return G.session.pauseAt ~= nil and gameSpeed() == 0 and gameTime() >= G.session.pauseAt end, 40, function(paused)
+				if not paused then say(C.ROLE .. ": the game did not stop at a pause point in 40 s"); speedReq(speed); return autoFinish() end
+				-- 2. in the pause, through MPFever
+				uiRequest("makeTownCreateCmd", { n = 1, [1] = {} })
+				waitFor(function() return S.mine > mine0 or S.seen > seen0 end, 15, function()
+					local seen2, mine2 = S.seen - seen0, S.mine - mine0
+					say(C.ROLE .. ": paused, an empty TownCreate through MPFever: " .. mine2 .. " taken for MPFever's own, " .. seen2 .. " for a tool's -> "
+						.. (off and ((seen2 + mine2) == 0 and "nothing, as asked (MPFEVER_SANDBOXTOWN=0)" or "EVENT although MPFEVER_SANDBOXTOWN=0")
+							or (mine2 == 1 and seen2 == 0 and "MPFever's own, nothing asked (as it must)"
+								or (seen2 > 0 and "TAKEN FOR A TOOL'S (a resynchronisation would follow in a session)" or "NO event: the native module did not see the command"))))
+					seen0, mine0 = S.seen, S.mine
+					-- 3. in the pause, to this game's engine alone
+					local okc, errc = pcall(function() O.sendCommand(api.cmd.makeTownCreateCmd({})) end)
+					if not okc then say(C.ROLE .. ": the lone TownCreate could not be sent: " .. tostring(errc)) end
+					waitFor(function() return S.seen > seen0 or S.mine > mine0 end, 15, function()
+						local seen3, mine3 = S.seen - seen0, S.mine - mine0
+						say(C.ROLE .. ": paused, an empty TownCreate given to this game's engine alone: " .. seen3 .. " taken for a tool's, " .. mine3 .. " for MPFever's own, "
+							.. (S.said - said0) .. " line(s) on the chat, " .. (S.asked - asked0) .. " request(s) for a resynchronisation -> "
+							.. (off and ((seen3 + mine3) == 0 and "nothing, as asked (MPFEVER_SANDBOXTOWN=0)" or "EVENT although MPFEVER_SANDBOXTOWN=0")
+								or (seen3 == 1 and S.asked > asked0 and S.said > said0 and "a tool's: said and asked (as it must)"
+									or (seen3 == 0 and "NO event: the native module did not see the command" or "seen, but NOT said or asked"))))
+						speedReq(speed)
+						later(3, autoFinish)
+					end)
+				end)
+			end)
+		end))
+	end)()
+end
+
 H.townburst_done = function(from, p)
 	if type(p) == "table" and p.role and p.role ~= C.ROLE then G.townBurstOther = (G.townBurstOther or 0) + 1 end
 end

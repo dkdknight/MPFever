@@ -11361,6 +11361,8 @@ G.terrainSum = function(x0, y0, w, h)
 end
 local function pollNativeEvents()
 	refreshPendingMarks()
+	-- (0.9.14, #694: a resynchronisation wanted for a town tool of the sandbox mode, asked again until it starts, see G.sbTownTick)
+	if G.sbTownState and G.sbTownState.want then pcall(G.sbTownTick) end
 	for _, line in ipairs(readLines("native_events.log", "natOff")) do
 		local tid, tx0, ty0, tw, th, tlen, tfnv, textra = line:match("^terrain (%d+) (%-?%d+) (%-?%d+) (%d+) (%d+) (%d+) (%x+) (%d+)")
 		if tid then
@@ -11377,6 +11379,13 @@ local function pollNativeEvents()
 		-- (0.9.12, #635) the module editor let its station go: another build passed its held click (native/mb_guard2.h)
 		local mbId = tonumber(line:match("^mbstale (%d+)"))
 		if mbId then pcall(G.mbStale, mbId) end
+		-- (0.9.14, #694 #664) a town created or removed by a command of this game's command list: the sandbox mode's tool, unless
+		-- MPFever gave that command itself (native/sandbox_town.h, G.sbTown)
+		local sbWhat, sbKind = line:match("^sbtown (%a+) (%d+)")
+		if sbWhat then
+			local okSb, errSb = pcall(G.sbTown, sbWhat, tonumber(sbKind))
+			if not okSb then log("sandbox town tools: the native module's word could not be handled: " .. tostring(errSb):sub(1, 200)) end
+		end
 		local id = tonumber(line:match("^deferred (%d+)"))
 		if id and G.resyncRefuse("native build " .. id) then
 			-- (held by the DLL: dropped there, never given to the engine)
@@ -11803,6 +11812,143 @@ G.sameSpotSay = function(origin)
 	G.coSay(C.Tf("La construction de %s a été annulée : un autre joueur a construit au même endroit au même moment. Refaites-la.",
 		"%s's build was cancelled: another player built at the same place at the same moment. Please make it again.", tostring(origin)))
 end
+-- (0.9.14, #694 #664) The sandbox mode's town tools (the mod urbangames_sandbox_1: the map editor's town builder and its "remove
+-- a town" in a game). They are tools of the game's own code: their TownCreate / TownDestroy command goes into the interface's
+-- command list of the game of the player who clicks, never through api.cmd.sendCommand, so nothing of it reached this script
+-- and nothing was sent: the town existed (or was gone) on one game only. In #694 the host created a town and removed one; his
+-- next street, laid where the removed town stood, collided on the other game with that town's streets, still there, and that
+-- game's replay stopped on street_util::CreateShapes; in #664 a town was removed on the host's game only, which stopped. The
+-- native module now tells each such command its simulation loop applies ("sbtown create|destroy <kind> <n>" in
+-- native_events.log, see native/sandbox_town.h). Here:
+--   - a town command this game's interface gave to the engine itself is not a tool's (G.sbTownOwn: an action of a pause, which
+--     every game applies in the same turn through that same list; while the games run, an action is applied by the simulation's
+--     script, not by the loop, and the native module tells nothing);
+--   - anything else is the sandbox's tool, on this game only: one line here, the players told on the chat (every game says it,
+--     only the host's reaches the chat, as G.mbStale), and a resynchronisation asked for at once, as for a terrain edit that
+--     could not be copied ("replay_failed": the host's launcher reloads every game from the host's). Made on the host's game, the
+--     town reaches every game with that reload; made on a player's game, the reload takes it away again: only the host's game
+--     can use these tools in a session, and the message says so;
+--   - made while a resynchronisation is under way: on a game still in the world before, the coming load carries it (the host's
+--     save is not taken yet) or takes it away; on a game that has loaded the session's save already, nothing does: another
+--     resynchronisation is asked for once this one is over (as G.resyncNewWorld for a terrain edit);
+--   - the request is sent again every G.SB_RETRY_S seconds, G.SB_TRIES times at most, until a resynchronisation starts (the
+--     launcher takes none in the 15 s after one, and says nothing then); once only while this game knows no other player.
+-- The command itself is applied as before: refusing it on a player's game is not done (what the tool does with a refused command
+-- is not known). No session started here, or MPFEVER_SANDBOXTOWN=0: one line, nothing else.
+G.SB_OWN_S, G.SB_RETRY_S, G.SB_TRIES, G.SB_SAY_S = 30, 10, 4, 20
+G.sbTownState = { own = {}, seen = 0, mine = 0, asked = 0, said = 0, seq = 0 }
+G.sbTownOn = function() return os.getenv("MPFEVER_SANDBOXTOWN") ~= "0" end
+G.sbTownWhatOf = function(fn)
+	if fn == "makeTownCreateCmd" then return "create" end
+	if fn == "makeTownDestroyCmd" then return "destroy" end
+	return nil
+end
+-- an action this game's interface is about to give to the engine itself (runPausedActions): its town commands are MPFever's own
+G.sbTownOwn = function(a)
+	if type(a) ~= "table" then return end
+	local S = G.sbTownState
+	local now = os.clock()
+	local function note(fn)
+		local what = G.sbTownWhatOf(fn)
+		if what then S.own[#S.own + 1] = { what = what, at = now } end
+	end
+	if a.fn == "mpfBatch" and type(a.args) == "table" and type(a.args[1]) == "table" then
+		for _, item in ipairs(a.args[1]) do if type(item) == "table" then note(item.fn) end end
+	else
+		note(a.fn)
+	end
+	while #S.own > 0 and (now - S.own[1].at > G.SB_OWN_S or #S.own > 64) do table.remove(S.own, 1) end
+end
+G.sbTownSay = function(origin, host)
+	if host then
+		G.coSay(C.Tf("%s a utilisé un outil de ville du mode bac à sable (ville créée ou supprimée). Ces outils ne sont pas synchronisés : la partie est resynchronisée depuis le jeu de l'hôte.",
+			"%s used a town tool of the sandbox mode (a town created or removed). These tools are not synchronised: the game is being resynchronised from the host's game.", tostring(origin)))
+	else
+		G.coSay(C.Tf("%s a utilisé un outil de ville du mode bac à sable (ville créée ou supprimée) sur son seul jeu : une resynchronisation l'annule. En session, seul le jeu de l'hôte peut utiliser les outils de ville du bac à sable.",
+			"%s used a town tool of the sandbox mode (a town created or removed) on their own game only: a resynchronisation undoes it. In a session, only the host's game can use the sandbox's town tools.", tostring(origin)))
+	end
+end
+-- the native module's word: a town created ("create") or removed ("destroy") by a command of this game's command list
+G.sbTown = function(what, kind)
+	if what ~= "create" and what ~= "destroy" then return end
+	local S = G.sbTownState
+	local done = what == "create" and "created" or "removed"
+	local now = os.clock()
+	if not G.sbTownOn() then
+		if not S.offTold then S.offTold = true; log("sandbox town tools: a town " .. done .. " by a command of this game's command list (kind " .. tostring(kind) .. "): nothing done (MPFEVER_SANDBOXTOWN=0)") end
+		return
+	end
+	for i = 1, #S.own do
+		local o = S.own[i]
+		if o.what == what and now - o.at <= G.SB_OWN_S then
+			table.remove(S.own, i)
+			S.mine = S.mine + 1
+			log("sandbox town tools: a town " .. done .. " by a command MPFever gave to the engine itself (an action of the pause, applied by every game): not a tool's, nothing to do")
+			return
+		end
+	end
+	S.seen = S.seen + 1
+	local line = "sandbox town tools: a town " .. done .. " on this game only, by a command that did not come through MPFever (kind " .. tostring(kind)
+		.. ", the sandbox mode's town tool; " .. S.seen .. " so far; #694)"
+	if not ((C.ROLE == "host" or C.ROLE == "client") and G.session and G.session.started) then
+		log(line .. ": no session started here, nothing to do")
+		return
+	end
+	if G.session.resync and not G.resyncNewWorld then
+		log(line .. ", during the resynchronisation: the coming load carries it or takes it away, nothing to do")
+		return
+	end
+	local host = C.ROLE == "host"
+	if S.want then
+		-- (one is asked for already: its save is taken after this command, see G.sbTownTick)
+		S.want.n = S.want.n + 1
+		log(line .. ": the resynchronisation asked for a moment ago covers it")
+	else
+		S.want = { n = 1, sent = 0, what = what, during = G.session.resync == true or nil }
+		log(line .. (S.want.during and ": this game has loaded the session's save already, a resynchronisation is asked for once this one is over"
+			or (": resynchronisation asked for" .. (host and "" or " (it takes the town change away again: only the host's game can use these tools in a session)"))))
+	end
+	-- (at most one line every G.SB_SAY_S seconds on the chat: a row of towns)
+	if S.saidAt == nil or now - S.saidAt >= G.SB_SAY_S then
+		S.saidAt = now
+		S.said = S.said + 1
+		send("sb_town", { origin = G.me, host = host, what = what })
+		G.sbTownSay(G.me, host)
+	end
+	G.sbTownTick()
+end
+-- the request for the resynchronisation, sent until one starts (called at every frame while one is wanted, see pollNativeEvents)
+G.sbTownTick = function()
+	local S = G.sbTownState
+	local w = S.want
+	if not w then return end
+	local now = os.clock()
+	local rs = G.session and G.session.resync == true
+	if w.during then
+		-- (the resynchronisation under way when the command was applied here does not carry it)
+		if rs then return end
+		w.during = nil
+	elseif rs then
+		log("sandbox town tools: the resynchronisation is under way (" .. w.sent .. " request(s), " .. w.n .. " town command(s)): it carries the host's world to every game")
+		S.want = nil
+		return
+	end
+	if w.last and now - w.last < G.SB_RETRY_S then return end
+	local tries = (type(G.peers) == "table" and next(G.peers) ~= nil) and G.SB_TRIES or 1
+	if w.sent >= tries then
+		log("sandbox town tools: no resynchronisation started " .. G.SB_RETRY_S .. " s after " .. w.sent .. " request(s) (no other player in the session, or the launcher reloads nothing now): no more asked")
+		S.want = nil
+		return
+	end
+	w.sent = w.sent + 1
+	w.last = now
+	S.seq = S.seq + 1
+	S.asked = S.asked + 1
+	-- (a name of its own each time: the launcher takes each report of a build once; no ':' in it, the mark of a player's build there)
+	local uid = "sandbox town " .. S.seq .. " of " .. (tostring(G.me):gsub(":", "_")) .. " (" .. tostring(math.floor(now * 1000)) .. ")"
+	pcall(send, "replay_failed", { uid = uid, why = "sandbox town tool: a town " .. (w.what == "create" and "created" or "removed") .. " on this game only" })
+	log("sandbox town tools: resynchronisation asked for (" .. uid .. ", request " .. w.sent .. " of " .. tries .. " at most)")
+end
 -- (0.9.12, #635 #642 #655 #659) The station module editor's click is held until its step like every tool's build. Another build
 -- given to the engine meanwhile (this player's bulldozer released just then, another player's station, signal or street) changed
 -- the station under the tool, whose next look at it stopped the game (GetComponentDataIndex, BaseParallelStrip). The native module
@@ -12159,6 +12305,15 @@ local function expireShipIds()
 		end
 	end
 	G.natShipIds = keep
+end
+
+-- (0.9.14, #694) another player's game saw a town tool of the sandbox mode used on it, see G.sbTown (every game says it, only
+-- the host's reaches the chat)
+H.sb_town = function(from, p)
+	if type(p) ~= "table" or p.origin == G.me or not G.sbTownOn() then return end
+	log("sandbox town tools: " .. tostring(p.origin) .. "'s game (" .. (p.host == true and "the host's" or "a player's") .. ") had a town "
+		.. (p.what == "create" and "created" or "removed") .. " by the sandbox mode's tool: a resynchronisation follows")
+	G.sbTownSay(p.origin, p.host == true)
 end
 
 -- (0.9.12, #635) another player's module editor let its station go, see G.mbStale
@@ -15178,6 +15333,8 @@ local function runPausedActions()
 				end
 				C.rebuiltSigHook = function(sig) toSim("replay_sig", { sig = sig }) end
 				C.rebuiltSigSeen = sigsSent   -- (0.9.12, #656: taken back if the action is refused, see SIM.dropReplaySigs)
+				-- (0.9.14, #694: a town command of this action goes through this game's command list like the sandbox's tool, see G.sbTownOwn)
+				pcall(G.sbTownOwn, a)
 				withActor(PL(a), executeAction, a, O.sendCommand, true, G.bind, function(r)
 					if G.pausedOut then G.pausedOut[tostring(a.uid)] = nil end
 					if G.pausedCreating and G.pausedCreating.uid == a.uid then G.pausedCreating = nil end
@@ -15596,7 +15753,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
 	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modstreet modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
-	"replayfile restale rmorder roadtypes samestep samestep_at share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
+	"replayfile restale rmorder roadtypes samestep samestep_at sandboxtown share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainsoak test_save tlphase townburst townburst_done towncross " ..
 	"trackmerge trackmergeui tradetest tramstop treeerase treeprobe treeremove treescan tutorial uiedit upgburst upgowner upgrade " ..
 	"wait waypoint wintabs " ):gmatch("%S+") do G.AUTOTEST_KINDS[n] = true end

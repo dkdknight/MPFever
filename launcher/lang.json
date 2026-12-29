@@ -28041,6 +28041,32 @@
       "ko": "MPFever: 모드 {0}은(는) 한 게임이 이 모드 없이 실행되면 저장 게임의 로드 방식을 바꿉니다. 이제 저장 게임의 모드로 취급됩니다. 다음 세션에서는 모든 플레이어가 이 모드를 로드합니다.",
       "zh-CN": "MPFever：当某个游戏未加载模组 {0} 时，它会改变存档的加载方式。它现在算作存档的模组：下一次会话中所有玩家都会加载它。",
       "zh-TW": "MPFever：當某個遊戲未載入模組 {0} 時，它會改變存檔的載入方式。它現在算作存檔的模組：下一次工作階段中所有玩家都會載入它。"
+    },
+    "%s used a town tool of the sandbox mode (a town created or removed). These tools are not synchronised: the game is being resynchronised from the host's game.": {
+      "de": "%s hat ein Stadtwerkzeug des Sandkastenmodus benutzt (Stadt erstellt oder entfernt). Diese Werkzeuge werden nicht synchronisiert: Das Spiel wird vom Spiel des Hosts aus neu synchronisiert.",
+      "es": "%s usó una herramienta de ciudades del modo sandbox (ciudad creada o eliminada). Estas herramientas no están sincronizadas: la partida se resincroniza desde la partida del anfitrión.",
+      "it": "%s ha usato uno strumento città della modalità sandbox (città creata o rimossa). Questi strumenti non sono sincronizzati: la partita viene risincronizzata dalla partita dell'host.",
+      "nl": "%s heeft een stadsgereedschap van de sandboxmodus gebruikt (stad gemaakt of verwijderd). Deze gereedschappen worden niet gesynchroniseerd: het spel wordt opnieuw gesynchroniseerd vanaf het spel van de host.",
+      "pl": "Gracz %s użył narzędzia miast z trybu piaskownicy (miasto utworzone lub usunięte). Te narzędzia nie są synchronizowane: gra jest ponownie synchronizowana na podstawie gry hosta.",
+      "pt-BR": "%s usou uma ferramenta de cidades do modo sandbox (cidade criada ou removida). Essas ferramentas não são sincronizadas: o jogo está sendo ressincronizado a partir do jogo do anfitrião.",
+      "ru": "Игрок %s использовал инструмент городов режима песочницы (город создан или удалён). Эти инструменты не синхронизируются: игра ресинхронизируется по игре хоста.",
+      "ja": "%s がサンドボックスモードの都市ツールを使いました（都市の作成または削除）。これらのツールは同期されません。ホストのゲームから再同期します。",
+      "ko": "%s 님이 샌드박스 모드의 도시 도구를 사용했습니다(도시 생성 또는 삭제). 이 도구들은 동기화되지 않습니다. 호스트의 게임을 기준으로 재동기화합니다.",
+      "zh-CN": "%s 使用了沙盒模式的城镇工具（创建或移除了城镇）。这些工具不会同步：游戏正在以主机的游戏为准重新同步。",
+      "zh-TW": "%s 使用了沙盒模式的城鎮工具（建立或移除了城鎮）。這些工具不會同步：遊戲正在以主機的遊戲為準重新同步。"
+    },
+    "%s used a town tool of the sandbox mode (a town created or removed) on their own game only: a resynchronisation undoes it. In a session, only the host's game can use the sandbox's town tools.": {
+      "de": "%s hat ein Stadtwerkzeug des Sandkastenmodus (Stadt erstellt oder entfernt) nur im eigenen Spiel benutzt: Eine Resynchronisierung macht es rückgängig. In einer Sitzung kann nur das Spiel des Hosts die Stadtwerkzeuge des Sandkastens benutzen.",
+      "es": "%s usó una herramienta de ciudades del modo sandbox (ciudad creada o eliminada) solo en su propia partida: una resincronización lo deshace. En una sesión, solo la partida del anfitrión puede usar las herramientas de ciudades del sandbox.",
+      "it": "%s ha usato uno strumento città della modalità sandbox (città creata o rimossa) solo nella propria partita: una risincronizzazione lo annulla. In una sessione, solo la partita dell'host può usare gli strumenti città della sandbox.",
+      "nl": "%s heeft een stadsgereedschap van de sandboxmodus (stad gemaakt of verwijderd) alleen in het eigen spel gebruikt: een hersynchronisatie maakt dit ongedaan. In een sessie kan alleen het spel van de host de stadsgereedschappen van de sandbox gebruiken.",
+      "pl": "Gracz %s użył narzędzia miast z trybu piaskownicy (miasto utworzone lub usunięte) tylko we własnej grze: resynchronizacja to cofa. W sesji tylko gra hosta może używać narzędzi miast piaskownicy.",
+      "pt-BR": "%s usou uma ferramenta de cidades do modo sandbox (cidade criada ou removida) apenas no próprio jogo: uma ressincronização desfaz isso. Em uma sessão, só o jogo do anfitrião pode usar as ferramentas de cidades do sandbox.",
+      "ru": "Игрок %s использовал инструмент городов режима песочницы (город создан или удалён) только в своей игре: ресинхронизация это отменит. В сессии инструментами городов песочницы может пользоваться только игра хоста.",
+      "ja": "%s がサンドボックスモードの都市ツール（都市の作成または削除）を自分のゲームだけで使いました。再同期で元に戻ります。セッション中にサンドボックスの都市ツールを使えるのはホストのゲームだけです。",
+      "ko": "%s 님이 샌드박스 모드의 도시 도구(도시 생성 또는 삭제)를 자신의 게임에서만 사용했습니다. 재동기화하면 취소됩니다. 세션에서는 호스트의 게임만 샌드박스의 도시 도구를 사용할 수 있습니다.",
+      "zh-CN": "%s 仅在自己的游戏中使用了沙盒模式的城镇工具（创建或移除了城镇）：重新同步会将其撤销。在会话中，只有主机的游戏可以使用沙盒的城镇工具。",
+      "zh-TW": "%s 僅在自己的遊戲中使用了沙盒模式的城鎮工具（建立或移除了城鎮）：重新同步會將其復原。在工作階段中，只有主機的遊戲可以使用沙盒的城鎮工具。"
     }
   }
 }

@@ -2440,6 +2440,55 @@ static void InstallFamSync()
     LogLine(b);
 }
 
+// ---------------------------------------------------------------- (0.9.14, #694 #664) the sandbox mod's town tools
+// See sandbox_town.h: the sandbox mode's town builder and its "remove a town" give their TownCreate / TownDestroy command to the
+// engine themselves, on the game of the player who clicks only; no script sees it. Each such command the simulation loop applies
+// from the interface's command list is told to the mod's script ("sbtown create|destroy <kind> <n>" in native_events.log), which
+// leaves out the town commands it gave itself, tells the players and asks for a resynchronisation. Nothing is refused or changed
+// here: the command is applied as before. Said once at the start; off on a build without a table of kinds.
+// MPFEVER_SANDBOXTOWN=0: nothing told.
+#include "sandbox_town.h"
+static SbTownKinds g_sbKinds = { 0, 0 };
+static bool g_sbTownOn = false;
+static volatile long g_sbTownSeen = 0;
+static void SbTownApplied(u32 kind)
+{
+    int what = SbTownWhat(&g_sbKinds, kind);
+    if (!what) return;
+    long n = _InterlockedIncrement(&g_sbTownSeen);
+    Buf l; l.str("sandbox town tools: a town ").str(what == 1 ? "created" : "removed").str(" by a command of the interface's command list (kind ").dec(kind)
+        .str(", iteration ").dec(g_iter).str("), ").dec(n).str(" so far: told to the mod's script (#694)");
+    LogLine(l);
+    Buf e; e.str(what == 1 ? "sbtown create " : "sbtown destroy ").dec(kind).str(" ").dec(n); AppendEvent(e);
+}
+// (hooks: whether the module's hooks are in place; without them no command is seen at all)
+static void InstallSandboxTown(bool hooks)
+{
+    Buf b;
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_SANDBOXTOWN", v, 3) == 1 && v[0] == '0') {
+        b.str("sandbox town tools: not watched (MPFEVER_SANDBOXTOWN=0)"); LogLine(b);
+        return;
+    }
+    if (!hooks) {
+        b.str("sandbox town tools: not watched on this game build (the module's hooks are off): a town created or removed with the sandbox mode's tools is not noticed (#694)");
+        LogLine(b);
+        return;
+    }
+    SbTownKinds k;
+    if (!SbTownKindsOf(g_buildStamp, &k) || !SbTownFits(&k, g_kindScript, g_kindBuild) || !RVA_LOOP_RET) {
+        b.str("sandbox town tools: not watched on this game build (no table of its command kinds, stamp ").hex(g_buildStamp)
+            .str("): a town created or removed with the sandbox mode's tools is not noticed (#694)");
+        LogLine(b);
+        return;
+    }
+    g_sbKinds = k;
+    g_sbTownOn = true;
+    b.str("sandbox town tools: watched (a town created or removed by a command of the interface's command list, kinds ").dec(k.create).str(" and ").dec(k.destroy)
+        .str(", is told to the mod's script: #694; MPFEVER_SANDBOXTOWN=0: not)");
+    LogLine(b);
+}
+
 static u64 ApplyBody(void* a, void* b, bool inLoop);
 static void DriftCmd(u32 kind, bool loop);   // (0.9.1, #150 diagnostic, see DriftOp)
 extern "C" u64 ApplyDetour(void* a, void* b)
@@ -2465,6 +2514,9 @@ extern "C" u64 ApplyDetour(void* a, void* b)
     g_cmdKind = 1;
     g_scriptTid = sim && script ? g_simTid : 0;
     if (sim && (inLoop || script)) { u8* pay = b ? *(u8**)b : 0; DriftCmd(pay ? *(u8*)(pay + 0x9b8) : 255, inLoop); }
+    // (0.9.14, #694) a town created or removed by a command of the interface's command list: the sandbox mode's tools, see
+    // SbTownApplied (told before the command is applied: the line is in the log if the engine stops on it, #664)
+    if (g_sbTownOn && sim && inLoop) { u8* pay = b ? *(u8**)b : 0; if (pay) SbTownApplied(*(u8*)(pay + 0x9b8)); }
     u64 r = ApplyBody(a, b, inLoop);
     g_cmdTid = prevCmd; g_cmdKind = prevKind; g_scriptTid = prevScript;
     SetApplyingState(prev);
@@ -9497,6 +9549,7 @@ static DWORD WINAPI Init(void*)
     if (g_sigReportN) { g_sigReport[g_sigReportN] = 0; Buf w; w.str("game build ").hex(fh->TimeDateStamp).str(": ").str(g_sigReport); LogLine(w); }
     if (!known) {
         Buf w; w.str(g_bySig ? "unknown game build, its places not all found by their signatures: hooks off" : "unknown game build: hooks off"); LogLine(w);
+        InstallSandboxTown(false);   // (0.9.14, #694: said once, nothing watched without the hooks)
         return 0;
     }
     if (g_clang) {
@@ -9598,6 +9651,8 @@ static DWORD WINAPI Init(void*)
     InstallFastSpan();
     InstallFastSave();
     }   // (the calls above stay at the indentation of 0.9.10: the tests read their order)
+    // (0.9.14, #694 #664) the sandbox mode's town tools, on every build with a table of kinds (no fix of the simulation: not in g_fx)
+    InstallSandboxTown(true);
     // (0.8.16) the list of the fixes in place, for the host's comparison (see g_fx)
     // (first line: the release this module comes from, see MPF_VERSION; then the fixes)
     { Buf f; f.str("version=").str(MPF_VERSION); f.s[f.n++] = (char)10; for (int i = 0; i < g_fx.n && f.n < 1000; i++) f.s[f.n++] = g_fx.s[i]; WriteSessionFile("native_fx.txt", f.s, f.n); }

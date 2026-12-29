@@ -28,6 +28,24 @@ MPFever - Changelog
     that add or remove a construction, are left as before. MPFEVER_COLLSTOP=0: as before.
   - AUTOTEST: scenario "modstreet" (two street segments over two new nodes from a dead end, sent as a mod's game script
     sends a build, with Parallel Tracks' numbers or Organic Towns'; with MPFEVER_GSRAWFIRST=1 it must be built on every game).
+  - FIX (#694, #664): the town tools of the game's sandbox mode (the mod Sandbox: the town builder and "remove a town") were
+    not synchronised. They are tools of the game's own code: their command goes into the command list of the game of the
+    player who clicks and never through a script, so MPFever saw nothing and sent nothing, and the town existed (or was gone)
+    on one game only. The next build at that place collided on the other games (#694: the host created a town and removed
+    one, the other game stopped on the replay of his next street; #664: a town removed on the host's game only). The native
+    module now tells each town created or removed by a command of the game's own list (not the towns' other commands: the
+    growth script's, a mod's), the mod's script leaves out the ones MPFever gave to the engine itself (an action of a pause),
+    names the player on the chat and asks for a resynchronisation at once: a town made or removed on the host's game reaches
+    every game with that reload; on another player's game the reload undoes it, and the message says that in a session only
+    the host's game can use these tools. The tool itself works as before: nothing is refused (what the tool does with a
+    refused command is not known), and a stop of the game inside the tool itself is not prevented. Watched on the game builds
+    MPFever has a table of command kinds for (40464: seen in the two reports; the builds before: by rule, never seen), said
+    once in native.log either way. The sandbox's other tools (industries, the date) are not covered. Test:
+    tests/test_sandboxtown0914.py. Not verified in a game yet. MPFEVER_SANDBOXTOWN=0: as before.
+  - AUTOTEST: scenario "sandboxtown" (a TownCreate command with no town in it, which changes nothing of the world: sent through
+    MPFever while the games run and in a pause, then given to one game's engine alone as the sandbox's tool gives its
+    command; lines "SANDBOXTOWN ...": no event, "MPFever's own", "a tool's: said and asked"). It does not click the tool: the
+    reload after the request needs two players with the Sandbox mod.
 
 0.9.13 - 2026-12-24
 
