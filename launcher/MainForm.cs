@@ -152,7 +152,7 @@ namespace MPFever
 
     sealed partial class MainForm : Form
     {
-        public const string Version = "0.9.15";
+        public const string Version = "0.9.16";
         /// <summary>Developer mode (MPFever.exe --dev): local two-game test and determinism test buttons.</summary>
         public static bool Dev;
         public static bool MenuModeDefault;
@@ -2525,10 +2525,62 @@ namespace MPFever
         /// <summary>This player's personal mods for the menu (scanned at most every 20 s: the menu state is written often).</summary>
         string SafeMineView()
         {
+            // (0.9.16, Domi: the window did not answer for 7 minutes before the game started) read on a thread of its own, the game
+            // started meanwhile (see Mods.ReadMods); the menu is written again once they are read. MPFEVER_MODSLATER=0: here, as before
+            if (Environment.GetEnvironmentVariable("MPFEVER_MODSLATER") != "0")
+            {
+                if (MineDue(mineRead, menuGame != null && menuGame.InGame, DateTime.UtcNow - mineAt, mineTook) && Interlocked.CompareExchange(ref mineReading, 1, 0) == 0)
+                    new Thread(ReadMine) { IsBackground = true, Name = "Mods read", Priority = ThreadPriority.BelowNormal }.Start();
+                return Mods.MineViewKnown();
+            }
             if ((DateTime.UtcNow - mineAt).TotalSeconds < 20) return mineView;
             mineAt = DateTime.UtcNow;
             try { mineView = Mods.MineView(); } catch (Exception e) { Log.W("personal mods: " + e.Message); }
             return mineView;
+        }
+        int mineReading;           // 1 while the thread reads the mods
+        volatile bool mineRead;    // read once since MPFever started
+        TimeSpan mineTook;         // the last reading's time
+
+        /// <summary>(0.9.16) Whether the installed mods are read (again) now: at the start, then in the menu only, 20 s after the last
+        /// reading as before, later when a reading takes long (a tenth of the time at most).</summary>
+        internal static bool MineDue(bool read, bool inGame, TimeSpan since, TimeSpan took) =>
+            !read || (!inGame && since.TotalSeconds >= Math.Max(20, took.TotalSeconds * 10));
+
+        void ReadMine()
+        {
+            bool first = !mineRead;
+            var before = Mods.MineViewKnown();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            string shown = null;
+            try
+            {
+                double next = 1;
+                int n = Mods.ReadMods((i, all) =>
+                {
+                    // (the bar at the bottom says so, when it has nothing else to say)
+                    if (!first || sw.Elapsed.TotalSeconds < next) return;
+                    next = sw.Elapsed.TotalSeconds + 1;
+                    var text = F("Lecture de vos mods en arrière-plan ({0} sur {1}) : vous pouvez jouer.", "Reading your mods in the background ({0} of {1}): you can play.", i, all);
+                    MineStatus(shown, text);
+                    shown = text;
+                });
+                if (first && sw.Elapsed.TotalSeconds >= 5)
+                    Log.Dim(F("Mods installés lus en arrière-plan : {0} en {1} s.", "Installed mods read in the background: {0} in {1} s.", n, (int)sw.Elapsed.TotalSeconds));
+            }
+            catch (Exception e) { Log.W("personal mods: " + e.Message); }
+            if (shown != null) MineStatus(shown, T("Prêt.", "Ready."));
+            mineTook = sw.Elapsed;
+            mineAt = DateTime.UtcNow;
+            mineRead = true;
+            Interlocked.Exchange(ref mineReading, 0);
+            if (Mods.MineViewKnown() != before) try { MenuStatus(); } catch { }
+        }
+
+        /// <summary>The bar's text replaced, only when it still says "Ready." or what the reading wrote last.</summary>
+        void MineStatus(string last, string text)
+        {
+            try { BeginInvoke((Action)(() => { if (status.Text == last || status.Text == T("Prêt.", "Ready.")) status.Text = text; })); } catch { }
         }
 
         static string LocalAddresses()

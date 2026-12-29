@@ -44,7 +44,9 @@ def body(src, head):
 info = body(mods, "static Tuple<string, string, string> Info(string id)")
 check("IsLoadUnsafe(id)" in info and "LoadUnsafeWhy" in info, "Mods.Info: a load-unsafe mod found personal gets a reason not to be")
 check(re.search(r't\.Item3 == ""\s*&&\s*IsLoadUnsafe\(id\)', info) is not None, "  only a mod found personal is changed (the others keep their own reason)")
-check(info.index("infoCache[key] = t") < info.index("IsLoadUnsafe(id)"), "  the cache keeps the files' verdict: a mod learned later changes at once")
+# ((0.9.16) the cache, kept in mpfever_mods.txt too, is filled by InfoOf, which knows nothing of the learned mods)
+infoof = body(mods, "static Tuple<string, string, string> InfoOf(string d, string key)")
+check("infoCache[key] = l" in infoof and "LoadUnsafe" not in infoof and info.index("InfoOf(d, Stamp(d))") < info.index("IsLoadUnsafe(id)"), "  the cache keeps the files' verdict: a mod learned later changes at once")
 
 known = re.search(r"LoadUnsafeKnown\s*=\s*new HashSet<string>\([^)]*\)\s*\{([^}]*)\}", mods)
 check(known is not None and '"grid_build_menu"' in known.group(1), "grid_build_menu is in the known list (#648)")

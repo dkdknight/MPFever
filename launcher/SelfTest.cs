@@ -115,6 +115,7 @@ namespace MPFever
             ok &= RunTrim0717();
             ok &= RunPlatforms0718();
             ok &= RunOldCopy081();
+            ok &= RunKnownMods0916();
             ok &= RunOldCopiesOut091();
             ok &= RunLuaGate081();
             ok &= RunModStop088();
@@ -888,6 +889,67 @@ namespace MPFever
             }
             catch (Exception e) { C(false, "exception " + e.Message); }
             finally { try { Directory.Delete(dir, true); } catch { } }
+            return ok;
+        }
+
+        /// <summary>(0.9.16) The installed mods read once, then known from mpfever_mods.txt at the next start: only a changed mod is
+        /// read again, a file of another version (or cut short) is not trusted; the verdicts are those of MineView.</summary>
+        static bool RunKnownMods0916()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.16 installed mods known at the start: " + what); ok &= c; }
+            var dir = Path.Combine(Path.GetTempPath(), "mpfever-selftest-known-" + Guid.NewGuid().ToString("N"));
+            var dirsBefore = Mods.TestDirs; var forced = new List<string>(Mods.Forced); var off = new List<string>(Mods.Off);
+            try
+            {
+                string Make(string id, string file, string text)
+                {
+                    var d = Path.Combine(dir, id);
+                    Directory.CreateDirectory(Path.Combine(d, "content"));
+                    File.WriteAllText(Path.Combine(d, "mod.json"), "{ \"modId\": \"" + id + "\" }");
+                    File.WriteAllText(Path.Combine(d, "content", file), text);
+                    return d;
+                }
+                var a = Make("selftest_look", "look.css.lua", "return {}");
+                var b = Make("selftest_truck", "truck.mdl", "x");
+                Mods.TestDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["selftest_look"] = a, ["selftest_truck"] = b };
+                var file = Mods.KnownModsFileForTest = Path.Combine(dir, "mpfever_mods.txt");
+                int Start() { Mods.ForgetKnownMods(); Mods.Rescan(); int n0 = Mods.ModsReadNow; Mods.ReadMods(null); return Mods.ModsReadNow - n0; }
+                Mods.ForgetKnownMods(); Mods.Rescan();
+                C(Mods.MineViewKnown() == "", "nothing before the first reading");
+                int seen = 0, of = 0;
+                C(Mods.ReadMods((i, all) => { seen++; of = all; }) == 2 && seen == 2 && of == 2, "both read, told one by one");
+                C(Mods.MineViewKnown() == "selftest_look|auto|1", "the interface mod is personal, the truck is not");
+                C(File.Exists(file) && File.ReadAllLines(file).Length == 3, "kept in the file");
+                C(Start() == 0 && Mods.MineViewKnown() == "selftest_look|auto|1", "next start: none read again, the same verdicts");
+                Mods.Off.Add("selftest_look"); Mods.Forced.Add("selftest_truck");
+                C(Mods.MineViewKnown() == "selftest_look|auto|0;;selftest_truck|forced|1", "the player's choices at once, without a reading");
+                Mods.Off.Remove("selftest_look"); Mods.Forced.Remove("selftest_truck");
+                File.WriteAllText(Path.Combine(a, "content", "look.css.lua"), "return { api.cmd }");
+                C(Start() == 1 && Mods.MineViewKnown() == "", "a changed mod alone is read again (it now sends commands: not personal)");
+                C(Start() == 0, "  and known from then on");
+                var ls = File.ReadAllLines(file);
+                File.WriteAllLines(file, new[] { ls[0], ls[1], ls[2].Substring(0, ls[2].Length - 3) });
+                C(Start() == 1, "a line cut short: that mod read again");
+                File.WriteAllLines(file, new[] { ls[0].Replace(MainForm.Version, "0.0.1"), ls[1], ls[2] });
+                C(Start() == 2, "another version of MPFever: all read again");
+                Mods.TestDirs.Remove("selftest_truck");
+                C(Start() == 0 && File.ReadAllLines(file).Length == 2, "a mod taken away leaves the file");
+                Environment.SetEnvironmentVariable("MPFEVER_MODSKNOWN", "0");
+                C(Start() == 1, "MPFEVER_MODSKNOWN=0: read at every start, as before");
+                C(MainForm.MineDue(false, true, TimeSpan.Zero, TimeSpan.Zero) && !MainForm.MineDue(true, false, TimeSpan.FromSeconds(19), TimeSpan.Zero)
+                    && MainForm.MineDue(true, false, TimeSpan.FromSeconds(20), TimeSpan.Zero) && !MainForm.MineDue(true, true, TimeSpan.FromHours(1), TimeSpan.Zero)
+                    && !MainForm.MineDue(true, false, TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(60)), "read at the start, then in the menu only, rarely when it is slow");
+            }
+            catch (Exception e) { C(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_MODSKNOWN", null);
+                Mods.TestDirs = dirsBefore; Mods.KnownModsFileForTest = null; Mods.ForgetKnownMods(); Mods.Rescan();
+                Mods.Forced.Clear(); foreach (var x in forced) Mods.Forced.Add(x);
+                Mods.Off.Clear(); foreach (var x in off) Mods.Off.Add(x);
+                try { Directory.Delete(dir, true); } catch { }
+            }
             return ok;
         }
 

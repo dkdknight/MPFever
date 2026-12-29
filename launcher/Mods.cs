@@ -819,7 +819,8 @@ namespace MPFever
             }
         }
 
-        static readonly Dictionary<string, Tuple<string, string, string>> infoCache = new Dictionary<string, Tuple<string, string, string>>();
+        // (0.9.16) one reading per mod and stamp, whoever asks first; a second one who asks meanwhile waits for it
+        static readonly Dictionary<string, Lazy<Tuple<string, string, string>>> infoCache = new Dictionary<string, Lazy<Tuple<string, string, string>>>();
 
         /// <summary>(0.8.1, MODFPSTAMP) What tells that a mod's folder changed: its files' count, sizes and dates. Before, the
         /// folder's own date, which a file replaced in it (a player copying the host's files over theirs) does not change: the
@@ -860,18 +861,120 @@ namespace MPFever
         {
             var d = Dir(id);
             if (d == null) return Tuple.Create("", "", "not installed");
-            string key = Stamp(d);
+            var t = InfoOf(d, Stamp(d));
+            // ((0.9.13, #645 #648) a mod whose absence changes how a savegame loads is never personal, see LoadUnsafe)
+            if (t.Item3 == "" && IsLoadUnsafe(id)) return Tuple.Create(t.Item1, t.Item2, LoadUnsafeWhy);
+            return t;
+        }
+
+        static Tuple<string, string, string> InfoOf(string d, string key)
+        {
+            Lazy<Tuple<string, string, string>> l;
             lock (infoCache)
             {
-                if (!infoCache.TryGetValue(key, out var t))
-                {
-                    t = Tuple.Create(Fingerprint(d), Kind(d), Personal(d));
-                    infoCache[key] = t;
-                }
-                // ((0.9.13, #645 #648) a mod whose absence changes how a savegame loads is never personal, see LoadUnsafe)
-                if (t.Item3 == "" && IsLoadUnsafe(id)) return Tuple.Create(t.Item1, t.Item2, LoadUnsafeWhy);
-                return t;
+                LoadKnownMods();
+                if (!infoCache.TryGetValue(key, out l))
+                    infoCache[key] = l = new Lazy<Tuple<string, string, string>>(() =>
+                    {
+                        System.Threading.Interlocked.Increment(ref ModsReadNow);
+                        return Tuple.Create(Fingerprint(d), Kind(d), Personal(d));
+                    });
             }
+            return l.Value;
+        }
+
+        // ---- (0.9.16) what the installed mods are, kept from one start of MPFever to the next
+        // Domi (Domenik, Discord, 2026-12-29): the launcher did not answer for 7 minutes before the game started. The menu's list of
+        // this player's personal mods (MineView) read every file of every installed mod, the ones no game uses too, on the window's
+        // thread, before the game was started, and all over again at each start of MPFever: 9 s with 105 mods on the developer's PC,
+        // 6 to 9 minutes on Domenik's at the first start of a day, 70 to 95 s when started again soon after; in the reports, 43 of
+        // 248 starts waited for 30 s or more. Now the game starts first and the mods are read on a thread of their own (MainForm,
+        // SafeMineView; MPFEVER_MODSLATER=0: as before), and what was found is kept in mpfever_mods.txt beside MPFever.exe, by the
+        // mod's stamp (its files' count, sizes and dates): only the mods that changed are read again. Another version of MPFever, or
+        // another setting of the verdict, reads them all. MPFEVER_MODSKNOWN=0: nothing kept.
+        internal static string KnownModsFileForTest;
+        static string KnownModsFile => KnownModsFileForTest ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mpfever_mods.txt");
+        static bool KnownModsOn => Environment.GetEnvironmentVariable("MPFEVER_MODSKNOWN") != "0" && Environment.GetEnvironmentVariable("MPFEVER_MODFPSTAMP") != "0"
+            && (TestDirs == null || KnownModsFileForTest != null);
+        /// <summary>How many mods' files were read since MPFever started (not taken from mpfever_mods.txt).</summary>
+        internal static int ModsReadNow;
+        static bool knownLoaded;
+        static int knownSavedAt;   // (ModsReadNow at the last save)
+        static HashSet<string> knownInFile = new HashSet<string>();
+
+        /// <summary>The file's first line: what its verdicts depend on.</summary>
+        static string KnownModsHead()
+        {
+            var env = new List<string>();
+            foreach (System.Collections.DictionaryEntry kv in Environment.GetEnvironmentVariables())
+            {
+                var k = kv.Key as string ?? "";
+                if (k.StartsWith("MPFEVER_PERSONAL", StringComparison.OrdinalIgnoreCase) || k.StartsWith("MPFEVER_MODROOT", StringComparison.OrdinalIgnoreCase)) env.Add(k.ToUpperInvariant() + "=" + kv.Value);
+            }
+            env.Sort(StringComparer.Ordinal);
+            return "MPFever " + MainForm.Version + " mods " + string.Join(" ", env);
+        }
+
+        // (under the lock of infoCache)
+        static void LoadKnownMods()
+        {
+            if (knownLoaded) return;
+            knownLoaded = true;
+            if (!KnownModsOn) return;
+            try
+            {
+                if (!File.Exists(KnownModsFile)) return;
+                var ls = File.ReadAllLines(KnownModsFile);
+                if (ls.Length == 0 || ls[0] != KnownModsHead()) return;
+                foreach (var l in ls.Skip(1))
+                {
+                    // (a line cut short, or not as written here: that mod is read again)
+                    var p = l.Split('\t');
+                    if (p.Length != 5 || p[4] != "." || p[1].Length != 12 || p[2] == "" || infoCache.ContainsKey(p[0])) continue;
+                    var t = Tuple.Create(p[1], p[2], p[3]);
+                    var lz = new Lazy<Tuple<string, string, string>>(() => t);
+                    var made = lz.Value;
+                    infoCache[p[0]] = lz;
+                    knownInFile.Add(p[0]);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>(tests) Forgets everything read, as a new start of MPFever.</summary>
+        internal static void ForgetKnownMods()
+        {
+            lock (infoCache) { infoCache.Clear(); knownInFile.Clear(); knownLoaded = false; knownSavedAt = ModsReadNow; }
+            mineKnown = null;
+        }
+
+        /// <summary>Keeps what was found of the mods installed now (their stamps); a mod that could not be read whole is not kept.</summary>
+        static void SaveKnownMods(List<string> keys)
+        {
+            if (!KnownModsOn) return;
+            var sb = new StringBuilder(KnownModsHead()).Append('\n');
+            var kept = new HashSet<string>();
+            lock (infoCache)
+            {
+                if (knownSavedAt == ModsReadNow && knownInFile.SetEquals(keys)) return;
+                foreach (var k in keys)
+                {
+                    if (!infoCache.TryGetValue(k, out var l) || !l.IsValueCreated) continue;
+                    var t = l.Value;
+                    if (t.Item1.Length != 12 || t.Item2 == "" || t.Item3.StartsWith("unreadable", StringComparison.Ordinal)) continue;
+                    if (k.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0 || t.Item3.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0) continue;
+                    if (kept.Add(k)) sb.Append(k).Append('\t').Append(t.Item1).Append('\t').Append(t.Item2).Append('\t').Append(t.Item3).Append("\t.\n");
+                }
+                knownSavedAt = ModsReadNow;
+                knownInFile = kept;
+            }
+            var tmp = KnownModsFile + "." + System.Diagnostics.Process.GetCurrentProcess().Id + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+                if (File.Exists(KnownModsFile)) File.Replace(tmp, KnownModsFile, null); else File.Move(tmp, KnownModsFile);
+            }
+            catch { try { File.Delete(tmp); } catch { } }
         }
 
         // (0.9.13, #645 #648: lukas and Philipp, two evenings, 0.9.11) "Grid Build Menu" (grid_build_menu, mod.io 6428725) holds
@@ -1144,18 +1247,45 @@ namespace MPFever
 
         /// <summary>This player's personal mods for the menu: "id|state|on" entries (state auto: found personal, forced: taken by
         /// hand), the installed mods found personal and those taken by hand.</summary>
-        public static string MineView()
+        public static string MineView() { ReadMods(null); return MineViewKnown(); }
+
+        // (0.9.16) the installed mods (not the game's own) as last read: found personal by their files or not; null: not read yet
+        static volatile Dictionary<string, bool> mineKnown;
+
+        /// <summary>(0.9.16) Every installed mod read (or known from the last time, see mpfever_mods.txt), for MineViewKnown; step:
+        /// how many are done, of how many. Slow (minutes with many mods not known yet): never on the window's thread. Returns the
+        /// number of mods.</summary>
+        public static int ReadMods(Action<int, int> step)
         {
             Dictionary<string, string> all;
             lock (Known) { if (dirs == null || (DateTime.UtcNow - dirsAt).TotalSeconds > 30) { dirs = Scan(); dirsAt = DateTime.UtcNow; } all = new Dictionary<string, string>(dirs); }
-            var rows = new List<string>();
-            foreach (var id in all.Keys.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            var ids = all.Keys.Where(id => !id.Equals("mpfever_1", StringComparison.OrdinalIgnoreCase) && !id.Equals("tpf3mp_1", StringComparison.OrdinalIgnoreCase)
+                && !id.Equals("texture_cache", StringComparison.OrdinalIgnoreCase) && !GameOwn(all[id])).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+            var r = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            var keys = new List<string>();
+            foreach (var id in ids)
             {
-                if (id.Equals("mpfever_1", StringComparison.OrdinalIgnoreCase) || id.Equals("tpf3mp_1", StringComparison.OrdinalIgnoreCase) || id.Equals("texture_cache", StringComparison.OrdinalIgnoreCase)) continue;
-                if (GameOwn(all[id])) continue;
-                bool auto = Info(id).Item3 == "";
-                if (!auto && !Forced.Contains(id)) continue;
-                rows.Add(string.Join("|", Clean(id), auto ? "auto" : "forced", IsMine(id) ? "1" : "0"));
+                step?.Invoke(r.Count, ids.Count);
+                var key = Stamp(all[id]);
+                keys.Add(key);
+                r[id] = InfoOf(all[id], key).Item3 == "" && !IsLoadUnsafe(id);
+            }
+            mineKnown = r;
+            SaveKnownMods(keys);
+            return ids.Count;
+        }
+
+        /// <summary>(0.9.16) MineView from what was read last, without a look at the disk ("" before the first reading).</summary>
+        public static string MineViewKnown()
+        {
+            var known = mineKnown;
+            if (known == null) return "";
+            var rows = new List<string>();
+            foreach (var kv in known.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                bool auto = kv.Value, forced = Forced.Contains(kv.Key);
+                if (!auto && !forced) continue;
+                rows.Add(string.Join("|", Clean(kv.Key), auto ? "auto" : "forced", forced || !Off.Contains(kv.Key) ? "1" : "0"));
             }
             return string.Join(";;", rows);
         }

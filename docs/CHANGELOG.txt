@@ -1,6 +1,16 @@
 MPFever - Changelog
 ===================
 
+0.9.16 - (in progress)
+
+  - FIX: MPFever's window did not answer for up to several minutes before the game started, with many mods installed (Domi, 7
+    minutes). At each start it read the files of every installed mod, the ones no game uses too, before it started the game, to
+    find the ones that only change the interface. The game now starts at once, the mods are read in the background (the bar at the
+    bottom of the window says so), and what was found is kept in mpfever_mods.txt beside MPFever.exe: the next time, only the mods
+    that changed are read. After an update of MPFever they are all read once more, in the background. A player who joins a game
+    before the end of that reading waits for the host's mods only, as before. MPFEVER_MODSLATER=0: read before the game starts, as
+    before; MPFEVER_MODSKNOWN=0: nothing kept.
+
 0.9.15 - 2026-12-29
 
   - AUTOTEST: the station edit scenario (conedit) edits this player's own buildings only, for their owner. With both games

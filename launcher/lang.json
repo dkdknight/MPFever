@@ -19241,6 +19241,32 @@
       "zh-CN": "这条街道属于 %s 且未共享：你不能在上面建造。",
       "zh-TW": "這條街道屬於 %s 且未共享：你不能在上面建造。"
     },
+    "Reading your mods in the background ({0} of {1}): you can play.": {
+      "de": "Deine Mods werden im Hintergrund gelesen ({0} von {1}): Du kannst spielen.",
+      "es": "Leyendo tus mods en segundo plano ({0} de {1}): puedes jugar.",
+      "it": "Lettura delle tue mod in background ({0} di {1}): puoi giocare.",
+      "nl": "Je mods worden op de achtergrond gelezen ({0} van {1}): je kunt spelen.",
+      "pl": "Odczytywanie modów w tle ({0} z {1}): możesz grać.",
+      "pt-BR": "Lendo seus mods em segundo plano ({0} de {1}): você pode jogar.",
+      "ru": "Чтение ваших модов в фоне ({0} из {1}): можно играть.",
+      "ja": "バックグラウンドで MOD を読み込み中（{0} / {1}）：プレイできます。",
+      "ko": "백그라운드에서 모드를 읽는 중 ({1}개 중 {0}개): 플레이할 수 있습니다.",
+      "zh-CN": "正在后台读取你的模组（{0}/{1}）：你可以开始游戏。",
+      "zh-TW": "正在背景讀取你的模組（{0}/{1}）：你可以開始遊戲。"
+    },
+    "Installed mods read in the background: {0} in {1} s.": {
+      "de": "Installierte Mods im Hintergrund gelesen: {0} in {1} s.",
+      "es": "Mods instalados leídos en segundo plano: {0} en {1} s.",
+      "it": "Mod installate lette in background: {0} in {1} s.",
+      "nl": "Geïnstalleerde mods op de achtergrond gelezen: {0} in {1} s.",
+      "pl": "Zainstalowane mody odczytane w tle: {0} w {1} s.",
+      "pt-BR": "Mods instalados lidos em segundo plano: {0} em {1} s.",
+      "ru": "Установленные моды прочитаны в фоне: {0} за {1} с.",
+      "ja": "インストール済み MOD をバックグラウンドで読み込みました：{0} 個、{1} 秒。",
+      "ko": "설치된 모드를 백그라운드에서 읽음: {0}개, {1}초.",
+      "zh-CN": "已在后台读取已安装的模组：{0} 个，用时 {1} 秒。",
+      "zh-TW": "已在背景讀取已安裝的模組：{0} 個，耗時 {1} 秒。"
+    },
     "The game's DLCs on this PC: ": {
       "de": "DLCs des Spiels auf diesem PC: ",
       "es": "DLC del juego en este PC: ",
