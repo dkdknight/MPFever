@@ -478,14 +478,31 @@ local function setup()
 		end
 		return s
 	end
-	-- (0.9.14, #684) the class that makes a text of this width go on to a second line (mpfever_wrap.css.lua: the widths by 10,
-	-- rounded down); "" without a width, or with MPFEVER_TEXTWRAP=0
-	local function wrapClass(width)
-		if type(width) ~= "number" or width < 40 or os.getenv("MPFEVER_TEXTWRAP") == "0" then return "" end
-		return ", mpfw-" .. string.format("%d", math.floor(math.min(width, 1700) / 10) * 10)
+	-- (0.9.14, #684) A long text goes on to a second line: the game no longer wraps a text by its "width". It does by the style
+	-- "textAutoWrap", which an inline style cannot give, and the main menu does not load a mod's style sheets (seen on
+	-- 2026-12-29: mpfever_wrap.css.lua works in a game only). The menu's own style sheet has a rule of names alone that gives it,
+	-- the release notes' ("!main-menu-notice !release-note TextView", "left" for the left side): a text that may be longer than
+	-- its width is put in two plain boxes of these names, at that width; a shorter one is drawn as before. The width a text takes
+	-- is counted from above: 10 pixels a letter of the body font at its largest size, 20 for a letter of the Asian scripts.
+	-- "tooltipWhenClipped": the whole text in a tooltip, should it be cut all the same. MPFEVER_TEXTWRAP=0: as before
+	local wrapOff = os.getenv("MPFEVER_TEXTWRAP") == "0"
+	local function longText(s, width)
+		if wrapOff or type(width) ~= "number" or width < 40 then return false end
+		s = tostring(s or "")
+		local n = 0
+		for i = 1, #s do
+			local b = s:byte(i)   -- (a letter's first byte: 224 and over for one of three bytes or more)
+			n = n + (b >= 224 and 20 or (b < 128 or b >= 192) and 10 or 0)
+		end
+		return n > width
 	end
 	local function text(s, class, width)
-		return builtin.TextView{ meta = { class = (class or "font-scale-body") .. wrapClass(width) }, text = s, width = width and math.floor(width) or nil }
+		class = class or "font-scale-body"
+		local w = width and math.floor(width) or nil
+		if not longText(s, width) then return builtin.TextView{ meta = { class = class }, text = s, width = w } end
+		local view = builtin.TextView{ meta = { class = class .. ", left", styleSheet = style{ size = { w, -1 } } }, text = s, tooltipWhenClipped = s }
+		local note = builtin.Component{ meta = { class = "release-note" }, layout = builtin.BoxLayout{ orientation = V, children = { view } } }
+		return builtin.Component{ meta = { class = "main-menu-notice" }, layout = builtin.BoxLayout{ orientation = V, children = { note } } }
 	end
 	-- (some of the game's icons are large pictures: always a fixed size)
 	local function icon(path, size)

@@ -31,8 +31,12 @@ MPFever - Changelog
     sends a build, with Parallel Tracks' numbers, its free track, or Organic Towns' with node configurations).
   - FIX (#684): the long texts of MPFever's lobby page and Hub (the descriptions of the game options first) stayed on one line
     and were cut at the edge of their card: the game no longer wraps a text by the width given to it. The mod now has a style
-    sheet (mpfever_wrap.css.lua) and every text of the body that is given a width goes on to a second line; the headings stay
-    on their line. MPFEVER_TEXTWRAP=0: as before.
+    sheet for the Hub (mpfever_wrap.css.lua): every text of the body that is given a width goes on to a second line, the
+    headings stay on their line. In the main menu, where the game loads no mod's style sheet, the lobby's long texts use the
+    menu's own rule (the release notes'), with the whole text as a tooltip if it is cut. MPFEVER_TEXTWRAP=0: as before.
+  - TESTS: tests/run_all.py runs several tests at once (a quarter of the PC's threads, 6 at most; MPFEVER_TESTJOBS), those with
+    a port or a time to measure alone; test_autotestmodule098.py reads the mod in 1 s instead of 280. The whole suite: 107 s
+    instead of 402 here, the same tests.
   - FIX (#694, #664): the town tools of the game's sandbox mode (the mod Sandbox: the town builder and "remove a town") were
     not synchronised. They are tools of the game's own code: their command goes into the command list of the game of the
     player who clicks and never through a script, so MPFever saw nothing and sent nothing, and the town existed (or was gone)
