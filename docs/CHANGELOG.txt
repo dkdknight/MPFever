@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-0.9.15 - (in progress)
+0.9.15 - 2026-12-29
 
   - AUTOTEST: the station edit scenario (conedit) edits this player's own buildings only, for their owner. With both games
     editing at once, the one refused went on to another company's depot: the games parted for "money,owners" (one PC), then,
