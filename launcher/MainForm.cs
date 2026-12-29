@@ -442,7 +442,8 @@ namespace MPFever
         // away), see StepsWindow; at the first check where it differs, every game keeps its drift rings, see stepsDumped)
         // ((0.9.8, #502) "loadDigest": the loaded world at its first step, entity count and free-id queue, see OnLoadSplit; "loadMods":
         // the personal mods of each game's load, told with it)
-        static readonly HashSet<string> DiagnosticParts = new HashSet<string> { "buildIds", "personsDigest", "stepsDigest", "industriesDigest", "loadDigest", "loadMods" };
+        // ((0.9.14, #666) "timeOfDay": each PC's own clock when a player chose the calendar's "Local" mode, see TodDiagnostic)
+        static readonly HashSet<string> DiagnosticParts = new HashSet<string> { "buildIds", "personsDigest", "stepsDigest", "industriesDigest", "loadDigest", "loadMods", "timeOfDay" };
         // (0.8.3) the drift rings asked for once per run at the first check whose steps' digests differ (a reload starts a new run)
         bool stepsDumped;
         // (0.8.4) the risky personal mods of this player's load last told in the chat (see Mods.RiskyPlan), once per session
@@ -451,7 +452,27 @@ namespace MPFever
         // game state that is never a local measure, even when it differs right after a reload (a company a game missed must be seen)
         // ((0.7.5) "edges2": the segments' second half, see the checks' halves in the bridge's simHash)
         // ((0.7.13) "personsDigest", a diagnostic: still logged after a reload, never "a local measure")
-        static readonly HashSet<string> NeverLocalParts = new HashSet<string> { "companies", "money", "owners", "loans", "edges", "edges2", "ages", "buildIds", "constructions", "lines", "personsDigest", "stepsDigest", "industriesDigest", "loadDigest", "loadMods" };
+        static readonly HashSet<string> NeverLocalParts = new HashSet<string> { "companies", "money", "owners", "loans", "edges", "edges2", "ages", "buildIds", "constructions", "lines", "timeOfDay", "personsDigest", "stepsDigest", "industriesDigest", "loadDigest", "loadMods" };
+        // (0.9.14, #666: laura and rafael, 2026-12-24 13:51, 0.9.13) "timeOfDay" is no state of the game once a player chooses the
+        // calendar's "Local" mode: each game then shows the time of its own PC. Two checks in a row said "OUT OF SYNC (timeOfDay:
+        // laura=49910 | rafael#4=49911)", then 49920 against 49921, and every game was reloaded for one second between two clocks
+        // (the sixth reload of that session, 110 MB sent). The time of day is a diagnostic part now: logged, never a reason to
+        // reload, never "a local measure". The sky that follows the game's time stays compared, by the calendar's own state
+        // ("script:gametime"). MPFEVER_TODCHECK=1: a reason to reload, as before (read once, when MPFever starts).
+        internal static readonly bool TodIsDiagnostic = TodDiagnostic(DiagnosticParts, NeverLocalParts, Environment.GetEnvironmentVariable("MPFEVER_TODCHECK"));
+        /// <summary>(0.9.14, #666) Takes "timeOfDay" out of the diagnostic parts when MPFEVER_TODCHECK is "1" (the behaviour before
+        /// 0.9.14); says whether the time of day is a diagnostic part.</summary>
+        internal static bool TodDiagnostic(HashSet<string> diagnostic, HashSet<string> neverLocal, string todCheck)
+        {
+            if (todCheck != "1") return diagnostic.Contains("timeOfDay");
+            diagnostic.Remove("timeOfDay");
+            neverLocal.Remove("timeOfDay");
+            return false;
+        }
+        /// <summary>(0.9.14, #666) What the diagnostic lines of a check are compared by, to log them once until they change: each
+        /// line with its values, the time of day by its name alone (two PCs' clocks give other values at every check: one line, not
+        /// one per check).</summary>
+        internal static string DiagSignature(IEnumerable<string> diag) => string.Join(";", diag.Select(d => DiffKey(d) == "timeOfDay" ? "timeOfDay" : d));
         // the simulation's own state (passengers boarding, vehicle positions, the towns and what follows them): it used to drift
         // by itself (the game's Lua walked its tables in a different order on every PC, fixed in 0.3.4), so it was only reloaded
         // when it lasted. The games now stay identical: a difference there comes from an action applied differently and must be
@@ -6019,7 +6040,7 @@ namespace MPFever
             // the diagnostic parts go to the log only, muted and once until they change: they are no drift, and the players
             // saw "slight drift (buildIds)" check after check for nothing (test of 2026-10-27, the host's list stayed at 88)
             var diag = diffs.Where(d => DiagnosticParts.Contains(DiffKey(d))).ToList();
-            string diagNow = string.Join(";", diag);
+            string diagNow = DiagSignature(diag);
             if (diagNow != lastDiagDiffs) foreach (var d in diag) Log.Dim("    (diagnostic) " + d);
             lastDiagDiffs = diagNow;
             // (0.8.3) the steps' digests differ: the games' entities parted within the last minute; every game keeps its drift

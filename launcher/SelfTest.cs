@@ -132,6 +132,7 @@ namespace MPFever
             ok &= RunLoadUnsafe0913();
             ok &= RunModFlood0913();
             ok &= RunBuiltInCheck0914();
+            ok &= RunTodCheck0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
         }
@@ -255,6 +256,30 @@ namespace MPFever
                 Mods.NoteLaunch();
                 try { Directory.Delete(root, true); } catch { }
             }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #666) The time of day is a diagnostic part of the sync checks (two PCs' clocks in the calendar's "Local"
+        /// mode): MainForm.TodDiagnostic, DiagSignature, WantsWorldDump.</summary>
+        static bool RunTodCheck0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 time of day: " + what); ok &= cond; }
+            bool old = Environment.GetEnvironmentVariable("MPFEVER_TODCHECK") == "1";
+            Check(MainForm.TodIsDiagnostic == !old && MainForm.WantsWorldDump("timeOfDay") == old, "a diagnostic part: no whole dump asked for it (MPFEVER_TODCHECK=1: as before)");
+            Check(MainForm.WantsWorldDump("script:gametime") && MainForm.WantsWorldDump("vehicles"), "  the calendar's own state and the vehicles: compared as before");
+            var diag = new HashSet<string> { "buildIds", "timeOfDay" };
+            var never = new HashSet<string> { "money", "timeOfDay" };
+            Check(MainForm.TodDiagnostic(diag, never, null) && diag.Contains("timeOfDay") && never.Contains("timeOfDay"), "  by default: in both lists (logged, never \"a local measure\")");
+            Check(MainForm.TodDiagnostic(diag, never, "0") && diag.Count == 2, "  MPFEVER_TODCHECK=0: the same");
+            Check(!MainForm.TodDiagnostic(diag, never, "1") && !diag.Contains("timeOfDay") && !never.Contains("timeOfDay") && diag.Contains("buildIds") && never.Contains("money"),
+                "  MPFEVER_TODCHECK=1: out of both lists, a reason to reload as before");
+            // #666: two checks, the clocks one second apart both times: one line in the log, not one per check
+            var c1099 = new[] { "timeOfDay: laura=49910 | rafael#4=49911" };
+            var c1100 = new[] { "timeOfDay: laura=49920 | rafael#4=49921" };
+            Check(MainForm.DiagSignature(c1099) == MainForm.DiagSignature(c1100) && MainForm.DiagSignature(c1099) != "", "#666's two checks: the same diagnostic, logged once");
+            Check(MainForm.DiagSignature(new[] { "buildIds: a=1 | b=2" }) != MainForm.DiagSignature(new[] { "buildIds: a=1 | b=3" })
+                && MainForm.DiagSignature(new[] { "buildIds: a=1 | b=2", c1099[0] }) != MainForm.DiagSignature(c1099), "  the other diagnostic parts: logged again when a value changes, as before");
             return ok;
         }
 

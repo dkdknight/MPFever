@@ -18,6 +18,11 @@ MPFever - Changelog
     before any other, also for a mod the host has from the Mod Hub): another version shows as "other version than the
     host's" on the Multiplayer page, with the copy to take out of that folder, and the host's game is not loaded until the
     files are the same. The game's own mods (mods\release) are left alone. MPFEVER_BUILTINCHECK=0: not compared, as before.
+  - FIX (#666): with the calendar's "Local" mode each game shows the time of its own PC, and MPFever took that time of day for
+    a state of the game: two PCs whose clocks were one second apart were "OUT OF SYNC (timeOfDay: 49910 | 49911)" at every
+    check and every game was reloaded for nothing. The time of day is now a diagnostic measure: written to the log once, never
+    a reason to reload. The sky that follows the game's time is still compared, by the calendar's own state.
+    MPFEVER_TODCHECK=1: a reason to reload, as before.
 
 0.9.13 - 2026-12-24
 
