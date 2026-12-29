@@ -3,8 +3,10 @@ MPFever - Changelog
 
 0.9.15 - (in progress)
 
-  - AUTOTEST: the station edit scenario (conedit) builds for the owner of what it replaces, as the game's tool does: with
-    both games editing at once it gave another company's depot to its own player on the builder's game only.
+  - AUTOTEST: the station edit scenario (conedit) edits this player's own buildings only, for their owner. With both games
+    editing at once, the one refused went on to another company's depot: the games parted for "money,owners" (one PC), then,
+    built for its owner, for one piece of street (two PCs, 2026-12-29). Between separate companies such a build is refused on
+    every game before it is made (SIM.buildGuardWhy). MPFEVER_CONEDIT_ANY=1: every owner's buildings.
 
 0.9.14 - 2026-12-29
 

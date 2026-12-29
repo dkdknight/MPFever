@@ -1006,12 +1006,21 @@ H.conedit = function(from, p)
 	-- candidates against a street, a refused one makes way for the next. Modular stations only when asked by file name: a scripted
 	-- rebuild of one crashes the builder's game ("Construction impossible", then a crash), and real station edits are not replayed
 	local want = os.getenv("MPFEVER_CONEDIT_FILE")
+	-- (0.9.15) this player's own buildings only, as the game's tool: a player's edit of another company's depot, which no tool lets
+	-- through, gave the depot's own piece of street to the player on the other game (two PCs, 2026-12-29, "owners").
+	-- MPFEVER_CONEDIT_ANY=1: every owner's, as before
+	local mine = api.engine.util.getPlayer()
+	local any, others = os.getenv("MPFEVER_CONEDIT_ANY") == "1", 0
 	local cands = {}
 	for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
 		local okc, c = pcall(function() return api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION) end)
 		if okc and c then
 			local f = tostring(c.fileName)
 			local street = f:find("street", 1, true) or f:find("modular_terminal", 1, true) or f:find("depot", 1, true)
+			if street and not any then
+				local okO, owner = pcall(R.ownerOf, e)
+				if not okO or owner ~= mine then street = nil; others = others + 1 end
+			end
 			if not want and f:find("modular_station", 1, true) then street = nil end
 			local has = false
 			pcall(function() has = #c.stations > 0 or #c.depots > 0 end)
@@ -1019,6 +1028,7 @@ H.conedit = function(from, p)
 		end
 	end
 	table.sort(cands, function(x, y) return x.e < y.e end)
+	log("AUTOTEST conedit: " .. #cands .. " building(s) of player " .. tostring(mine) .. " to try, " .. others .. " of other owners left alone")
 	if #cands == 0 then log("AUTOTEST conedit: no construction against a street"); AUTO.results[#AUTO.results + 1] = "conedit: none"; return autoFinish() end
 	local tries = 0
 	local tryOne
