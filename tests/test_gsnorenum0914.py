@@ -12,9 +12,9 @@ The real code is run through lupa: C.rebuildArgs and all it calls from mpfever_c
 C.gsNodeTries, the forms' list, buildCommand and the lines of executeActionOnce that choose the forms. The game's factory is a
 stand-in that does what the reports show: it raises "Unknown exception" when a new segment with a street template has the number
 of a new node (one key twice in CreateShapes' map), and counts it.
-  - as it is: the build is refused before the factory is called (0 calls, 0 assertions), with its reason;
-  - MPFEVER_GSRAWFIRST=1: the mod's own form alone, with the mod's numbers: one call, accepted ('full/raw'); a factory that
-    refuses it: one call, not replayable, no other form;
+  - as it is: the mod's own form alone, with the mod's numbers: one call, accepted ('full/raw'); a factory that refuses it:
+    one call, not replayable, no other form;
+  - MPFEVER_GSRAWFIRST=0: the build is refused before the factory is called (0 calls, 0 assertions), with its reason;
   - MPFEVER_GSNORENUM=0: as before, three assertions then 'bare' (the bug);
   - Organic Towns' numbering (segments first, nodes after) the same;
   - a tool's compact form with new nodes sent by a script: refused the same way;
@@ -175,8 +175,8 @@ def run(L, args, tok="gsmod-1798277089-Scholl", fn="makeWorldBuildProposalCmd", 
             "asserts": L.eval("ASSERTS"), "seen": list(L.eval("SEEN").values()), "logs": list(L.eval("LOGS").values())}
 
 
-print("as it is")
-L = runtime()
+print("MPFEVER_GSRAWFIRST=0: refused before the factory")
+L = runtime({"MPFEVER_GSRAWFIRST": "0"})
 check(L.eval("COMMON.gsNodeBuild({ fn = 'makeWorldBuildProposalCmd', tok = 'gsmod-1-x', args = %s })" % PT) == 3, "C.gsNodeBuild: Scholl:3 adds 3 nodes")
 r = run(L, PT)
 check(r["calls"] == 0 and r["asserts"] == 0, "Scholl:3: the factory is not called at all: no assertion can be raised", r)
@@ -201,8 +201,8 @@ L.execute("COMMON.winCommand = function(a) return { window = a.win.kind } end")
 r = run(L, PT, extra=win)
 check(r["cmd"] is True and r["label"] == "window signal" and r["calls"] == 0, "a window's build goes the window's way, as before", r)
 
-print("MPFEVER_GSRAWFIRST=1: the mod's own form")
-L = runtime({"MPFEVER_GSRAWFIRST": "1"})
+print("as it is: the mod's own form")
+L = runtime()
 r = run(L, PT)
 check(r["calls"] == 1 and r["asserts"] == 0 and r["cmd"] is True and r["label"] == "full/raw" and r["nerr"] == 0, "Scholl:3: one call, accepted as 'full/raw'", r)
 check(r["seen"] == ["nodes -1003,-1001,-1002 segments -1,-2"], "  with the mod's own numbers", r["seen"])
@@ -224,7 +224,7 @@ r = run(L, PT)
 check(r["asserts"] == 3 and r["calls"] == 4 and r["cmd"] is True and r["label"] == "bare" and r["nerr"] == 3,
       "Scholl:3: three assertions of the factory, then 'bare' after 3 refused forms (the bug)", r)
 check(r["seen"][:1] == ["nodes -1,-2,-3 segments -1,-2"], "  the forms numbered again: a node and a segment with one number", r["seen"])
-L = runtime({"MPFEVER_GSNORENUM": "0", "MPFEVER_GSRAWFIRST": "1"})
+L = runtime({"MPFEVER_GSNORENUM": "0", "MPFEVER_GSRAWFIRST": "0"})
 r = run(L, PT)
 check(r["asserts"] == 3 and r["label"] == "bare", "  MPFEVER_GSRAWFIRST alone does nothing then", r)
 

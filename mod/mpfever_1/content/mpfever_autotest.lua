@@ -1975,16 +1975,15 @@ end
 -- street segments from a dead end of the savegame over two new nodes, written as a mod's game script sends a build: a
 -- makeWorldBuildProposalCmd in the game's own form (streetProposal) with a "gsmod-" token, numbered as the mods number theirs,
 -- without overlap. As Parallel Tracks (#674): the nodes -1001 and -1002, the segments -1 and -2, the player's own, the player's
--- context with the terrain aligned, playerInitiated true. MPFEVER_MODSTREET_NUM=ot, as Organic Towns (#665): the segments -1 and
+-- context with the terrain aligned, playerInitiated true. MPFEVER_MODSTREET_NUM=track: its track of #674 beside the network,
+-- three new nodes. MPFEVER_MODSTREET_NUM=ot, as Organic Towns (#665, with its node configurations): the segments -1 and
 -- -2 first, the nodes -3 and -4 after, nobody's, a context with player -1, playerInitiated false. The form is first given to this
 -- game's own factory, as the mod does before it sends (refused there: the scenario's form is wrong, nothing is shipped, nothing
 -- is proven). What it must show:
---   - as it is (MPFEVER_GSRAWFIRST not set): each game says "refused on every game: a script's build that adds nodes (2)" for
---     each build, no street is built on any game, NO "Assertion" line (pr.second, street_util::CreateShapes) in any game's
---     stdout.txt, the games stay in sync;
---   - MPFEVER_GSRAWFIRST=1 (to be proven on two PCs before it is on by default): each game says "rebuilt as 'full/raw'", the
---     street is built on every game with the same nodes and segments (the last line: "2 of 2 built"), no "Assertion" line, the
---     games stay in sync;
+--   - as it is: each game says "rebuilt as 'full/raw'" for each build, the street is built on every game with the same nodes and
+--     segments (the last line: "2 of 2 built"), NO "Assertion" line (pr.second, street_util::CreateShapes) in any game's
+--     stdout.txt, the games stay in sync (seen on 2026-12-29 with both numberings);
+--   - MPFEVER_GSRAWFIRST=0: "refused on every game: a script's build that adds nodes (2)", no street on any game, no "Assertion";
 --   - MPFEVER_GSNORENUM=0 (as before; test games only: it raises the assertions on purpose and can end the game): three
 --     "pr.second" lines per build in each game's stdout.txt, "rebuilt as 'bare' after 3 refused form(s)", no street.
 -- With MPFEVER_TOGETHER=1 both games send at once, as two players' mods do (each game's log then counts both games' builds).
@@ -1997,6 +1996,7 @@ H.modstreet = function(from, p)
 	local ok, err = pcall(function()
 		local n = tonumber(os.getenv("MPFEVER_MODSTREET_N") or "2") or 2
 		local ot = os.getenv("MPFEVER_MODSTREET_NUM") == "ot"
+		local track = os.getenv("MPFEVER_MODSTREET_NUM") == "track"
 		local ends, edgeOf = deadEnds()
 		if #ends == 0 then say("no dead end on this map"); return autoFinish() end
 		-- (every node's place, once: a dead end is taken only with nothing of the network where its two new nodes go)
@@ -2011,10 +2011,10 @@ H.modstreet = function(from, p)
 		end
 		-- (this game's mod.log from here on, for the last line)
 		local logAt = 0
-		pcall(function() local fh = io.open(C.DIR .. BS .. "mod.log", "rb"); if fh then logAt = fh:seek("end") or 0; fh:close() end end)
+		pcall(function() local fh = C.IO.open(C.DIR .. BS .. "mod.log", "rb"); if fh then logAt = fh:seek("end") or 0; fh:close() end end)
 		local function logCounts()
 			local txt = ""
-			pcall(function() local fh = io.open(C.DIR .. BS .. "mod.log", "rb"); if fh then fh:seek("set", logAt); txt = fh:read("*a") or ""; fh:close() end end)
+			pcall(function() local fh = C.IO.open(C.DIR .. BS .. "mod.log", "rb"); if fh then fh:seek("set", logAt); txt = fh:read("*a") or ""; fh:close() end end)
 			local function count(pat) local c = 0; for _ in txt:gmatch(pat) do c = c + 1 end; return c end
 			return { refused = count("refused on every game: a script's build that adds nodes"), raw = count("rebuilt as 'full/raw'"),
 				bare = count("rebuilt as 'bare'"), lost = count("BUILD NOT REPLAYABLE") }
@@ -2048,11 +2048,11 @@ H.modstreet = function(from, p)
 						if nodeAt(pl.a) and nodeAt(pl.b) then built = built + 1 end
 					end
 					local c = logCounts()
-					local mode, good = "MPFEVER_GSRAWFIRST not set: refused before any form is made", built == 0 and c.refused >= #places and c.bare == 0 and c.raw == 0
+					local mode, good = "as it is: the mod's own form", built == #places and c.raw >= #places and c.bare == 0
 					if os.getenv("MPFEVER_GSNORENUM") == "0" then
 						mode, good = "MPFEVER_GSNORENUM=0: the ten forms of before", c.bare >= #places
-					elseif os.getenv("MPFEVER_GSRAWFIRST") == "1" then
-						mode, good = "MPFEVER_GSRAWFIRST=1: the mod's own form", built == #places and c.raw >= #places and c.bare == 0
+					elseif os.getenv("MPFEVER_GSRAWFIRST") == "0" then
+						mode, good = "MPFEVER_GSRAWFIRST=0: refused before any form is made", built == 0 and c.refused >= #places and c.bare == 0 and c.raw == 0
 					end
 					say(built .. " of " .. #places .. " built (both new nodes here); this game's log: " .. c.refused .. " refused before any form, " .. c.raw
 						.. " rebuilt as 'full/raw', " .. c.bare .. " as 'bare', " .. c.lost .. " not replayable"
@@ -2095,10 +2095,14 @@ H.modstreet = function(from, p)
 				ne.comp = bn
 				return ne
 			end
+			local TRACK = "::/infrastructure/track/simple/simple.street"
+			local template = track and (TRACK .. "_template") or info.c.roadTemplate
+			local lanes = C.templateLanes(template)
+			if not lanes then error("no template lanes for " .. tostring(template)) end
 			local function seg(id, n0, n1, q0, q1)
 				local e = api.type.SegmentAndEntity.new()
 				e.entity = id
-				e.type = 0
+				e.type = track and 1 or 0
 				local c = e.comp
 				c.node0 = n0
 				c.node1 = n1
@@ -2109,14 +2113,13 @@ H.modstreet = function(from, p)
 				c.typeIndex = -1
 				-- (the lanes and both ends' places, as the mods' builds of the reports hold them: without the lanes the factory raises
 				-- an "Unknown exception" and nothing is shipped, run of 2026-12-29)
-				local lanes = C.templateLanes(info.c.roadTemplate)
-				if not lanes then error("no template lanes for " .. tostring(info.c.roadTemplate)) end
 				c.laneConfigs = lanes
 				c.position0 = vec(q0)
 				c.position1 = vec(q1)
-				c.roadTemplate = info.c.roadTemplate
-				c.roadStyle = info.c.roadStyle
-				c.roadType = info.c.roadType
+				c.roadTemplate = template
+				c.roadStyle = track and TRACK or info.c.roadStyle
+				c.roadType = track and 0 or info.c.roadType
+				if track then c.distance = 5 end
 				e.comp = c
 				local se = api.type.BaseEdgeStreet.new()
 				se.precedenceNode0 = 2
@@ -2131,13 +2134,42 @@ H.modstreet = function(from, p)
 			end
 			local sp = api.type.SimpleProposal.new()
 			local ssp = sp.streetProposal
-			ssp.nodesToAdd = { node(idA, a), node(idB, b) }
-			ssp.edgesToAdd = { seg(idS1, nd, idA, pn, a), seg(idS2, idA, idB, a, b) }
+			if track then
+				-- (Parallel Tracks' build of #674: a track of its own beside the network, three new nodes and no old one)
+				local dx, dy = (b.x - a.x) / 40, (b.y - a.y) / 40
+				local m = { x = a.x + dx * 20, y = a.y + dy * 20 }
+				m.z = (a.z + b.z) / 2
+				ssp.nodesToAdd = { node(-1003, b), node(-1001, a), node(-1002, m) }
+				ssp.edgesToAdd = { seg(idS1, -1001, -1002, a, m), seg(idS2, -1002, -1003, m, b) }
+			else
+				ssp.nodesToAdd = { node(idA, a), node(idB, b) }
+				ssp.edgesToAdd = { seg(idS1, nd, idA, pn, a), seg(idS2, idA, idB, a, b) }
+			end
+			-- (Organic Towns' builds, 377 of the 408 kept builds with new nodes: a configuration for each new node and for the
+			-- old one the street leaves from, whose own is taken away. The lanes 1 and 2 meet as in theirs, on a street of 4 lanes)
+			if ot then
+				local four = #lanes == 4
+				local function cfg(entity, s0, s1, walk)
+					local lc = {}
+					if four and s1 then
+						lc[1] = { segment0 = s0, lane0 = 1, segment1 = s1, lane1 = 2, withRoad = true }
+						lc[2] = { segment0 = s1, lane0 = 1, segment1 = s0, lane1 = 2, withRoad = true }
+					end
+					return { entity = entity, comp = { laneConnections = lc, crosswalks = walk and { walk } or {}, trafficLightPreference = 2 } }
+				end
+				local okN, had = pcall(function() return api.engine.getComponent(nd, api.type.ComponentType.BASE_NODE_CONFIG) end)
+				if okN and had then ssp.nodeConfigsToRemove = { nd } end
+				ssp.nodeConfigsToAdd = C.nodeConfigs({ cfg(nd, info.e, idS1, info.e), cfg(idA, idS1, idS2), cfg(idB, idS2, nil) })
+				say("build " .. k .. ": 3 node configurations (" .. (four and "lanes joined" or (#lanes .. " lanes: none joined")) .. "), the old node's own " .. ((okN and had) and "taken away" or "none"))
+			end
 			sp.streetProposal = ssp
 			local ctx = nil
 			if ot then
 				ctx = api.type.Context.new()
 				ctx.player = -1
+				ctx.checkTerrainAlignment = true
+				ctx.gatherBuildings = true
+				ctx.gatherFields = true
 			else
 				ctx = playerContext()
 				ctx.checkTerrainAlignment = true

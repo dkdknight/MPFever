@@ -1804,11 +1804,12 @@ end
 -- possible") and the mod was told its build was made. In the stored reports more than a thousand such builds went that way and
 -- none was built; on the game's build 40464 the first of these assertions in a game process ended the game four times out of ten
 -- (#651 #665 #674 #675: one "pr.second" line, then nothing, exit code 0xCFFFFFFF). Such a build is no longer tried in a renumbered
--- form nor in the 'bare' one: it is refused before the factory is called, the same way on every game, and the mod's callback gets
--- the failure. MPFEVER_GSRAWFIRST=1 (off: not proven in the game yet, autotest "modstreet"): the mod's own form is tried instead,
--- as the mod numbered it and with all its node configurations ('full/raw', the form its own game's factory accepted; the two
--- builds of the reports that got as far as that form passed, and the one with a known verdict was built, #565); refused, the
--- build is not replayable, on every game alike. Not concerned: a build that adds no node (about 3100 in the reports, all rebuilt
+-- form nor in the 'bare' one: the mod's own form alone is given to the factory, as the mod numbered it and with all its node
+-- configurations ('full/raw', the form its own game's factory accepted a moment before; the two builds of the reports that got as
+-- far as that form passed, and the one with a known verdict was built, #565). Proven in the game on 2026-12-29 (autotest
+-- "modstreet", two games: streets numbered as Parallel Tracks and as Organic Towns do, all built on both games, in sync, no
+-- assertion). Refused, the build is not replayable, on every game alike. MPFEVER_GSRAWFIRST=0: such a build is refused before the
+-- factory is called, the same way on every game, and the mod's callback gets the failure. Not concerned: a build that adds no node (about 3100 in the reports, all rebuilt
 -- as 'full' at once), a window's build (C.winOf), a computer company's builds (tok "ai": left on the forms of before).
 -- MPFEVER_GSNORENUM=0: the ten forms of before, in their order.
 -- Returns the number of nodes the build adds, or nil (not concerned)
@@ -1823,10 +1824,10 @@ C.gsNodeBuild = function(a)
 	local n = #nodes
 	return n > 0 and n or nil
 end
--- the forms tried for such a build: none, or the mod's own alone (MPFEVER_GSRAWFIRST=1)
+-- the forms tried for such a build: the mod's own alone, or none (MPFEVER_GSRAWFIRST=0)
 C.gsNodeTries = function()
-	if os.getenv("MPFEVER_GSRAWFIRST") == "1" then return { { v = "full", raw = true } } end
-	return {}
+	if os.getenv("MPFEVER_GSRAWFIRST") == "0" then return {} end
+	return { { v = "full", raw = true } }
 end
 
 -- Ways to rebuild a captured build, tried in this order; a factory failure has no side effect, so the same sequence
@@ -2399,12 +2400,12 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 	-- (0.9.4) a railroad crossing's or a signal's window build: made again here from what it was made of (C.winCommand)
 	local winBuild = isBuild and C.winOf(a) ~= nil
 	-- (0.9.14, #665 #674 #675) a script's build that adds nodes: no renumbered form and no 'bare' form any more, see C.gsNodeBuild.
-	-- Refused here, before the factory is called, as any build refused on every game (its replay count is given back by the
-	-- callers); with MPFEVER_GSRAWFIRST=1, the mod's own form alone
+	-- The mod's own form alone; with MPFEVER_GSRAWFIRST=0 refused here, before the factory is called, as any build refused on every
+	-- game (its replay count is given back by the callers)
 	local gsNodes = (isBuild and not winBuild) and C.gsNodeBuild(a) or nil
 	local gsTries = gsNodes and C.gsNodeTries() or nil
 	if gsTries and #gsTries == 0 then
-		result.err = "a script's build that adds nodes (" .. gsNodes .. ") is not rebuilt in a session yet: its renumbered forms can stop the game"
+		result.err = "a script's build that adds nodes (" .. gsNodes .. ") is not rebuilt in a session (MPFEVER_GSRAWFIRST=0): its renumbered forms can stop the game"
 		log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " refused on every game: " .. result.err)
 		return result
 	end

@@ -478,8 +478,14 @@ local function setup()
 		end
 		return s
 	end
+	-- (0.9.14, #684) the class that makes a text of this width go on to a second line (mpfever_wrap.css.lua: the widths by 10,
+	-- rounded down); "" without a width, or with MPFEVER_TEXTWRAP=0
+	local function wrapClass(width)
+		if type(width) ~= "number" or width < 40 or os.getenv("MPFEVER_TEXTWRAP") == "0" then return "" end
+		return ", mpfw-" .. string.format("%d", math.floor(math.min(width, 1700) / 10) * 10)
+	end
 	local function text(s, class, width)
-		return builtin.TextView{ meta = { class = class or "font-scale-body" }, text = s, width = width and math.floor(width) or nil }
+		return builtin.TextView{ meta = { class = (class or "font-scale-body") .. wrapClass(width) }, text = s, width = width and math.floor(width) or nil }
 	end
 	-- (some of the game's icons are large pictures: always a fixed size)
 	local function icon(path, size)

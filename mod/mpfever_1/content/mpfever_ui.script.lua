@@ -2828,9 +2828,18 @@ U.makeKit = function(builtin)
 		for k, v in pairs(st or {}) do out[k] = v end
 		return out
 	end
-	-- a text; with a width (a whole number: the interface refuses another), the game wraps it there
+	-- (0.9.14, #684) the class that makes a text of this width go on to a second line (mpfever_wrap.css.lua: the widths by 10,
+	-- rounded down); "" without a width, or with MPFEVER_TEXTWRAP=0. A heading (the title and headline fonts) stays on its line
+	-- as before: the menu's entries, the heads of the tables, the cards' titles
+	K.wrapOff = os.getenv("MPFEVER_TEXTWRAP") == "0"
+	function K.wrap(width, class)
+		if type(width) ~= "number" or width < 40 or K.wrapOff then return "" end
+		if class and (class:find("title", 1, true) or class:find("headline", 1, true)) then return "" end
+		return ", mpfw-" .. string.format("%d", math.floor(math.min(width, 1700) / 10) * 10)
+	end
+	-- a text; with a width (a whole number: the interface refuses another), it is wrapped there (K.wrap)
 	function K.text(t, class, cls, width)
-		return builtin.TextView { meta = { class = (class or "font-scale-body") .. (cls and (", " .. cls) or "") }, text = tostring(t or ""),
+		return builtin.TextView { meta = { class = (class or "font-scale-body") .. (cls and (", " .. cls) or "") .. K.wrap(width, class) }, text = tostring(t or ""),
 			width = width and math.floor(width) or nil }
 	end
 	-- (the window draws again every second: the style sheets used over and over are made once, one style sheet can serve many
@@ -2842,11 +2851,11 @@ U.makeKit = function(builtin)
 		return st or nil
 	end
 	function K.muted(t, width)
-		return builtin.TextView { meta = { class = "font-scale-body", styleSheet = cached("muted", function() return K.style { color = K.color("NeutralLight") } end) },
+		return builtin.TextView { meta = { class = "font-scale-body" .. K.wrap(width), styleSheet = cached("muted", function() return K.style { color = K.color("NeutralLight") } end) },
 			text = tostring(t or ""), width = width and math.floor(width) or nil }
 	end
 	function K.colored(t, c, width, class)
-		return builtin.TextView { meta = { class = class or "font-scale-body", styleSheet = K.style { color = c } }, text = tostring(t or ""),
+		return builtin.TextView { meta = { class = (class or "font-scale-body") .. K.wrap(width, class), styleSheet = K.style { color = c } }, text = tostring(t or ""),
 			width = width and math.floor(width) or nil }
 	end
 	-- a small round dot: in a status colour (the game's line colour dot), or in one of the game's colours
