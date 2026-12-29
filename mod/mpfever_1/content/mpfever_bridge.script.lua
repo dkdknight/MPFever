@@ -632,7 +632,11 @@ SDUMP.IDCOMPS = { "SIM_PERSON", "TRANSPORT_VEHICLE", "ANIMAL", "TOWN_BUILDING", 
 
 -- the ring's text: its operations by entity; the order: "-" first, then the game scripts', then the systems' own of the last
 -- `steps` steps; in each the latest step first, then the entity's number
-function SDUMP.idsOf(text, steps, max)
+-- (0.9.14: D2) `reserve` of the `max` lines are kept for the systems' own entities (animals, persons, town buildings: what an
+-- id split is made of): in the reports of 0.9.13 the 4000 lines were all taken by the game scripts' entities of the whole
+-- ring (a mod's custom entities, hundreds a minute), and the entity one game alone had, an animal of the last steps, was not
+-- named. The scripts' take the room the systems' own leave free, and the other way round. No reserve given: as before.
+function SDUMP.idsOf(text, steps, max, reserve)
 	local ops, seen, order = {}, {}, {}
 	local stepsSeen, nSteps, lastStep = {}, 0, nil
 	local lines = {}
@@ -665,8 +669,21 @@ function SDUMP.idsOf(text, steps, max)
 		return a.id < b.id
 	end)
 	local out = {}
-	for i = 1, math.min(#order, max) do out[i] = order[i] end
-	return out, #order, math.min(nSteps, steps)
+	reserve = math.max(0, math.min(tonumber(reserve) or 0, max))
+	if reserve == 0 then
+		for i = 1, math.min(#order, max) do out[i] = order[i] end
+		return out, #order, math.min(nSteps, steps), 0
+	end
+	-- (the list is sorted: the systems' own are its end)
+	local firstSys = #order + 1
+	for i, e in ipairs(order) do if e.rank == 2 then firstSys = i; break end end
+	local nLow, nSys = firstSys - 1, #order - firstSys + 1
+	local takeSys = math.min(nSys, reserve)
+	local takeLow = math.min(nLow, max - takeSys)
+	takeSys = math.min(nSys, max - takeLow)
+	for i = 1, takeLow do out[#out + 1] = order[i] end
+	for i = firstSys, firstSys + takeSys - 1 do out[#out + 1] = order[i] end
+	return out, #order, math.min(nSteps, steps), takeSys
 end
 
 -- what one entity is now, in a line
@@ -717,7 +734,8 @@ function SDUMP.idsWrite(n, text)
 	local t0 = os.clock()
 	local steps = tonumber(os.getenv("MPFEVER_IDSSTEPS") or "") or 300
 	local max = tonumber(os.getenv("MPFEVER_IDSMAX") or "") or 4000
-	local list, all, nSteps = SDUMP.idsOf(text, steps, max)
+	-- ((0.9.14: D2) 1500 of them kept for the systems' own entities, see SDUMP.idsOf. MPFEVER_IDSSYS=0: none kept, as before)
+	local list, all, nSteps, nSys = SDUMP.idsOf(text, steps, max, tonumber(os.getenv("MPFEVER_IDSSYS") or "") or 1500)
 	local lines = {}
 	for i, e in ipairs(list) do
 		local ok, what = pcall(SDUMP.idLine, e.id)
@@ -730,7 +748,8 @@ function SDUMP.idsWrite(n, text)
 			table.concat(lines, NL), NL)
 		f:close()
 	end
-	log(string.format("drift diagnostic: check %s, %d entities named in ids_%s.txt in %.3f s", tostring(n), #list, tostring(n), os.clock() - t0))
+	log(string.format("drift diagnostic: check %s, %d entities named in ids_%s.txt in %.3f s (%d of the engine's systems' own, %d of %d in all)",
+		tostring(n), #list, tostring(n), os.clock() - t0, nSys or 0, #list, all))
 end
 
 -- from the script's update: the native module's file of the pending check, once it is whole (the same size at two looks)

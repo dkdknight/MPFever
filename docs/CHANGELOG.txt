@@ -71,6 +71,9 @@ MPFever - Changelog
     to every player, although nothing has parted yet on a savegame just loaded; with 4 kept drifts a session, these pushed
     out the files of real drifts. That check is no longer kept: the 4 kept ones are the first check of the session's first
     drift and of the last three. MPFEVER_DRIFTKEEPRELOAD=1: as before.
+  - DIAGNOSTIC (what an entity is): the file that names the entities of a drift (ids_<check>.txt, 4000 lines) was filled by
+    a mod's own entities, and the animal or the person one game alone had was not in it. 1500 lines are now kept for the
+    entities of the game's own systems. MPFEVER_IDSSYS=0: as before.
 
 0.9.13 - 2026-12-24
 
