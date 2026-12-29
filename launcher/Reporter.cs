@@ -867,6 +867,11 @@ namespace MPFever
         // (the relay's password and keys, in a settings line or an environment variable echoed by mistake: never in a report)
         static readonly Regex secret = new Regex(@"(?i)\b(relaypw|relaykey|serverpw|serverkey|MPFEVER_RELAYPW|MPFEVER_RELAYKEY|MPFEVER_SERVERPW|MPFEVER_SERVERKEY|MPFEVER_RELAY_PASSWORD|MPFEVER_RELAY_CHECKPOINT_OWNER_KEY|MPFEVER_RELAY_RESUME_WITHOUT_HOST)=(?!\s)\S+", RegexOptions.Compiled);
         static readonly Regex mail = new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", RegexOptions.Compiled);
+        // (0.9.14, #688) the name of a Linux home folder, as a game under Wine or Proton writes it ("Z:/home/<name>/.local/share/
+        // Steam/...", "Z:\home\<name>\...") and as a Linux server does ("/home/<name>/..."). It is not the account Windows
+        // programs see there (Proton's is "steamuser"), so it cannot be looked for by its name: whatever follows a folder "home" at
+        // the root of a path, up to the next separator, space, quote or punctuation. It stayed in the logs of 9 stored reports.
+        static readonly Regex homePath = new Regex(@"(?i)(?<![\w.\-\\/])((?:[a-z]:)?[\\/]+home[\\/]+)([^\\/\s""'<>|*?:,;()\[\]{}=]+)", RegexOptions.Compiled);
 
         static void Init()
         {
@@ -913,6 +918,7 @@ namespace MPFever
             if (string.IsNullOrEmpty(s)) return s;
             Init();
             s = userPath.Replace(s, x => x.Groups[1].Value + "user");
+            s = homePath.Replace(s, x => x.Groups[1].Value + "user");
             if (machine != null) s = machine.Replace(s, "pc");
             s = userdata.Replace(s, x => x.Groups[1].Value + Code("account-", x.Groups[2].Value));
             s = steam64.Replace(s, x => Code("steam-", x.Value));

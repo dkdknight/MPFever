@@ -47,7 +47,8 @@ Most of them can be turned off in MPFever's ⚙ Settings window. They are kept i
 
 - « Report a problem »: MPFever puts the logs of the session in a zip in its reports folder. Before writing the zip, it
   takes out of the text logs your Windows account's and PC's names, your Steam account numbers, public IP addresses and
-  e-mail addresses. Player names, savegame names and the game's settings stay: the logs are about them.
+  e-mail addresses, and since 0.9.14 the name of a Linux home folder (a game under Wine or Proton). Player names, savegame
+  names and the game's settings stay: the logs are about them.
   Since 0.7.13, the game's crash dump (a copy of the game's memory, which may hold addresses and account numbers that
   cannot be taken out) and the session's chat are never put in a report, nor kept from another player's report.
   Since 0.7.15, a crash summary made from that dump on your PC goes in its place (game/crash_summary.txt): the error's

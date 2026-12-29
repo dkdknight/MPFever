@@ -33,6 +33,9 @@ MPFever - Changelog
     a drive of its own: S:\common\Transport Fever 3) was taken for a copy of another store: "experimental support", and joining
     through Steam was turned off. A copy in a folder "common" with Steam's manifest of the game next to that folder
     (appmanifest_3493540.acf) is now known as Steam's. MPFEVER_STEAMPATHOLD=1: by the path alone, as before.
+  - FIX (#688, Linux): « Report a problem » left the name of the Linux home folder in the logs (the game under Wine or Proton
+    writes "Z:/home/<name>/.local/share/Steam/..."): the cleaning only knew the Windows account's name. Whatever follows a
+    folder "home" at the root of a path is now replaced by "user", like the Windows account's name.
 
 0.9.13 - 2026-12-24
 

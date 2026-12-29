@@ -2705,6 +2705,11 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 && c.Contains("100.80.1.2") && c.Contains("10.0.26200.6584") && c.Contains("0.4.6") && !c.Contains("2a01:cb00") && c.Contains("fe80::1"), "report: public addresses only (" + c + ")");
             string d = Redact.Text("mail me at someone.name@example.org please, time 21:34:08");
             Check(!d.Contains("example.org") && d.Contains("21:34:08"), "report: e-mail addresses (" + d + ")");
+            // (0.9.14, #688) a Linux home folder's name, as a game under Proton writes it
+            string h = Redact.Text("Saving to file Z:/home/tux-fan/.local/share/Steam/x and folders: Z:\\home\\tux-fan\\.local, /home/tux-fan/mp \"/home/tux-fan\"\n/home/tux-fan\nhttps://example.net/home/page res/home/textures Z:/home/user/kept (/home/tux-fan) PATH=/home/tux-fan:/usr/bin, /home/tux-fan, x");
+            Check(!h.Contains("tux-fan") && h.Contains("Z:/home/user/.local/share/Steam/x") && h.Contains("Z:\\home\\user\\.local") && h.Contains("/home/user/mp \"/home/user\"\n/home/user\n") && h.Contains("(/home/user) PATH=/home/user:/usr/bin, /home/user, x"),
+                "report: a Linux home folder's name in paths (" + h + ")");
+            Check(h.Contains("example.net/home/page") && h.Contains("res/home/textures") && h.Contains("Z:/home/user/kept"), "report:   a folder \"home\" inside a path or an address: kept");
 
             // the savegame's differences (0.5.0): a raw zstd frame reads back, and a changed copy is rebuilt from its base
             try
