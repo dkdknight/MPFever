@@ -6111,6 +6111,9 @@ namespace MPFever
                 if (driftSince < 0) driftSince = Now;
                 double wait = keys.All(x => x == "nodeConfigs") ? NodeConfigsResyncSeconds : DriftResyncSeconds;
                 if (Now - driftSince < wait || Now - lastResync < ResyncCooldownSeconds) return;
+                // (0.9.14, #696 #697: V1; OFF unless MPFEVER_VEHCHECK=wait) "vehicles" alone, and every game's vehicle lines of the
+                // kept check were identical: one more check first, once (see VehicleCheck.cs)
+                if (VehWaitOnce(keys)) return;
                 driftSince = -1;
                 int others; lock (players) others = players.Count(p => p != hostName);
                 if (others == 0) return;

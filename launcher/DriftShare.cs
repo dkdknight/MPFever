@@ -233,6 +233,8 @@ namespace MPFever
                 var dir = DriftShareDir(asHost);
                 int k = DriftShareStore(dir, who, check, all);
                 Log.W("drift diagnostic: the files of check " + check + " received from " + who + " (" + k + " files, kept for a report)");
+                // (0.9.14, #693 #696 #697: V1) which vehicle and which value differ between this game and that one, see VehicleCheck.cs
+                if (VehCheckOn()) try { VehicleCheckLog(dir, who, check, asHost); } catch (Exception e) { Log.W("vehicles of check " + check + ": " + e.Message); }
             }
             catch (Exception e) { Log.W("drift files of " + who + ": " + e.Message); }
         }

@@ -61,6 +61,12 @@ MPFever - Changelog
     session folder and none of the players' drift files (a stopped server starts again as a new MPFever, with no game). Such
     a report now takes the latest session folders of the PC, and an earlier session comes with the drift files the players'
     games had sent it. MPFEVER_REPORTNOCURRENT=0, MPFEVER_REPORTEARLIERDRIFT=0: as before.
+  - DIAGNOSTIC (which vehicle, #693 #696 #697): three reports were resynchronisations for the vehicles alone, and the log
+    gave two sums and nothing more. When a player's drift files of a kept drift arrive, MPFever now compares its own game's
+    vehicles with that player's and writes in its log how many differ, and for the first of them which values (position on
+    the path, speed, stop, passengers...). MPFEVER_VEHCHECK=0: not compared. Not on by default, to be tried first
+    (MPFEVER_VEHCHECK=wait): when the vehicles alone differ and every game's vehicles were identical at the kept check, the
+    host waits one more check before it resynchronises.
 
 0.9.13 - 2026-12-24
 

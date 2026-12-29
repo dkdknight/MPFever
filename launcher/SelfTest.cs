@@ -99,6 +99,7 @@ namespace MPFever
             ok &= RunServer076();
             ok &= RunReport077();
             ok &= RunReportNoCurrent0914();
+            ok &= RunVehCheck0914();
             ok &= RunReport079();
             ok &= RunModIdTop0712();
             ok &= RunDeadDirect0713();
@@ -1220,6 +1221,70 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 Environment.SetEnvironmentVariable("MPFEVER_REPORTEARLIERDRIFT", null);
                 try { Directory.Delete(root, true); } catch { }
             }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #693 #696 #697: V1) Two games' vehicle lines of a kept check compared (VehicleCheck.cs): which
+        /// vehicle and which value differ, said for the log; and the decision to wait one more check, off by default.</summary>
+        static bool RunVehCheck0914()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.14 V1: " + what); ok &= c; }
+            try
+            {
+                // (three lines as the mod writes them, from the file of #697's check 219)
+                string head = "t = 19830800 check 219 vehicles 3\n";
+                string v1 = "293797 | Strassenfahrzeug 1 | line Bus 1 | onboard 13 | state=1 stopIndex=2 userStopped=false doorsOpen=false depot=205217 | { pathPos = { edgeIndex = 6, pos01 = 0.84696769714355, pos = 47.42834854126, }, pathPos0 = nil, speed = 0, timeStanding = 30.400043487549, approachingStation = true, } #2513930126";
+                string v2 = "294041 | Strassenfahrzeug 2 | line Bus Passagiere-Atl-LO-1 | onboard 14 | state=2 stopIndex=0 userStopped=false doorsOpen=true depot=259023 | { pathPos = { edgeIndex = 1, pos01 = 0.00076857930980623, pos = 0.026252746582031, }, pathPos0 = nil, speed = 0, timeStanding = 0, approachingStation = false, } #2556329781";
+                string v3 = "294065 | Zug 3 | line - | onboard 0 | state=0 userStopped=true depot=77 | depot";
+                string a = head + v1 + "\n" + v2 + "\n" + v3 + "\n";
+                var same = MainForm.VehCompare("this game", a, "patri", a.Replace("\n", "\r\n"), 219, 5, out bool s1, out int n1);
+                C(s1 && n1 == 3 && same.Count == 1 && same[0] == "drift diagnostic: vehicles of check 219, this game against patri: the 3 vehicles' lines are identical (what the part \"vehicles\" compares is alike on these two games at this check)",
+                    "identical lines (other line ends): said in one line (" + string.Join(" / ", same) + ")");
+                string v2b = v2.Replace("onboard 14", "onboard 15").Replace("stopIndex=0", "stopIndex=1").Replace("pos = 0.026252746582031", "pos = 0.5").Replace("speed = 0, timeStanding = 0", "speed = 1.25, timeStanding = 0").Replace("#2556329781", "#77");
+                var diff = MainForm.VehCompare("this game", a, "patri", head + v1 + "\n" + v2b + "\n" + v3 + "\n", 219, 5, out bool s2, out _);
+                C(!s2 && diff.Count == 2 && diff[0] == "drift diagnostic: vehicles of check 219, this game against patri: 1 of 3 vehicle(s) differ; values as this game | patri",
+                    "one vehicle differs: counted (" + diff[0] + ")");
+                C(diff.Count == 2 && diff[1] == "    vehicle 294041 (Strassenfahrzeug 2 | line Bus Passagiere-Atl-LO-1): on board: 14 | 15; stopIndex: 0 | 1; pathPos.pos: 0.026252746582031 | 0.5; speed: 0 | 1.25",
+                    "  the vehicle and each value that differs, this game's first (" + (diff.Count > 1 ? diff[1] : "-") + ")");
+                var hashOnly = MainForm.VehCompare("this game", a, "patri", a.Replace("#2513930126", "#1"), 219, 5, out bool s3, out _);
+                C(!s3 && hashOnly.Count == 2 && hashOnly[1].StartsWith("    vehicle 293797 (Strassenfahrzeug 1 | line Bus 1): path: ") && hashOnly[1].Contains("#2513930126 | ") && hashOnly[1].EndsWith("#1"),
+                    "  the path's hash alone differs (a value the text shows alike): both hashes said (" + (hashOnly.Count > 1 ? hashOnly[1] : "-") + ")");
+                string b = head + v1 + "\n" + v3.Replace("| depot", "| { speed = 3, } #5") + "\n300001 | Neu | line - | onboard 0 | state=0 | depot\n";
+                var only = MainForm.VehCompare("this game", a, "patri", b, 219, 5, out bool s4, out int n4);
+                C(!s4 && n4 == 4 && only[0] == "drift diagnostic: vehicles of check 219, this game against patri: 1 of 4 vehicle(s) differ, 1 on this game only (294041), 1 on patri only (300001); values as this game | patri",
+                    "a vehicle on one game only is named (" + only[0] + ")");
+                C(only.Count == 2 && only[1] == "    vehicle 294065 (Zug 3 | line -): path: depot | { speed = 3, } #5", "  in a depot on one game: said (" + (only.Count > 1 ? only[1] : "-") + ")");
+                var emptied = MainForm.VehCompare("this game", a, "patri", "(emptied when check 221 was kept: check 219 is over the budget of 4 kept checks)\n", 219, 5, out bool s5, out _);
+                C(!s5 && emptied.Count == 1 && emptied[0].EndsWith("not compared, patri has no vehicle line of that check (a file emptied or cut)"), "a file emptied by the budget: not compared, said (" + emptied[0] + ")");
+                MainForm.VehCompare("this game", a + "(12 more vehicle(s) not written: MPFEVER_VDUMPMAX)\n", "patri", a, 219, 5, out bool s6, out _);
+                C(!s6, "  a file that does not hold every vehicle is never 'identical'");
+                var many = new System.Text.StringBuilder(head); var many2 = new System.Text.StringBuilder(head);
+                for (int i = 0; i < 9; i++) { many.Append(500 + i).Append(" | V | line L | onboard 0 | state=1 | depot\n"); many2.Append(500 + i).Append(" | V | line L | onboard 1 | state=1 | depot\n"); }
+                var capped = MainForm.VehCompare("this game", many.ToString(), "patri", many2.ToString(), 7, 5, out _, out _);
+                C(capped.Count == 7 && capped[6] == "    and 4 more vehicle(s)", "  five vehicles listed at most, the others counted");
+                // the decision to wait one more check: off unless MPFEVER_VEHCHECK=wait
+                var keys = new List<string> { "vehicles" };
+                var others = new[] { "patri", "Julian" };
+                var alike = new HashSet<string> { "patri", "Julian" };
+                C(!MainForm.VehWaitDecision(false, keys, 219, -1, 5, others, alike), "the wait: never by default");
+                C(MainForm.VehWaitDecision(true, keys, 219, -1, 5, others, alike), "  MPFEVER_VEHCHECK=wait: \"vehicles\" alone and every game's lines identical: one more check");
+                C(!MainForm.VehWaitDecision(true, keys, 219, 219, 5, others, alike), "    once per kept check");
+                C(!MainForm.VehWaitDecision(true, keys, 219, -1, 5, others, new HashSet<string> { "Julian" }), "    one game's lines differ (or were not compared): no wait");
+                C(!MainForm.VehWaitDecision(true, new List<string> { "persons", "vehicles" }, 219, -1, 5, others, alike), "    another part differs too: no wait");
+                C(!MainForm.VehWaitDecision(true, keys, 219, -1, 61, others, alike) && !MainForm.VehWaitDecision(true, keys, -1, -1, 5, others, alike) && !MainForm.VehWaitDecision(true, keys, 219, -1, 5, new string[0], alike),
+                    "    a comparison older than a minute, none, or nobody else: no wait");
+                var before = Environment.GetEnvironmentVariable("MPFEVER_VEHCHECK");
+                Environment.SetEnvironmentVariable("MPFEVER_VEHCHECK", null);
+                bool d1 = MainForm.VehCheckOn() && !MainForm.VehCheckWait();
+                Environment.SetEnvironmentVariable("MPFEVER_VEHCHECK", "0");
+                bool d2 = !MainForm.VehCheckOn() && !MainForm.VehCheckWait();
+                Environment.SetEnvironmentVariable("MPFEVER_VEHCHECK", "wait");
+                bool d3 = MainForm.VehCheckOn() && MainForm.VehCheckWait();
+                Environment.SetEnvironmentVariable("MPFEVER_VEHCHECK", before);
+                C(d1 && d2 && d3, "the switch: compared by default without the wait, MPFEVER_VEHCHECK=0 nothing, =wait both");
+            }
+            catch (Exception e) { C(false, "exception: " + e.Message); }
             return ok;
         }
 
