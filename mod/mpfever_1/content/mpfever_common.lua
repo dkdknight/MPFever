@@ -2680,15 +2680,49 @@ function C.dropDlcs(mods, off, descs)
 	return out, dropped
 end
 
+-- (0.9.14, #663 #462) The interface emptied before a load made in the game. A resynchronisation's load is given from a script
+-- frame, with whatever the player has open: in #663 (daninida, 2026-12-23 21:46:40) the management mode pushed 11 s before,
+-- in #462 (teund) an action of the selector in progress. The game unloaded, an interface object's destructor asked for a node
+-- that was gone ("m_data->activeNodeIds[id]", NodeStorage.cpp:52) and the game stopped (0xc0000025). The game's own load is
+-- only reachable from its pause menu, the tools shelved. So, as the game's missions do before a cut scene: the tools are
+-- popped the game's own way (the react event "clearToolStack": each tool's own pop handler, the management mode leaves, a
+-- build in hand is dropped) and the windows closed (api.gui.closeAllWindows, the "close all" key); the load is given two
+-- frames later (C.loadWithPlan), once the interface has handled both. Each call in its own pcall: one the game refuses
+-- changes nothing else. "disableToolActions" is left out: nothing would switch the tools on again if the load did not start.
+-- Not proven to remove the stop (1 load in 5 made with a mode open stopped, none without): a report with the line below AND
+-- that assertion disproves it. Returns true when something was emptied (the load must wait for the interface).
+-- MPFEVER_LOADCLEANUI=0: nothing touched, loaded at once, as before.
+function C.clearUiForLoad(logf)
+	if os.getenv("MPFEVER_LOADCLEANUI") == "0" then return false end
+	local said, any = {}, false
+	local function step(what, fn)
+		local ok, err = pcall(fn)
+		if ok then any = true end
+		said[#said + 1] = ok and what or (what .. " NOT: " .. tostring(err))
+	end
+	step("tools", function() api.gui.fireReactEvent("clearToolStack", nil) end)
+	step("windows", function() api.gui.closeAllWindows() end)
+	logf("resynchronisation: interface " .. (any and "cleared" or "NOT cleared") .. " before the load (" .. table.concat(said, ", ") .. ")")
+	return any
+end
+
 function C.loadWithPlan(id, logf, later)
+	-- (0.9.14, #663 #462) every load below is given here: the interface emptied first, the load two frames later (see
+	-- C.clearUiForLoad; `later` runs a function at a coming frame, one queued from a queued one at the frame after)
+	local function load(details)
+		local function go()
+			if details then app.loadGame(id, false, details) else app.loadGame(id, false) end
+		end
+		if C.clearUiForLoad(logf) then later(function() later(go) end) else go() end
+	end
 	local plan = C.loadPlan()
 	-- (0.7.7: also for the DLCs off for this session, see C.dlcOffList; nothing to change: loaded with its own mods, as before)
 	local off = C.dlcOffList()
-	if not plan and not off then app.loadGame(id, false) return end
+	if not plan and not off then load() return end
 	local ok, async = pcall(app.getSavegameInfo, id)
 	if not ok or not async then
 		logf("personal mods: the savegame's details cannot be read here, loaded with its own mods")
-		app.loadGame(id, false)
+		load()
 		return
 	end
 	local tries = 0
@@ -2703,7 +2737,7 @@ function C.loadWithPlan(id, logf, later)
 		end
 		if not info then
 			logf("personal mods: the savegame's details did not come, loaded with its own mods")
-			app.loadGame(id, false)
+			load()
 			return
 		end
 		local details = api.type.SaveGameDetails.new(info)
@@ -2719,7 +2753,7 @@ function C.loadWithPlan(id, logf, later)
 				.. (#added > 0 and table.concat(added, ", ") or "none") .. " added")
 		end
 		if #offOut > 0 then logf("DLC " .. table.concat(offOut, ", ") .. " switched off for this session (every game runs without it)") end
-		app.loadGame(id, false, details)
+		load(details)
 	end
 	later(poll)
 end

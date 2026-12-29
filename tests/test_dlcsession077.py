@@ -72,7 +72,8 @@ DESCS = { urbangames_deluxe_upgrade_pack = { modSource = "DLC" }, auto_signals_1
 
 lw = common[common.index("function C.loadWithPlan(id, logf, later)"):]
 lw = lw[:lw.index("\nend\n")]
-check("local off = C.dlcOffList()" in lw and "if not plan and not off then app.loadGame(id, false) return end" in lw,
+# (0.9.14, #663: the loads of this function go through its local load(), see tests/test_loadcleanui0914.py)
+check("local off = C.dlcOffList()" in lw and "if not plan and not off then load() return end" in lw,
       "C.loadWithPlan: the session's DLCs too; nothing to change: loaded as before")
 check("mods, offOut = C.dropDlcs(mods, off, descs)" in lw and "details.mods = mods" in lw, "  the reload's details without them")
 lp = auto[auto.index("local function loadPending()"):]

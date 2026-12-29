@@ -94,6 +94,14 @@ MPFever - Changelog
     MPFEVER_MG2OWN=1: counted for one second; MPFEVER_MG2OWN=<milliseconds> (100 to 10000): for that long. What is on:
     the native module's log says at each click of the module editor how many milliseconds and iterations of the
     simulation after its own previous build it comes, so that the next reports give the measure.
+  - FIX (#663, #462): the game could stop when a resynchronisation loaded the host's game while the player had a mode or a
+    tool of the interface open (the management mode in #663, a selection in progress in #462): "m_data->activeNodeIds[id]"
+    (NodeStorage.cpp), the game closing as it unloaded. MPFever gave the load with whatever was open. It now empties the
+    interface first, the way the game's own missions do before a cut scene: the tools are put away (the mode is left, a
+    build in hand is dropped), the windows closed, and the load is given two frames later; the log says "resynchronisation:
+    interface cleared before the load (tools, windows)". Not seen in a game yet, and not proven to remove the stop (1 load
+    in 5 made with a mode open stopped): a report with that line and the assertion would disprove it.
+    MPFEVER_LOADCLEANUI=0: loaded at once, as before.
 
 0.9.13 - 2026-12-24
 
