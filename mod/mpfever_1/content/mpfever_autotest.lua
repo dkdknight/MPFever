@@ -2107,11 +2107,21 @@ H.modstreet = function(from, p)
 				c.tangent1 = vec(t)
 				c.type = 0
 				c.typeIndex = -1
+				-- (the lanes and both ends' places, as the mods' builds of the reports hold them: without the lanes the factory raises
+				-- an "Unknown exception" and nothing is shipped, run of 2026-12-29)
+				local lanes = C.templateLanes(info.c.roadTemplate)
+				if not lanes then error("no template lanes for " .. tostring(info.c.roadTemplate)) end
+				c.laneConfigs = lanes
+				c.position0 = vec(q0)
+				c.position1 = vec(q1)
 				c.roadTemplate = info.c.roadTemplate
 				c.roadStyle = info.c.roadStyle
 				c.roadType = info.c.roadType
 				e.comp = c
-				e.streetEdge = api.type.BaseEdgeStreet.new()
+				local se = api.type.BaseEdgeStreet.new()
+				se.precedenceNode0 = 2
+				se.precedenceNode1 = 2
+				e.streetEdge = se
 				if not ot then
 					local po = C.newOf("PlayerOwned")
 					po.player = api.engine.util.getPlayer()
