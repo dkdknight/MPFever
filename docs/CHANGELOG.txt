@@ -29,6 +29,10 @@ MPFever - Changelog
     The same message also came back after the resynchronisation that followed, on the old measures, though the games were
     identical: measures already told are not told again. MPFEVER_LOADCMPOLD=1: both as before. (To go back to a savegame,
     stop the session and host the savegame again from « Multiplayer (MPFever) ».)
+  - FIX (#688, Linux with Proton): a Steam copy of the game whose folder does not name "steamapps" (under Proton the library is
+    a drive of its own: S:\common\Transport Fever 3) was taken for a copy of another store: "experimental support", and joining
+    through Steam was turned off. A copy in a folder "common" with Steam's manifest of the game next to that folder
+    (appmanifest_3493540.acf) is now known as Steam's. MPFEVER_STEAMPATHOLD=1: by the path alone, as before.
 
 0.9.13 - 2026-12-24
 

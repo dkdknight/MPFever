@@ -134,6 +134,7 @@ namespace MPFever
             ok &= RunBuiltInCheck0914();
             ok &= RunTodCheck0914();
             ok &= RunLoadCmp0914();
+            ok &= RunSteamManifest0914();
             Log.W(ok ? "SELFTEST OK" : "SELFTEST FAILED");
             return ok ? 0 : 1;
         }
@@ -323,6 +324,51 @@ namespace MPFever
             {
                 Environment.SetEnvironmentVariable("MPFEVER_LOADCHKSTRICT", strict);
                 Environment.SetEnvironmentVariable("MPFEVER_LOADCMPOLD", old);
+            }
+            return ok;
+        }
+
+        /// <summary>(0.9.14, #688) A Steam copy of the game whose path does not name "steamapps" (Proton's own drive for the library)
+        /// is known by Steam's manifest next to its "common" folder: GameInstall.NotSteamCopy, SteamManifestNear.</summary>
+        static bool RunSteamManifest0914()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.14 Steam copy (#688): " + what); ok &= cond; }
+            var root = Path.Combine(Path.GetTempPath(), "mpfever-selftest-steamcopy-" + Guid.NewGuid().ToString("N"));
+            string old = Environment.GetEnvironmentVariable("MPFEVER_STEAMPATHOLD"), gog = Environment.GetEnvironmentVariable("MPFEVER_GOG");
+            try
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", null);
+                Environment.SetEnvironmentVariable("MPFEVER_GOG", null);
+                // the library as Proton shows it: <drive>\common\Transport Fever 3, the manifests in the drive's root
+                var lib = Path.Combine(root, "S");
+                var game = Path.Combine(lib, "common", "Transport Fever 3");
+                Directory.CreateDirectory(game);
+                Check(GameInstall.NotSteamCopy(game), "a folder \"common\" without Steam's manifest: not a Steam copy, as before");
+                File.WriteAllText(Path.Combine(lib, "appmanifest_1066780.acf"), "");
+                Check(GameInstall.NotSteamCopy(game), "  another game's manifest: not a Steam copy");
+                File.WriteAllText(Path.Combine(lib, "appmanifest_3493540.acf"), "");
+                Check(!GameInstall.NotSteamCopy(game) && !GameInstall.NotSteamCopy(game + "\\") && !GameInstall.NotSteamCopy(game.Replace('\\', '/')), "the game's manifest next to \"common\" (Proton, #688): a Steam copy");
+                Check(GameInstall.SteamManifestNear(game), "  SteamManifestNear");
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", "1");
+                Check(GameInstall.NotSteamCopy(game), "  MPFEVER_STEAMPATHOLD=1: the path alone, as before");
+                Check(!GameInstall.NotSteamCopy(@"E:\SteamLibrary\steamapps\common\Transport Fever 3"), "  a Steam library's path: Steam's, either way");
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", null);
+                // a copy elsewhere with a manifest lying around: its folder is not "common"
+                var gogGame = Path.Combine(root, "GOG Games", "Transport Fever 3");
+                Directory.CreateDirectory(gogGame);
+                File.WriteAllText(Path.Combine(root, "appmanifest_3493540.acf"), "");
+                Check(GameInstall.NotSteamCopy(gogGame), "a copy outside a folder \"common\": not a Steam copy, as before");
+                Check(!GameInstall.SteamManifestNear(null) && !GameInstall.SteamManifestNear("") && !GameInstall.SteamManifestNear(@"S:\"), "  no folder: no manifest");
+                Environment.SetEnvironmentVariable("MPFEVER_GOG", "0");
+                Check(!GameInstall.NotSteamCopy(gogGame), "  MPFEVER_GOG=0: any copy taken for Steam's, as before");
+            }
+            catch (Exception e) { Check(false, "exception " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_STEAMPATHOLD", old);
+                Environment.SetEnvironmentVariable("MPFEVER_GOG", gog);
+                try { Directory.Delete(root, true); } catch { }
             }
             return ok;
         }
