@@ -117,6 +117,7 @@ def pieces(src):
         "terrainHoldOn": g(r"^G\.terrainHoldOn = function\(\).*?\n"),
         "pause": g(r"^G\.pauseStopOn = function\(\).*?^G\.pauseSet = function\(pauseAt\)\n.*?^end\n"),
         "terrainLate": g(r"^SIM\.terrainLate = function\(p, now\)\n.*?^end\n"),
+        "otherLeads": fn("otherLeads"),
         # (H.session's own lines for the session's pause: G.pauseSet since R3, the three lines before it)
         "session": g(r"^\tif p\.pauseAt ~= G\.session\.pauseAt then G\.pauseSet\(p\.pauseAt\) end\n(?=end\n)")
         or g(r"^\tif p\.pauseAt ~= G\.session\.pauseAt then\n\t\tG\.session\.pauseAt = p\.pauseAt\n\t\tif p\.pauseAt then toSim\(\"pause_at\", \{ at = p\.pauseAt \}\) else toSim\(\"resume\", \{\}\) end\n\tend\n(?=end\n)"),
@@ -139,6 +140,8 @@ def runtime(src, env=None, speed=4):
             L.execute(P[k])
     L.execute(P["nativeHoldAt"] + P["runPausedActions"] + P["pacing"])
     L.execute("SESSION = function(p)\n" + (P["session"] or "") + "end\n")
+    if P["otherLeads"]:
+        L.execute(P["otherLeads"])
     return L
 
 
@@ -197,16 +200,18 @@ class Game:
             self._script()
         self.next_due = f + self.period
 
-    def frame(self, f, pause_msg=None, edit=None):
+    def frame(self, f, pause_msg=None, edit=None, peer=None):
         """One frame. edit: (name, steps): another player's terrain edit comes in this frame, for that many steps after the
-        clock this interface shows then; its time is returned."""
+        clock this interface shows then; its time is returned. peer: the other game's clock as it reaches this one now (none:
+        a game well ahead, that stands at the pause's step)."""
         if f >= self.next_due:
             self.handshake(f)
         if pause_msg is not None:
             self.pause_at = pause_msg or None
-        peer = self.sim_t + self.peer_ahead * STEP
-        if self.pause_at is not None:
-            peer = min(peer, self.pause_at)
+        if peer is None:
+            peer = self.sim_t + self.peer_ahead * STEP
+            if self.pause_at is not None:
+                peer = min(peer, self.pause_at)
         ed, at = None, None
         if edit is not None:
             at = int(self.L.eval("NOW")) + edit[1] * STEP

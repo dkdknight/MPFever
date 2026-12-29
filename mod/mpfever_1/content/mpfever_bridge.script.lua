@@ -6171,11 +6171,64 @@ local function terrainLeadSteps()
 	return 2 * (overshootReserve() + 1)
 end
 
+-- (0.9.14, R3, #666 #667) The terrain tool against a scheduled pause. A stroke of the terrain tool is made at once on its
+-- maker's game, and the lead above keeps the other games far enough behind to get it before its time. With a pause scheduled
+-- (the host's autosave, a player's pause: a step every game reaches a moment later) two things went wrong on the game that
+-- follows, laura's host on 2026-12-24 (3 strokes of 473 applied late, each at a pause; then "terrain" apart, the games reloaded):
+--  (1) the pause's step was sent to the simulation as its own stop ("pause_at") in place of the step of a stroke that was
+--      waiting there for its time: the simulation no longer stopped itself at the stroke's, and in the one frame the native stop
+--      point left that step (see nativeHoldAt, MPFEVER_TERRAINHOLD) a batch made its steps: stroke 385, received 12 steps before
+--      its time. Now a terrain edit waiting for a step before the pause's keeps the simulation's stop (G.pauseKeepsHold); the
+--      pause's step goes to the simulation once that hold is over (runPausedActions). The earlier of the two stops, in short.
+--  (2) the lead was dropped as soon as the pause was scheduled (pacing, otherLeads): the follower came up to the leader's clock
+--      while the leader, not at the pause yet, still made strokes at once: strokes 387 and 388 were received 2 steps before
+--      their time. With MPFEVER_PAUSELEAD=1 the lead of a terrain tool picked or used in the last seconds (level 2, or 4 when
+--      every game takes part in BUILDLEAD) lasts until the leader's clock is at the pause's step: the leader runs up to it as
+--      before the pause was asked for, the others stay behind meanwhile and come up to it after. Nothing else leads up to a
+--      pause: a construction tool's builds are held as soon as a pause is scheduled (G.buildLeadState).
+-- MPFEVER_PAUSELEAD=0: as before. (1) is on. (2) is OFF until it has been tried in a game (the autotest MPFEVER_SCENARIO=terrainpause):
+-- it changes when a game reaches a pause whenever another one has a terrain tool in hand.
+G.pauseStopOn = function() return os.getenv("MPFEVER_PAUSELEAD") ~= "0" end
+G.pauseLeadOn = function() return os.getenv("MPFEVER_PAUSELEAD") == "1" end
+-- (2) whether the lead of a game at that level still counts with the pause scheduled; t: that game's clock (as it sent it, or
+-- this game's own when it is the one that leads)
+G.pauseLead = function(level, t)
+	local pa = G.session.pauseAt
+	if pa == nil or not G.pauseLeadOn() or type(t) ~= "number" or t >= pa then return false end
+	if G.buildLead and G.buildLeadPeers() then return level == 4 end
+	return level == 2
+end
+-- (1) whether a pause scheduled for that step leaves the simulation's own stop where it is: this game holds for a step before
+-- it and another player's terrain edit (not one of a pause, which has its turns) waits there for its time
+G.pauseKeepsHold = function(pauseAt)
+	if not G.pauseStopOn() or type(pauseAt) ~= "number" or G.holdAt == nil or G.holdAt >= pauseAt then return false end
+	for _, a in ipairs(G.nativeQueue or {}) do
+		if a.fn == "terrainEdit" and not a.paused and type(a.at) == "number" and a.at >= G.holdAt and a.at < pauseAt then return true end
+	end
+	return false
+end
+-- the session's pause as the launcher gives it (H.session): its step goes to the simulation, or waits for the hold before it
+G.pauseSet = function(pauseAt)
+	G.session.pauseAt = pauseAt
+	G.simStopKept = nil
+	if pauseAt == nil then return toSim("resume", {}) end
+	if G.pauseKeepsHold(pauseAt) then
+		G.simStopKept = pauseAt
+		log("pause at t=" .. tostring(pauseAt) .. ": a terrain edit waits here for t=" .. tostring(G.holdAt) .. ", the simulation keeps its stop there; the pause's step goes to it after [frame " .. tostring(G.frames) .. "]")
+		return
+	end
+	toSim("pause_at", { at = pauseAt })
+end
+
 -- another player leads this game (terrain tool in hand, game running)
 local function otherLeads()
-	if G.session.pauseAt ~= nil then return false end
+	-- (0.9.14, R3: or up to the step of a scheduled pause, see G.pauseLead)
+	local pa = G.session.pauseAt
+	if pa ~= nil and not G.pauseLeadOn() then return false end
 	local mine = leadLevel()
-	for _, pc in pairs(G.peers) do if (pc.tl or 0) > mine then return true end end
+	for _, pc in pairs(G.peers) do
+		if (pc.tl or 0) > mine and (pa == nil or G.pauseLead(pc.tl or 0, pc.t)) then return true end
+	end
 	return false
 end
 
@@ -6554,7 +6607,9 @@ local function pacing()
 		-- distance past its clock), one round less towards a build's time (issue #34)
 		local exact = pc.t + math.max(G.window or 3, (tonumber(pc.ah) or 0) - 1) * STEP
 		local theirs = pc.tl or 0
-		if s.pauseAt == nil and theirs > mine then
+		-- (0.9.14, R3: with a pause scheduled, a terrain tool's lead lasts until the leader's clock is at the pause's step, see
+		-- G.pauseLead; MPFEVER_PAUSELEAD=1 only)
+		if (s.pauseAt == nil or (G.pauseLead ~= nil and G.pauseLead(theirs, pc.t))) and theirs > mine then
 			-- that player has a terrain tool in hand: stay behind it, overshoot included, with room to stop before its edits
 			limit = pc.t - terrainLeadSteps() * STEP
 			-- but not short of this game's own held build once the leader's clock has reached its time. That build is stamped
@@ -6566,7 +6621,7 @@ local function pacing()
 			local own = G.ownHeldAt()
 			if own and pc.t >= own and own > limit then limit = own end
 			exact = limit
-		elseif s.pauseAt == nil and mine > theirs then
+		elseif (s.pauseAt == nil or (G.pauseLead ~= nil and G.pauseLead(mine, now))) and mine > theirs then
 			-- this game leads: the others keep that distance behind it
 			limit = pc.t + ((G.window or 3) + terrainLeadSteps()) * STEP
 			-- (0.7.3, MPFEVER_LEADACK: no further past that game's clock than its stamps leave room, see G.leadRoom)
@@ -6812,10 +6867,8 @@ H.session = function(from, p)
 			end
 		end)
 	end
-	if p.pauseAt ~= G.session.pauseAt then
-		G.session.pauseAt = p.pauseAt
-		if p.pauseAt then toSim("pause_at", { at = p.pauseAt }) else toSim("resume", {}) end
-	end
+	-- (0.9.14, R3: the pause's step goes to the simulation, unless a terrain edit waits here for a step before it, see G.pauseSet)
+	if p.pauseAt ~= G.session.pauseAt then G.pauseSet(p.pauseAt) end
 end
 
 H.peerclock = function(from, p)
@@ -15599,7 +15652,12 @@ local function runPausedActions()
 	if #G.pendingPaused == 0 and natAt == nil then
 		if G.holdAt then
 			G.holdAt = nil
-			if not G.session.pauseAt then toSim("resume", {}) end
+			if not G.session.pauseAt then toSim("resume", {})
+			-- (0.9.14, R3: the step of the pause scheduled while a terrain edit held the simulation's stop before it, see G.pauseSet)
+			elseif G.simStopKept ~= nil and G.simStopKept == G.session.pauseAt then
+				G.simStopKept = nil
+				toSim("pause_at", { at = G.session.pauseAt })
+			end
 		end
 		return
 	end
@@ -15614,6 +15672,8 @@ local function runPausedActions()
 	if minAt and G.holdAt ~= minAt then
 		G.holdAt = minAt
 		toSim("pause_at", { at = minAt })
+		-- (0.9.14, R3: a hold at the pause's step or past it: the simulation has it, nothing is owed to it, see G.pauseSet)
+		if G.simStopKept ~= nil and minAt >= G.simStopKept then G.simStopKept = nil end
 	end
 	-- (or standing at the native stop point: the game stands there at its speed, see pacing. Applied at speed 0 only, the paused
 	-- actions waited for ever there: a session with companies, whose host's rules go in their turn at the start, never ran, 0.5.10)

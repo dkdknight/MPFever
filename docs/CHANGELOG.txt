@@ -172,6 +172,15 @@ MPFever - Changelog
     player's terrain edit now holds the game from the frame it becomes due in until its cells are applied. A terrain edit
     applied after its time is now said in the log ("LATE terrain edit ... n step(s) late"): until now nothing told.
     MPFEVER_TERRAINHOLD=0: as before. Test: tests/test_terrainhold0914.py.
+  - FIX (#666, #667): the other side of the same case. When a pause was scheduled while a stroke of another player's terrain
+    tool waited for its step, the pause's step took the stroke's place as the simulation's own stop: the simulation no
+    longer stopped itself for the stroke. It now keeps the stroke's step, and gets the pause's step once the stroke's cells
+    are applied. Nothing changes when no terrain stroke waits before a pause. MPFEVER_PAUSELEAD=0: as before.
+    EXPERIMENTAL, off (MPFEVER_PAUSELEAD=1 turns it on): the games stay behind a player who used a terrain tool in the last
+    seconds until that player's game stands at the pause's step, instead of coming up to it as soon as the pause is
+    scheduled (two strokes of that session were received 2 steps before their time). Off until it has been tried in a
+    game (autotest MPFEVER_SCENARIO=terrainpause): it changes when a game reaches a pause while another player has a
+    terrain tool in hand. Test: tests/test_pauselead0914.py.
 
 0.9.13 - 2026-12-24
 
