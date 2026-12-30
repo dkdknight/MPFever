@@ -517,6 +517,12 @@ static void Mg2NoteBuild(void* cmd)
 static void Mg2NoteApplied(void* pay)
 {
     if (Mg2On()) Mg2Applied(&g_mg2, pay, GetTickCount64());
+    // (once: the reports then tell whether this game build's commands keep their payload from Add to Apply)
+    static bool told = false;
+    if (!told && g_mg2.applied) {
+        told = true;
+        Buf b; b.str("module builder guard 2: the engine finished a build given to it, seen here (#706: another build counts until then)"); LogLine(b);
+    }
 }
 // (the tool's guard) true: the tool lets its station go now
 static bool Mg2LetGo()
@@ -572,7 +578,8 @@ static void Mg2TestPoll(long want)
         if (was > 0) Mg2Released(&g_mg2, 900000 + was, GetTickCount64());
         if (want > 0) Mg2Held(&g_mg2, 900000 + want, GetTickCount64());
         Buf b; b.str("module builder TEST (MPFEVER_MG2TEST): ").str(want > 0 ? "a click held under " : "no click held (was ").dec(900000 + (want > 0 ? want : was)).str(want > 0 ? "" : ")")
-            .str(", builds given to the engine so far ").dec(g_mg2.world);
+            .str(", builds given to the engine so far ").dec(g_mg2.world).str(", seen applied ").dec(g_mg2.applied)
+            .str(Mg2Pending(&g_mg2, GetTickCount64(), false) ? ", one not applied yet" : ", none waiting");
         LogLine(b);
     }
     if (g_mg2Test > 0) Mg2LetGo();

@@ -254,7 +254,9 @@ app = body('extern "C" u64 ApplyDetour(void* a, void* b)')
 check("if (mgPay && *((u8*)mgPay + 0x9b8) != g_kindBuild) mgPay = 0;" in app
       and app.index("void* mgPay = b ?") < app.index("u64 r = ApplyBody(a, b, inLoop);") < app.index("if (mgPay) Mg2NoteApplied(mgPay);") < app.rindex("return r;"),
       "taken off once Apply has returned (its payload read before), builds only")
-check("if (Mg2On()) Mg2Applied(&g_mg2, pay, GetTickCount64());" in body("static void Mg2NoteApplied(void* pay)"), "  nothing with MPFEVER_NOMODGUARD2=1")
+noted = body("static void Mg2NoteApplied(void* pay)")
+check("if (Mg2On()) Mg2Applied(&g_mg2, pay, GetTickCount64());" in noted, "  nothing with MPFEVER_NOMODGUARD2=1")
+check("if (!told && g_mg2.applied) {" in noted and "told = true;" in noted, "  the first one said once in the native log (the reports tell whether the pointers match on that game build)")
 ap = hdr[hdr.index("static void Mg2Applied("):]
 check(ap.index("s->appliedTick = nowMs") < ap.index("s->pend[i].pay = 0;"), "  its time written before its place is freed (two threads)")
 wt = hdr[hdr.index("static bool Mg2Waiting("):]
