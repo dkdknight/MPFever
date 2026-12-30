@@ -474,6 +474,8 @@ static void AppendEvent(Buf& b)
 // 0.9.13). (0.9.14, #679 #682) the module editor's own previous build can count for its next click ("mbstale <id> own"), OFF
 // unless MPFEVER_MG2OWN=1 or =<milliseconds>; each click's line says how long after its own previous build it comes (see
 // mb_guard2.h for both).
+// (0.9.16, #706) a build counts for the next click until the engine has finished it, not for a fixed second after it was given
+// (MPFEVER_MG2PEND=0: as in 0.9.15).
 #include "mb_guard2.h"
 static bool Readable(const void* p, u64 n);
 static Mg2State g_mg2 = { 0, 0, 0, 0, 0 };
@@ -486,6 +488,8 @@ static void Mg2Config()
     g_mg2.ownMs = Mg2OwnWindow(n > 0 && n < sizeof(v) - 1 ? v : 0);
     char l[4] = {};
     g_mg2.latchMs = (GetEnvironmentVariableA("MPFEVER_MG2LATCH", l, 3) == 1 && l[0] == '0') ? 0 : MG2_LATCH_MS;
+    char p[4] = {};
+    g_mg2.pendOn = !(GetEnvironmentVariableA("MPFEVER_MG2PEND", p, 3) == 1 && p[0] == '0');
 }
 static bool Mg2On()
 {
@@ -507,6 +511,12 @@ static void Mg2NoteBuild(void* cmd)
     u8* pay = cmd ? *(u8**)cmd : 0;
     if (!pay || !Readable(pay, 0x9c0) || *(u8*)(pay + 0x9b8) != g_kindBuild) return;
     Mg2Build(&g_mg2, GetTickCount64());
+    Mg2Pend(&g_mg2, pay, GetTickCount64(), false);
+}
+// (0.9.16, #706) the engine's Apply returned for that build (its payload read before: the command may be gone)
+static void Mg2NoteApplied(void* pay)
+{
+    if (Mg2On()) Mg2Applied(&g_mg2, pay, GetTickCount64());
 }
 // (the tool's guard) true: the tool lets its station go now
 static bool Mg2LetGo()
@@ -2549,7 +2559,10 @@ extern "C" u64 ApplyDetour(void* a, void* b)
     // (0.9.14, #694) a town created or removed by a command of the interface's command list: the sandbox mode's tools, see
     // SbTownApplied (told before the command is applied: the line is in the log if the engine stops on it, #664)
     if (g_sbTownOn && sim && inLoop) { u8* pay = b ? *(u8**)b : 0; if (pay) SbTownApplied(*(u8*)(pay + 0x9b8)); }
+    void* mgPay = b ? *(void**)b : 0;      // (0.9.16, #706) a build: the module editor's guard counts it until here
+    if (mgPay && *((u8*)mgPay + 0x9b8) != g_kindBuild) mgPay = 0;
     u64 r = ApplyBody(a, b, inLoop);
+    if (mgPay) Mg2NoteApplied(mgPay);
     g_cmdTid = prevCmd; g_cmdKind = prevKind; g_scriptTid = prevScript;
     SetApplyingState(prev);
     return r;
@@ -2637,6 +2650,8 @@ static void ReleaseOne()
     // (0.9.12, #635) the module editor's own build leaves: its watch ends; any other one is a build that passes it
     // (0.9.14, #635 #679 #682) a watch that ends passed and unseen is remembered, its own build can count for the tool's next
     // click (Mg2Released); when and at which iteration it left is kept for the next click's line
+    // (0.9.16, #706) noted until the engine has applied it too, for the next click's line only (Mg2NoteBuild notes the others)
+    if (Mg2On() && g_mg2.heldId == h->id) Mg2Pend(&g_mg2, *(void**)h->cmd, GetTickCount64(), true);
     if (g_mg2.heldId == h->id) { g_mg2OwnAt = GetTickCount64(); g_mg2OwnIter = g_iter; Mg2Released(&g_mg2, h->id, g_mg2OwnAt); } else Mg2NoteBuild(h->cmd);
     alignas(16) u8 out[0x10];
     memset(out, 0, sizeof(out));
@@ -2881,10 +2896,17 @@ extern "C" void* AddDetour(void* list, void* out, void* cmd, void* done, void* p
                         // (0.9.14, #679 #682) how long after its own previous build this click comes, whatever the switch (within
                         // 30 s of it only: the clicks of one piece of work)
                         u64 nowM = GetTickCount64();
+                        // (0.9.16, #706) said when the fixed second of 0.9.15 would have missed it
+                        if (g_mg2.why == 3) {
+                            Buf g; g.str("module builder: click (held build ").dec(h->id).str(") while another build given to the engine ").dec((i64)(nowM - g_mg2.worldTick))
+                                .str(Mg2Pending(&g_mg2, nowM, false) ? " ms before is not applied yet" : " ms before was applied only just now").str(": counted as a build that passes it (#706)");
+                            LogLine(g);
+                        }
                         if (g_mg2OwnAt && nowM >= g_mg2OwnAt && nowM - g_mg2OwnAt < 30000) {
                             Buf g; g.str("module builder: click (held build ").dec(h->id).str(") ").dec((i64)(nowM - g_mg2OwnAt)).str(" ms and ").dec(g_iter - g_mg2OwnIter)
                                 .str(" iteration(s) after its own previous build was given to the engine")
-                                .str(g_mg2.why == 2 ? ": counted as a build that passes it" : g_mg2.why == 1 ? " (another build passes it already)" : "");
+                                .str(Mg2Pending(&g_mg2, nowM, true) ? ", not applied yet" : "")
+                                .str(g_mg2.why == 2 ? ": counted as a build that passes it" : (g_mg2.why == 1 || g_mg2.why == 3) ? " (another build passes it already)" : "");
                             LogLine(g);
                         }
                     }
@@ -5923,7 +5945,8 @@ static void Mg2StatusLine()
     else {
         b.str("armed (the module editor's build site ").hex(site).str(", ").dec(g_mbReads).str(" of 4 reads of its construction checked; its own previous build ");
         if (g_mg2.ownMs) b.str("counts for ").dec((i64)g_mg2.ownMs).str(" ms (MPFEVER_MG2OWN)"); else b.str("not counted (MPFEVER_MG2OWN=1 counts it)");
-        b.str(g_mg2.latchMs ? ", latch on)" : ", latch off (MPFEVER_MG2LATCH=0))");
+        b.str(g_mg2.latchMs ? ", latch on" : ", latch off (MPFEVER_MG2LATCH=0)");
+        b.str(g_mg2.pendOn ? ", another build counted until it is applied)" : ", another build counted for a second only (MPFEVER_MG2PEND=0))");
     }
     LogLine(b);
 }

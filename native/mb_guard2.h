@@ -48,11 +48,25 @@
 //    frame). Now a watch that ends passed and unseen is remembered (the latch) for the tool's next look, once, and for
 //    MG2_LATCH_MS at most (a tool closed meanwhile must not drop the next station). MPFEVER_MG2LATCH=0: forgotten, as in 0.9.13.
 //
+// (0.9.16) #706 (janni, 2026-12-30 04:05:29, in a pause): the same stop with the guard armed (it had let the station go 14 times
+// in that session). The replay of the player's own bulldozer build on the harbour was given to the engine at 04:05:25, and the
+// engine had finished applying it only at 04:05:29 ("engine: post build", five terrain edits on the way); the click came in
+// between, 4 seconds after the build was given: more than MG2_WINDOW_MS, so not counted, and the tool then read parallel strips
+// the build had replaced. Now a build counts for the next click from the moment it is given to the engine until MG2_WINDOW_MS
+// after the engine has finished applying it, however long that takes: each build given is noted by its payload (Mg2Pend, the
+// pointer goes with the command from Add to Apply, as the refused builds' does) and taken off the list when Apply returns
+// (Mg2Applied, on the simulation's thread). One the engine never applied is forgotten after MG2_PEND_MS; until one build has been
+// seen applied, the rule says nothing (a game build where the two pointers differ: as in 0.9.15, no station let go for nothing).
+// The module editor's own previous build is noted too, but only for the click's line (#679 #682: was it applied by then?).
+// MPFEVER_MG2PEND=0: a fixed second after the build was given, as in 0.9.15.
+//
 // Before including: win.h (its types).
 #pragma once
 
 static const u64 MG2_WINDOW_MS = 1000;
 static const u64 MG2_LATCH_MS = 2000;
+static const u64 MG2_PEND_MS = 20000;       // (0.9.16, #706) a build given and never seen applied is forgotten after that
+static const int MG2_PEND_N = 32;
 static const u64 MG2_OWN_DEFAULT_MS = 0;    // (0.9.14, #679 #682) the own-build rule without MPFEVER_MG2OWN: off (see above)
 
 // (0.9.14) MPFEVER_MG2OWN's value (its text, 0-ended; null or empty: not set) as the window of the own-build rule
@@ -70,6 +84,13 @@ static u64 Mg2OwnWindow(const char* v)
     return (ms >= 100 && ms <= 10000) ? ms : MG2_OWN_DEFAULT_MS;
 }
 
+// (0.9.16, #706) a build given to the engine, not applied yet
+struct Mg2Given {
+    void* volatile pay; // its payload, 0: free
+    u64 tick;           // when it was given
+    bool own;           // the module editor's own build
+};
+
 struct Mg2State {
     long heldId;        // the module editor's build held now (the native module's id of it), 0: none
     long world;         // the other builds given to the engine so far
@@ -80,11 +101,18 @@ struct Mg2State {
     u64 ownMs;          // how long it counts for the next click after it was given to the engine, 0: never (see Mg2OwnWindow)
     u64 ownTick;        // when the module editor's own last build was given to the engine, 0: none yet
     long ownId;         // that build
-    long why;           // why the held build is passed from its click on: 0 it is not, 1 another build just before, 2 its own
+    long why;           // why the held build is passed from its click on: 0 it is not, 1 another build just before, 2 its own,
+                        // (0.9.16) 3 another build given earlier, not applied yet or only just
     // (0.9.14) the latch: a watch that ended passed, before the tool looked
     u64 latchMs;        // how long it is remembered, 0: not at all (MPFEVER_MG2LATCH=0)
     long latchId;       // the held build that left so, 0: none
     u64 latchTick;      // when it left
+    // (0.9.16, #706) the builds given and not applied yet. Given on the interface's thread, taken off on the simulation's:
+    // Mg2Applied writes the time before it frees the place, Mg2Waiting reads the places before the time
+    bool pendOn;        // MPFEVER_MG2PEND (0: off)
+    Mg2Given pend[MG2_PEND_N];
+    volatile u64 appliedTick;   // when the engine finished the last of the other builds, 0: none yet
+    volatile long applied;      // the builds seen applied so far
 };
 
 // another build goes to the engine (not the module editor's own held build)
@@ -92,6 +120,52 @@ static void Mg2Build(Mg2State* s, u64 nowMs)
 {
     s->world++;
     s->worldTick = nowMs ? nowMs : 1;
+}
+
+// (0.9.16, #706) a build is about to be given to the engine
+static void Mg2Pend(Mg2State* s, void* pay, u64 nowMs, bool own)
+{
+    if (!s->pendOn || !pay) return;
+    int at = 0;
+    for (int i = 0; i < MG2_PEND_N; i++) {
+        if (s->pend[i].pay == pay) { at = i; break; }       // (the same memory again: the earlier one was never seen applied)
+        if (s->pend[at].pay && (!s->pend[i].pay || s->pend[i].tick < s->pend[at].tick)) at = i;     // free, or the oldest
+    }
+    s->pend[at].pay = 0;
+    s->pend[at].tick = nowMs;
+    s->pend[at].own = own;
+    s->pend[at].pay = pay;
+}
+
+// (0.9.16) the engine finished applying (or refused) the build with that payload
+static void Mg2Applied(Mg2State* s, void* pay, u64 nowMs)
+{
+    if (!s->pendOn || !pay) return;
+    for (int i = 0; i < MG2_PEND_N; i++) {
+        if (s->pend[i].pay != pay) continue;
+        if (!s->pend[i].own) s->appliedTick = nowMs ? nowMs : 1;
+        s->applied = s->applied + 1;
+        s->pend[i].pay = 0;
+        return;
+    }
+}
+
+// (0.9.16) is a build given to the engine still not applied (own: the module editor's own ones, else the others)?
+static bool Mg2Pending(const Mg2State* s, u64 nowMs, bool own)
+{
+    if (!s->pendOn || !s->applied) return false;
+    for (int i = 0; i < MG2_PEND_N; i++)
+        if (s->pend[i].pay && s->pend[i].own == own && nowMs >= s->pend[i].tick && nowMs - s->pend[i].tick < MG2_PEND_MS) return true;
+    return false;
+}
+
+// (0.9.16) another build is not applied yet, or was less than MG2_WINDOW_MS ago (the interface sees it some frames later)
+static bool Mg2Waiting(const Mg2State* s, u64 nowMs)
+{
+    if (!s->pendOn) return false;
+    if (Mg2Pending(s, nowMs, false)) return true;
+    u64 at = s->appliedTick;
+    return at && (nowMs < at || nowMs - at < MG2_WINDOW_MS);
 }
 
 // the module editor's click is held under `id`
@@ -102,6 +176,8 @@ static void Mg2Held(Mg2State* s, long id, u64 nowMs)
     s->heldWorld = s->world;
     s->why = 0;
     if (s->worldTick && nowMs >= s->worldTick && nowMs - s->worldTick < MG2_WINDOW_MS) { s->heldWorld = s->world - 1; s->why = 1; }
+    // (0.9.16, #706) one given longer ago that the engine had not finished: computed on the world before it as well
+    if (!s->why && Mg2Waiting(s, nowMs)) { s->heldWorld = s->world - 1; s->why = 3; }
     // (0.9.14, #679 #682) its own previous build, given to the engine just before this click: computed on the station before it too
     if (s->ownMs && s->ownTick && nowMs >= s->ownTick && nowMs - s->ownTick < s->ownMs) { s->heldWorld = s->world - 1; if (!s->why) s->why = 2; }
 }
@@ -129,6 +205,8 @@ static void Mg2Reset(Mg2State* s)
     s->heldId = 0;
     s->latchId = 0;
     s->ownTick = 0;
+    for (int i = 0; i < MG2_PEND_N; i++) s->pend[i].pay = 0;
+    s->appliedTick = 0;
 }
 
 // the held build of the module editor another build passed (the tool must let its station go), or 0

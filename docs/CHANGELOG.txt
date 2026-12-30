@@ -3,6 +3,10 @@ MPFever - Changelog
 
 0.9.16 - (in progress)
 
+  - FIX (#706, #635): the game no longer stops when a player clicks in the module editor while the engine is still applying an
+    earlier build. The editor's protection counted a build made just before the click for one second only; in a pause, with
+    terrain to change, the game needed four. It now counts until the engine has finished it: the tool lets go of the station,
+    which has to be selected again, and the chat says so. MPFEVER_MG2PEND=0: one second, as before.
   - FIX (#705): the type of a new level crossing goes to the other games. The one a player chose in the street or track tool (a
     mod's too, "SNCF PN" for one) was not sent: the other games took the game's own choice of the year. A mod that adds objects to
     its crossings then made them on the builder's game only, every later number differed and the session resynchronised (twice in
