@@ -3562,16 +3562,23 @@ H.rctype = function(from, p)
 	AUTO.points = {}
 	local CT = api.type.ComponentType
 	local function say(t) log("AUTOTEST rctype: " .. t); AUTO.results[#AUTO.results + 1] = "rctype " .. tostring(C.ROLE) .. ": " .. t end
+	-- (BASE_EDGE's own type is ground, bridge or tunnel, not street or track)
+	local function isTrack(e) return not api.engine.getComponent(e, CT.BASE_EDGE_STREET) end
 	-- (every crossing of the map by type's name: the same on every game)
 	local function census()
 		local n, seen, keys, out = {}, {}, {}, {}
+		-- (by the nodes: just after its build, a new crossing was not found by its segments, PC2, 2026-12-30)
 		for _, e in ipairs(R.allEdges()) do
 			pcall(function()
-				local c = api.engine.system.railRoadCrossingSystem.getRailroadCrossingForEdge(e)
-				if type(c) == "number" and c >= 0 and not seen[c] then
-					seen[c] = true
-					local t = tostring(C.rcName(api.engine.getComponent(c, CT.RAILROAD_CROSSING).typeIndex))
-					n[t] = (n[t] or 0) + 1
+				local b = api.engine.getComponent(e, CT.BASE_EDGE)
+				if not isTrack(e) then return end
+				for _, nd in ipairs({ b.node0, b.node1 }) do
+					local c = api.engine.system.railRoadCrossingSystem.getRailroadCrossingForNode(nd)
+					if type(c) == "number" and c >= 0 and not seen[c] then
+						seen[c] = true
+						local t = tostring(C.rcName(api.engine.getComponent(c, CT.RAILROAD_CROSSING).typeIndex))
+						n[t] = (n[t] or 0) + 1
+					end
 				end
 			end)
 		end
@@ -3603,12 +3610,15 @@ H.rctype = function(from, p)
 			local a, b = c and nodePosition(c.node0), c and nodePosition(c.node1)
 			if a and b then
 				mids[#mids + 1] = { e = e, x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 }
-				if c.type == 1 and #c.objects == 0 and not track then track = e end
+				local rail = isTrack(e)
+				if rail and c.type == 0 and #c.objects == 0 and not track then track = e end
 				local len = math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
-				if c.type == 0 and #c.objects == 0 and len > 60 and len < 160 and math.abs(a.z - b.z) < 1.5 then
+				if not rail and c.type == 0 and #c.objects == 0 and len > 60 and len < 160 and math.abs(a.z - b.z) < 1.5 then
 					local t = c.tangent0
 					local tl = math.sqrt(t.x ^ 2 + t.y ^ 2)
-					if tl > 0 and (t.x * (b.x - a.x) + t.y * (b.y - a.y)) / (tl * len) > 0.9998 then roads[#roads + 1] = { e = e, a = a, b = b, len = len } end
+					-- (not one that already meets tracks at an end)
+					local ends = C.rcMaybe(c.node0, { [0] = true }) or C.rcMaybe(c.node1, { [0] = true })
+					if tl > 0 and not ends and (t.x * (b.x - a.x) + t.y * (b.y - a.y)) / (tl * len) > 0.9998 then roads[#roads + 1] = { e = e, a = a, b = b, len = len } end
 				end
 			end
 		end

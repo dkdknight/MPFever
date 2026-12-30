@@ -10,7 +10,9 @@ MPFever - Changelog
     the engine on every game; a crossing the engine would choose by itself is replayed exactly as before. A build that may make a
     level crossing is no longer shipped at the click (its type is not known yet): it takes the usual way, a little later on the
     other games. The "build ids" line of each game's log names the crossings' types, to compare. Known, not done: a build held and
-    made again from its copy on every game gets the game's own type, on all of them alike. Not run in game yet (autotest rctype).
+    made again from its copy on every game gets the game's own type, on all of them alike. Run in game (autotest rctype, two games
+    on one PC, 2026-12-30): both ways and in a pause the same types on both; MPFEVER_RCTYPE=0 shows the old fault (the other game's
+    crossing of the year's type).
     MPFEVER_RCTYPE=0: as before; MPFEVER_PRESHIPRC=1: such builds at the click, without their type.
   - FIX: MPFever's window did not answer for up to several minutes before the game started, with many mods installed (Domi, 7
     minutes). At each start it read the files of every installed mod, the ones no game uses too, before it started the game, to
