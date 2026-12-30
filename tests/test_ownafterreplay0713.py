@@ -230,6 +230,7 @@ print("frame by frame, a construction replayed in two steps")
 L.execute(r'''
 local function cp(t) if type(t) ~= "table" then return t end local r = {} for k, v in pairs(t) do r[k] = cp(v) end return r end
 function twoStepStubs()
+	G.rcMark = function() return nil end   -- (0.9.16, #705: no level crossing in these builds)
 	STREET_FORMS = { { v = "minimal", ctx = "terrainNoCleanup" } }
 	-- (the engine's commands named by what they were made of: the street part with the construction, alone, the construction)
 	C = { copy = cp, ser = function() return "" end, marshal = function() return {} end,

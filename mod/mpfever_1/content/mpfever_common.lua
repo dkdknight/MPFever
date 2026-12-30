@@ -1839,6 +1839,13 @@ function C.rebuildProposal(m, opts)
 			end
 		end
 		if #objs > 0 then ssp.edgeObjectsToAdd = objs end
+		-- (0.9.16, #705: the types of the build's level crossings, see G.rcMark in the bridge)
+		if type(st.rcOf) == "table" and next(st.rcOf) ~= nil then
+			local map = {}
+			for id, i in pairs(st.rcOf) do map[nodeMap[id] or id] = i end
+			local okm, em = pcall(function() ssp.node2rcType = map end)
+			if not okm then C.errors[#C.errors + 1] = "node2rcType: " .. tostring(em):sub(1, 100) end
+		end
 		sp.streetProposal = ssp
 	end
 	return sp
@@ -2084,6 +2091,120 @@ function C.orderAsTool(list, tool)
 	return out
 end
 
+-- (0.9.16, #705) The type of a level crossing: the player picks it in the street and track tools ("Use this crossing type when
+-- needed"), a mod can add its own. The tool's native proposal holds it in a map a script cannot see (node -> type), so the copy sent
+-- to the other games lacked it, and their engine took its own choice: the visible type of the year with the latest first year, the
+-- first of those. CF's crossings of the mod SNCF PN became the game's there: the mod made its lights and barriers on one game only,
+-- 4 entities, every later one numbered differently, two resynchronisations in 47 minutes.
+-- What the engine does with that map (GOG 40444, 0x2664c80): the type of the crossing already at a node, over it the map's, else
+-- its own choice; an entry for a node that is no crossing is never looked at.
+
+-- Whether node n of a build may be a level crossing once built: both kinds of segment meet there (kinds: [0] street, [1] track,
+-- of the build's own segments), or this game already has the other kind, or a crossing, at that existing node
+function C.rcMaybe(n, kinds)
+	if kinds[0] and kinds[1] then return true end
+	if n < 0 then return false end
+	local ok, yes = pcall(function()
+		local c = api.engine.system.railRoadCrossingSystem.getRailroadCrossingForNode(n)
+		if type(c) == "number" and c >= 0 then return true end
+		local s = api.engine.system.streetSystem
+		if kinds[1] then return #s.getNodeStreetSegments(n) > 0 end
+		return #s.getNodeTrackSegments(n) > 0
+	end)
+	return ok and yes == true
+end
+
+-- The nodes of a build (compact form, this game's ids) that may be level crossings once built, each by the first of the build's
+-- segments that ends there: { s = its rank, e = 0 or 1 (which end), id = node, p = place of a new node }. maybe: C.rcMaybe
+function C.rcSpots(st, maybe)
+	local pos, kinds, spots = {}, {}, {}
+	if type(st) ~= "table" then return spots end
+	for _, n in ipairs(st.addedNodes or {}) do
+		if type(n) == "table" and type(n.entity) == "number" and type(n.comp) == "table" then pos[n.entity] = n.comp.position end
+	end
+	local all = {}
+	for i, sg in ipairs(st.addedSegments or {}) do
+		local c = type(sg) == "table" and sg.comp
+		if type(c) == "table" then
+			for e = 0, 1 do
+				local n = c["node" .. e]
+				-- (a copy made ready to be sent: this game's node by its reference)
+				if type(n) == "table" and n.__ref then n = n.id end
+				if type(n) == "number" then
+					if not kinds[n] then kinds[n] = {}; all[#all + 1] = { s = i, e = e, id = n } end
+					kinds[n][sg.type == 1 and 1 or 0] = true
+				end
+			end
+		end
+	end
+	for _, x in ipairs(all) do
+		if (maybe or C.rcMaybe)(x.id, kinds[x.id]) then
+			local p = pos[x.id]
+			if x.id >= 0 then spots[#spots + 1] = x
+			elseif type(p) == "table" then x.p = { x = p.x, y = p.y, z = p.z }; spots[#spots + 1] = x end
+		end
+	end
+	return spots
+end
+
+-- The names of the types, by index, and the index of a name (nil: this game does not have it)
+function C.rcName(i)
+	local ok, n = pcall(function() return api.res.railroadCrossingTypeRep.getName(i) end)
+	return ok and type(n) == "string" and n or nil
+end
+function C.rcIndex(name)
+	local at = nil
+	pcall(function()
+		for i, n in pairs(api.res.railroadCrossingTypeRep.getAll(true)) do
+			if n == name and (at == nil or i < at) then at = i end
+		end
+	end)
+	return at
+end
+
+-- The engine's own choice in a year (0x8bcd00): the visible type available then with the latest first year, the first of those
+function C.rcBest(year)
+	local ok, best = pcall(function()
+		local ids, b, from = {}, nil, -1
+		for i in pairs(api.res.railroadCrossingTypeRep.getAll()) do ids[#ids + 1] = i end
+		table.sort(ids)
+		for _, i in ipairs(ids) do
+			local av = api.res.railroadCrossingTypeRep.get(i).availability
+			local y0, y1 = av and av.yearFrom or 0, av and av.yearTo or 0
+			if (y0 == 0 or year >= y0) and (y1 == 0 or year < y1) and y0 > from then b, from = i, y0 end
+		end
+		return b
+	end)
+	return ok and best or nil
+end
+
+-- A street part that holds the engine's map of crossing types (base: of the converted proposal of a refused dry run), emptied of
+-- everything else. Only by starting from it does a rebuilt native proposal have that map. Errors when it cannot be emptied
+function C.rcStart(P, base)
+	P.proposal = base
+	local sp = P.proposal
+	local function there(k)
+		local ok, v = pcall(function() return sp[k] end)
+		return ok and v ~= nil
+	end
+	local function left(k)
+		local n = 0
+		pcall(function() for _ in pairs(sp[k]) do n = n + 1 end end)
+		return n
+	end
+	-- (a name this build of the game does not have in a street part, frozenNodes for one, is nothing to empty)
+	local had = {}
+	for _, k in ipairs({ "addedNodes", "addedSegments", "removedNodes", "removedSegments", "edgeObjectsToAdd", "edgeObjectsToRemove",
+		"nodeConfigsToAdd", "nodeConfigsToRemove", "frozenNodes", "new2oldSegments", "old2newSegments", "new2oldNodes", "old2newNodes",
+		"new2oldEdgeObjects", "old2newEdgeObjects" }) do
+		if there(k) then had[#had + 1] = k; sp[k] = {} end
+	end
+	P.proposal = sp
+	sp = P.proposal
+	for _, k in ipairs(had) do if left(k) ~= 0 then error(k .. " not emptied") end end
+	return sp
+end
+
 function C.rebuildNativeWithConstruction(m, conv, rm, opts)
 	opts = opts or {}
 	local st = m.proposal
@@ -2187,6 +2308,17 @@ function C.rebuildNativeWithConstruction(m, conv, rm, opts)
 		end
 	end
 	local sp = P.proposal
+	-- (0.9.16, #705: the types of the build's level crossings, see C.rcStart; without them when that cannot be done)
+	C.rcHow = nil
+	if opts.rcBase then
+		local okb, b = pcall(C.rcStart, P, opts.rcBase)
+		if okb then sp = b; C.rcHow = "kept"
+		else
+			C.rcHow = "not kept: " .. tostring(b):gsub("^.-:%d+: ", ""):sub(1, 120)
+			P.proposal = api.type.Proposal.new().proposal
+			sp = P.proposal
+		end
+	end
 	local nodes, edges = {}, {}
 	local objIds = C.existingObjectIds(st)
 	for i, n in ipairs(st.addedNodes or {}) do nodes[i] = rebuild("NodeAndEntity", n, "addedNodes[" .. i .. "]") end

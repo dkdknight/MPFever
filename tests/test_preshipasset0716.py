@@ -53,7 +53,9 @@ function send(kind, a) SENT = SENT + 1 end
 function needsEnrich() return false end
 G = { preshipOn = function() return true end, cmode = "shared", oseq = 0, me = "Host", frames = 1,
       preRefsOf = function() return {} end, refSigOf = function() return "sig" end, preStreetSig = function() return "s" end }
-C = { copy = function(x) return x end }
+-- (0.9.16, #705: no level crossing in these builds, see test_rctype0916.py)
+SIM = { rcOn = true }
+C = { copy = function(x) return x end, rcSpots = function() return {} end }
 R = { translateOut = function() end }
 ''' + asset + "\nR.isAssetFile = isAssetFile\n" + code)
 run = L.eval("function(code) return assert(load(code))() end")

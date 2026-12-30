@@ -4953,6 +4953,15 @@ SIM.idResolve = function(state, force)
 				end
 				nms = nms .. (#t > 0 and (" ends off " .. table.concat(t, " ")) or "")
 			end
+			-- (0.9.16, #705: the types of its level crossings, to compare between the games' logs)
+			if SIM.rcOn then
+				local t = {}
+				for _, n in ipairs(ni) do
+					local x = type(n) == "number" and n >= 0 and SIM.rcTypeAt(n) or nil
+					if x then t[#t + 1] = n .. " " .. x end
+				end
+				if #t > 0 then nms = nms .. " level crossings " .. table.concat(t, ", ") end
+			end
 			log("build ids t=" .. ck.at .. ": segments " .. table.concat(si, ",") .. " nodes " .. table.concat(ni, ",") .. " (node configurations " .. cfg .. ")" .. nms)
 			-- (and summed for the checks, part "buildIds": every game gives a build the same ids, or the games went apart
 			-- right there - an entity one game made and not the other, 2026-10-25 11:03 - long before it shows elsewhere. In
@@ -5028,6 +5037,45 @@ SIM.terrainLate = function(p, now)
 	local n = (now - at) / STEP
 	log("LATE terrain edit " .. tostring(p.uid) .. " for t=" .. at .. " applied at " .. now .. " (" .. n .. " step(s) late): what it takes away here (trees, rocks) leaves at another step than on its builder's game (desync risk)")
 	return n
+end
+
+-- (0.9.16, #705) The types of the level crossings of this game's own build, read once the engine has made them (the tool's choice
+-- is in no field a script can read before): noted at the capture (st.rcCap: the build's nodes that may be crossings), read at the
+-- engine's onPostBuildProposal of that same build, sent with it as { s = segment's rank, e = its end, t = type's name }.
+-- MPFEVER_RCTYPE=0: neither read nor sent nor applied, as before
+SIM.rcOn = os.getenv("MPFEVER_RCTYPE") ~= "0"
+SIM.rcTypeAt = function(node)
+	local ok, t = pcall(function()
+		local c = api.engine.system.railRoadCrossingSystem.getRailroadCrossingForNode(node)
+		if type(c) ~= "number" or c < 0 then return nil end
+		return C.rcName(api.engine.getComponent(c, api.type.ComponentType.RAILROAD_CROSSING).typeIndex)
+	end)
+	return ok and t or nil
+end
+SIM.rcRead = function(state)
+	local st = state:get() or {}
+	local cap = st.rcCap
+	if type(cap) ~= "table" then return end
+	st.rcCap = nil
+	local o = nil
+	if cap.at == gameTime() then for _, x in ipairs(st.out or {}) do if x.n == cap.n then o = x end end end
+	if o then
+		local places, rank = {}, {}
+		for k, x in ipairs(cap.spots) do if x.id < 0 then places[#places + 1] = x.p; rank[k] = #places end end
+		local ni = {}
+		if #places > 0 then local _; _, ni = R.idsAt({}, places) end
+		local rc, said = {}, {}
+		for k, x in ipairs(cap.spots) do
+			local e = x.id >= 0 and x.id or ni[rank[k]]
+			local t = type(e) == "number" and e >= 0 and SIM.rcTypeAt(e) or nil
+			if t then rc[#rc + 1] = { s = x.s, e = x.e, t = t }; said[#said + 1] = x.id .. " " .. t end
+		end
+		if #rc > 0 then
+			o.rc = rc
+			log("capture: level crossing(s) of the build at t=" .. cap.at .. ": " .. table.concat(said, ", "):sub(1, 400))
+		end
+	end
+	state:set(st)
 end
 
 local function captureNativeBuild(state, param)
@@ -5329,6 +5377,12 @@ local function captureNativeBuild(state, param)
 		C.appendFile(C.DIR .. BS .. "raw_builds.txt", "==== t=" .. now .. NL .. C.dump(proposal):sub(1, 60000) .. NL
 			.. "---- compact" .. NL .. C.ser(compact) .. NL)
 	end
+	-- (0.9.16, #705: its nodes that may be level crossings, before the references take the place of the ids, see SIM.rcRead)
+	local rcSpots = nil
+	if SIM.rcOn then
+		local okR, s = pcall(C.rcSpots, compact.proposal)
+		if okR and #s > 0 then rcSpots = s elseif not okR then log("level crossings of the build not looked for: " .. tostring(s):sub(1, 160)) end
+	end
 	local args = { n = 4, [1] = compact, [2] = { __player = true }, [3] = false, [4] = true }
 	local okt, errt = pcall(R.translateOut, "makeWorldBuildProposalCmd", args, reverseOf(st.bind))
 	if not okt then log("reference translation failed: " .. tostring(errt)) end
@@ -5418,6 +5472,7 @@ local function captureNativeBuild(state, param)
 		ts = tstats, oco = ownerCo }
 	if st.leadOut and #st.leadOut > 0 then table.remove(st.leadOut, 1) end   -- (BUILDLEAD: the released build, captured)
 	st.lastCapture = hasObjects and { n = st.outSeq, at = now } or nil
+	st.rcCap = rcSpots and { n = st.outSeq, at = now, spots = rcSpots } or nil
 	while #st.out > 50 do table.remove(st.out, 1) end
 	state:set(st)
 end
@@ -5626,6 +5681,10 @@ local function handleEvent(userParams, state, src, id, name, param)
 		end
 		local ok, err = pcall(enrichAfterBuild, state, param)
 		if not ok then log("onPostBuildProposal failed: " .. tostring(err)) end
+		if SIM.rcOn then
+			local okR, errR = pcall(SIM.rcRead, state)
+			if not okR then log("level crossings of the build not read: " .. tostring(errR):sub(1, 160)) end
+		end
 		pcall(function()
 			local st = state:get() or {}
 			if st.dynDiag ~= gameTime() then return end
@@ -9022,6 +9081,7 @@ local function replayNativeConstruction(a)
 	if G.lagMark then G.lagMark("copied+translated again") end
 	if #miss > 0 then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: unresolved " .. table.concat(miss, ",")) return false end
 	local m = cArgs[1]
+	local rcOf = G.rcMark(a, m)
 	-- (0.6.10: an edit of another company's construction, for that company, see G.conOwner)
 	pcall(G.conOwner, a, m, { player = api.engine.util.getPlayer() })
 	if G.lagMark then G.lagMark("owner") end
@@ -9043,6 +9103,11 @@ local function replayNativeConstruction(a)
 		local two = C.rebuildProposal(m, { noStreet = true, seed = 7919, keepFields = keepFields }).constructionsToAdd
 		cons[nc + 1] = two[1]
 		spCon.constructionsToAdd = cons
+	end
+	-- (0.9.16, #705: the conversion keeps the types of the build's level crossings, see C.rcStart)
+	if rcOf then
+		local okR, eR = pcall(function() local ssp = spCon.streetProposal; ssp.node2rcType = rcOf; spCon.streetProposal = ssp end)
+		if not okR then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: level crossings " .. shortErr(eR)); rcOf = nil end
 	end
 	local ctx = api.type.Context.new()
 	ctx.checkTerrainAlignment = false
@@ -9168,7 +9233,7 @@ local function replayNativeConstruction(a)
 			end
 			if withObjects then
 				C.errors = {}
-				local okw, PW = pcall(C.rebuildNativeWithConstruction, m, conv, rm, { toolNodes = toolNodes, withObjects = eoNative,
+				local okw, PW = pcall(C.rebuildNativeWithConstruction, m, conv, rm, { toolNodes = toolNodes, rcBase = rcOf and conv.proposal or nil, withObjects = eoNative,
 					eoByRank = eoRank or nil, eoMaps = eoRank and os.getenv("MPFEVER_EOMAPS") ~= "0" or nil })
 				if okw and PW then okk, cmd = pcall(function() return api.cmd.makeWorldBuildProposalCmd(PW, ctx2, false, true) end) end
 				if okk and cmd then
@@ -9182,8 +9247,9 @@ local function replayNativeConstruction(a)
 			local okp, P = true, nil
 			if not cmd then
 				C.errors = {}
-				okp, P = pcall(C.rebuildNativeWithConstruction, m, conv, rm, { toolNodes = toolNodes })
+				okp, P = pcall(C.rebuildNativeWithConstruction, m, conv, rm, { toolNodes = toolNodes, rcBase = rcOf and conv.proposal or nil })
 			end
+			if rcOf then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: the types of its level crossings " .. tostring(C.rcHow)) end
 			if not cmd and (not okp or not P) then log("NATIVE REPLAY " .. tostring(a.uid) .. " native construction: not rebuilt (" .. shortErr(P) .. ")") replayFailed(a, "native rebuild") return end
 			do
 				local notes = {}
@@ -9473,6 +9539,8 @@ local function replayNativeStreet(a)
 	local miss = R.translateIn(cArgs, G.bind)
 	if #miss > 0 then log("NATIVE REPLAY " .. tostring(a.uid) .. " native street: unresolved " .. table.concat(miss, ",")) gaveUp("unresolved references") return end
 	local m = cArgs[1]
+	-- (0.9.16, #705: the types of its level crossings, first a dry run that gives the engine's own form of them, see G.rcDry)
+	if G.rcMark(a, m) and not a.rcTried and not a.eoNative and G.rcDry(a, m) then return end
 	local rmIds = {}
 	for _, sg in ipairs(m.proposal.removedSegments or {}) do if type(sg.entity) == "number" and sg.entity >= 0 then rmIds[#rmIds + 1] = sg.entity end end
 	local okr, rm = pcall(function() return api.engine.util.proposal.makeSegmentsRemoveProposal(rmIds) end)
@@ -9535,6 +9603,7 @@ local function replayNativeStreet(a)
 		variant.toolNodes = toolNodes or (rmOnly ~= nil)
 		variant.rmOnly = rmOnly
 		variant.townAuto = a.townAuto
+		variant.rcBase = a.rcBase
 		-- (the engine's own edge objects of the dry run, matched by rank, and the tool's map of the objects it re-created,
 		-- MPFEVER_EOMAPS=0: without that map)
 		if eoUsed then
@@ -9543,6 +9612,7 @@ local function replayNativeStreet(a)
 			variant.eoMaps = os.getenv("MPFEVER_EOMAPS") ~= "0"
 		end
 		local okp, P = pcall(C.rebuildNativeWithConstruction, m, nil, rm, variant)
+		if a.rcBase then log("NATIVE REPLAY " .. tostring(a.uid) .. " native street: the types of its level crossings " .. tostring(C.rcHow)) end
 		label = (variant.noMaps and "without node configurations and id maps") or (variant.noConfigs and "without node configurations") or "complete"
 		if okp and P then
 			okk, cmd = pcall(function() return api.cmd.makeWorldBuildProposalCmd(P, ctx, false, true) end)
@@ -9553,6 +9623,7 @@ local function replayNativeStreet(a)
 		end
 		if okk and cmd then break end
 	end
+	a.rcBase, a.rcRes = nil, nil
 	if (not okk or not cmd) and eoUsed then return G.eoAsBefore(a, "native street command with its edge objects " .. shortErr(cmd)) end
 	if not okk or not cmd then failed("native street command") return end
 	if C.rmOrder then log("NATIVE REPLAY " .. tostring(a.uid) .. " native street: removed in the tool's order: " .. C.rmOrder) end
@@ -9653,7 +9724,9 @@ G.eoDryRun = function(m, opts)
 	local st = (type(m) == "table" and m.proposal) or {}
 	local list = st.edgeObjectsToAdd or {}
 	local n = #list
-	if n == 0 then error("no new edge objects") end
+	-- (0.9.16, #705: a build without new objects, for the types of its level crossings only, see G.rcDry)
+	local rcOf = type(st.rcOf) == "table" and next(st.rcOf) ~= nil and st.rcOf or nil
+	if n == 0 and not rcOf then error("no new edge objects") end
 	local seg = {}
 	for _, sg in ipairs(st.addedSegments or {}) do
 		if type(sg) == "table" and type(sg.entity) == "number" and sg.entity < 0 then seg[sg.entity] = sg end
@@ -9665,6 +9738,17 @@ G.eoDryRun = function(m, opts)
 		local sg = seg[o.segmentEntity]
 		if not sg or type(sg.comp) ~= "table" then error("object " .. k .. ": its segment " .. tostring(o.segmentEntity) .. " is not a new segment of the build") end
 		if not rank[o.segmentEntity] then carriers[#carriers + 1] = sg; rank[o.segmentEntity] = #carriers end
+	end
+	-- (without objects: the build's first new segment, twice, collides with itself all the same)
+	if n == 0 then
+		for _, sg in ipairs(st.addedSegments or {}) do
+			local c = type(sg) == "table" and seg[sg.entity] == sg and sg.comp
+			if type(c) == "table" and type(c.position0) == "table" and type(c.position1) == "table" and type(c.tangent0) == "table" and type(c.tangent1) == "table" then
+				carriers[1] = sg
+				break
+			end
+		end
+		if not carriers[1] then error("no new segment to try") end
 	end
 	local newNode = {}
 	for _, nd in ipairs(st.addedNodes or {}) do
@@ -9740,7 +9824,10 @@ G.eoDryRun = function(m, opts)
 	local ssp = sp.streetProposal
 	if #nodes > 0 then ssp.nodesToAdd = nodes end
 	ssp.edgesToAdd = edges
-	ssp.edgeObjectsToAdd = eos
+	if n > 0 then ssp.edgeObjectsToAdd = eos end
+	-- (the engine's conversion copies the map as it is, by the build's own node numbers: an entry for a node that is not in this
+	-- proposal, or is no crossing in it, is never looked at)
+	if rcOf then ssp.node2rcType = rcOf end
 	if type(opts.removeE) == "table" and #opts.removeE > 0 then
 		ssp.edgesToRemove = opts.removeE
 		for _, e in ipairs(opts.removeE) do
@@ -9823,6 +9910,7 @@ G.replayStreetWithObjects = function(a)
 	local cArgs = C.copy(a.args)
 	local miss = R.translateIn(cArgs, G.bind)
 	if #miss > 0 then return G.eoAsBefore(a, "unresolved " .. table.concat(miss, ",")) end
+	local rcOf = G.rcMark(a, cArgs[1])
 	local okd, dry, n = pcall(G.eoDryRun, cArgs[1])
 	if not okd or not dry then return G.eoAsBefore(a, "dry run not made (" .. shortErr(dry) .. ")") end
 	log("NATIVE REPLAY " .. uid .. " edge objects: " .. n .. " new stop(s)/signal(s) of the build" .. C.mapSizes(cArgs[1]) .. ": their conversion by the engine (dry run)")
@@ -9843,8 +9931,73 @@ G.replayStreetWithObjects = function(a)
 		for i = 1, n do first[i] = eo[i] end
 		-- (the converted objects live in that result: kept with the replay until its build is applied)
 		a.eoNative, a.eoRes = first, res
+		if rcOf then G.rcKeep(a, res) end
 		return replayNativeStreet(a)
 	end)
+end
+
+-- (0.9.16, #705, see C.rcMaybe) The types of the level crossings its builder sent with a build (a.rc), for a replay of it: noted in
+-- the form's street part (m, this game's ids) as rcOf = node -> this game's index, only where this game would choose otherwise by
+-- itself (the crossing already at an existing node, else the engine's choice of the year): a build whose crossings are the
+-- engine's own choice is replayed exactly as before. Returns rcOf, nil when there is nothing to say to the engine.
+G.rcMark = function(a, m)
+	if not SIM.rcOn or type(a.rc) ~= "table" or type(m) ~= "table" or type(m.proposal) ~= "table" then return nil end
+	local st = m.proposal
+	st.rcOf = nil
+	local ok, err = pcall(function()
+		local okY, year = pcall(function() return api.engine.util.getCalendarDate(gameTime()).year end)
+		local best = okY and type(year) == "number" and C.rcBest(year) or nil
+		local own = best and C.rcName(best) or nil
+		local out, said = {}, {}
+		for _, x in ipairs(a.rc) do
+			local sg = type(x) == "table" and (st.addedSegments or {})[x.s] or nil
+			local id = type(sg) == "table" and type(sg.comp) == "table" and sg.comp[x.e == 1 and "node1" or "node0"] or nil
+			if type(id) == "number" and type(x.t) == "string" then
+				local here = id >= 0 and SIM.rcTypeAt(id) or own
+				if here ~= x.t then
+					local i = C.rcIndex(x.t)
+					if i then out[id] = i end
+					said[#said + 1] = id .. " " .. x.t .. (i and "" or " (NOT IN THIS GAME)") .. " instead of " .. tostring(here)
+				end
+			end
+		end
+		if next(out) ~= nil then st.rcOf = out end
+		if not a.rcSaid then
+			a.rcSaid = true
+			log("NATIVE REPLAY " .. tostring(a.uid) .. " level crossings: " .. #a.rc .. " of the build, "
+				.. (#said > 0 and table.concat(said, ", "):sub(1, 400) or "all of the type this game chooses by itself"))
+		end
+	end)
+	if not ok then log("NATIVE REPLAY " .. tostring(a.uid) .. " level crossings: not looked at (" .. shortErr(err) .. ")"); st.rcOf = nil end
+	return st.rcOf
+end
+-- the converted street part of a refused dry run, which holds the map (and its result, which it lives in), until the build is made
+G.rcKeep = function(a, res)
+	local ok, b = pcall(function() return res.proposal.proposal end)
+	a.rcBase, a.rcRes = ok and b or nil, res
+end
+-- A native street or track replay without new stops or signals: the map from a dry run of its own. true: replayNativeStreet goes on
+-- once it is refused; false: not made, the build goes without it (as before)
+G.rcDry = function(a, m)
+	a.rcTried = true
+	local uid = tostring(a.uid)
+	local okd, dry = pcall(G.eoDryRun, m)
+	if not okd or not dry then
+		log("NATIVE REPLAY " .. uid .. " level crossings: dry run not made (" .. shortErr(dry) .. "): built with this game's own choice of type")
+		return false
+	end
+	log("NATIVE REPLAY " .. uid .. " level crossings: their types taken from a dry run")
+	toSim("replaying", { tok = a.tsTok })
+	G.gateDryNext = true; replaySend(dry, function(res, success)
+		if success then
+			log("NATIVE REPLAY " .. uid .. " level crossings: the dry run was built instead of refused (desync)")
+			replayFailed(a, "level crossing dry run built")
+			return
+		end
+		G.rcKeep(a, res)
+		return replayNativeStreet(a)
+	end)
+	return true
 end
 
 -- (0.7.13, #161) Whether the stop tool's copy of the segment has other lanes than the segment here: on a street without sidewalks
@@ -10189,6 +10342,7 @@ function replayTwoStep(a)
 	local cArgs = C.copy(a.args)
 	local miss = R.translateIn(cArgs, G.bind)
 	if #miss > 0 then log("NATIVE REPLAY " .. tostring(a.uid) .. " two steps: unresolved " .. table.concat(miss, ",")) return false end
+	G.rcMark(a, cArgs[1])
 	-- (the street part alone would take away the own tracks of the construction it replaces: never built apart, see
 	-- G.ownTracksRemoved; tried only with the construction in the same proposal)
 	local ownTracks = a.ownTracks or G.ownTracksRemoved(cArgs[1])
@@ -10631,6 +10785,7 @@ local function replayNative(a, formIndex)
 		replayFailed(a, "unresolved references")
 		return
 	end
+	G.rcMark(a, margs[1])
 	if form.ie ~= nil then margs[3] = form.ie end
 	if form.pi ~= nil then margs[4] = form.pi end
 	if a.townAuto and type(margs[1]) == "table" then
@@ -15339,6 +15494,15 @@ G.preship = function(r)
 			return false
 		end
 	end
+	-- (0.9.16, #705) A copy that may make a level crossing: shipped the usual way, with the crossing's type, which can only be read
+	-- once the engine has made it (see SIM.rcRead). MPFEVER_PRESHIPRC=1: at the click, without it, as before
+	if SIM.rcOn and os.getenv("MPFEVER_PRESHIPRC") ~= "1" then
+		local okR, s = pcall(C.rcSpots, r.copy.proposal)
+		if okR and #s > 0 then
+			log("PRESHIP native build " .. tostring(r.id) .. ": a level crossing (" .. #s .. " node(s)), its type is known once it is built: shipped the usual way")
+			return false
+		end
+	end
 	-- (0.7.17, the autotests x1/x6/b1 of 2026-11-10: a street upgrade made by a script, "built here otherwise than shipped at the
 	-- click (1/1/3/3... / 0/0/1/1...)", the same in 0.7.16) A scripted build (fn: its command was made by a script, not by a tool)
 	-- whose context cleans the street graph up: its copy is the proposal given to the engine, before its clean-up merged the
@@ -15611,7 +15775,7 @@ local function shipNativeBuilds(st)
 				if not oke then log("edge object enrichment failed: " .. tostring(erre)) end
 			end
 			local a = { fn = o.fn, args = o.args, at = o.at, origin = G.me, oseq = G.oseq, uid = G.me .. ":" .. G.oseq,
-				native = true, paused = o.paused, co = G.myCo, cost = o.cost, ts = o.ts, lt = G.loadId }
+				native = true, paused = o.paused, co = G.myCo, cost = o.cost, ts = o.ts, lt = G.loadId, rc = o.rc }
 			if G.natShipIds and #G.natShipIds > 0 then
 				-- the released build that was built at this time; the ones released before it and not shipped were refused
 				-- (BUILDLEAD: a build released at once lands at some step at or after the time it was released at, the first of
@@ -16403,7 +16567,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
 	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modstreet modwait newroad " ..
-	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig refundprobe " ..
+	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig rctype refundprobe " ..
 	"replayfile restale rmorder roadtypes samestep samestep_at sandboxtown share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainpause terrainsoak test_save tlphase townburst townburst_done towncross " ..
 	"trackmerge trackmergeui tradetest tramstop treeerase treeprobe treeremove treescan tutorial uiedit upgburst upgowner upgrade " ..

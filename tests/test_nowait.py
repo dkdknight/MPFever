@@ -116,7 +116,7 @@ check(src.count("pcall(G.gateSingle)") == 8 and src.count("if not (a.stopsAfter 
 for fn, mark in [("replayUpgrade", 'pcall(G.gateGroup, "a street upgrade of "'), ("placeStopsAfter", 'pcall(G.gateGroup, "stops placed again after the street")'),
                  ("replayTwoStep", 'pcall(G.gateGroup, "a build in two steps")')]:
     check(mark in src, "%s keeps the game at the step until it is done" % fn)
-check(src.count("G.gateDryNext = true; replaySend(dry") == 4 and src.count("G.gateDryNext = true; replaySend(dry2") == 1, "the four dry runs are marked")
+check(src.count("G.gateDryNext = true; replaySend(dry") == 5 and src.count("G.gateDryNext = true; replaySend(dry2") == 1, "the five dry runs are marked (0.9.16: a level crossing's type, G.rcDry)")
 check('pcall(G.gateLate, "a refused form, the next one tried")' in src, "a refused form's next one is logged")
 check('G.gateWanted = G.featureOn("MPFEVER_NOWAIT")' in src[src.index("local function resumeAfterLoad(state)"):][:1600], "the setting is read at every start, the first one too")
 check('G.nostopOn = os.getenv("MPFEVER_NOSTOP") ~= "0"' in src[src.index("local function resumeAfterLoad(state)"):][:1600], "the several-builders switch too (0.7.3, MPFEVER_NOSTOP; on unless \"0\" since 0.7.14)")

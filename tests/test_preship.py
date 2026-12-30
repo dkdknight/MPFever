@@ -58,7 +58,9 @@ RECEIVED = {}
 function nativeReceived(a) RECEIVED[#RECEIVED + 1] = a end
 local function cp(x) if type(x) ~= "table" then return x end local r = {} for k, v in pairs(x) do r[k] = cp(v) end return r end
 -- (the real C.buildSig counts the parts; here: the street part's segments and a tag)
-C = { copy = cp, buildSig = function(m) if not m then return nil end local p = m.proposal or {} return tostring(#(p.addedSegments or {})) .. "/" .. tostring(p.tag) end }
+-- (0.9.16, #705: no level crossing in these builds, see test_rctype0916.py)
+SIM = { rcOn = true }
+C = { rcSpots = function(st) return st and st.crossing and { { s = 1, e = 1, id = -1 } } or {} end, copy = cp, buildSig = function(m) if not m then return nil end local p = m.proposal or {} return tostring(#(p.addedSegments or {})) .. "/" .. tostring(p.tag) end }
 -- the world: nodes (place, segments), segments (ends, objects), one construction
 W = { nodes = { [10] = { x = 1, y = 2, z = 3, segs = { 100, 101 } }, [11] = { x = 5, y = 6, z = 7, segs = { 100 } } },
       edges = { [100] = { n0 = 10, n1 = 11, objs = 0 }, [101] = { n0 = 10, n1 = 12, objs = 1 } },
@@ -240,6 +242,15 @@ other("G.preUsed['Client#1:1'] = { sig = '1/road', t = os.clock(), refused = tru
 check(L.eval("SENT")[1].kind == "replay_failed", "refused here, confirmed built by its builder: reloaded")
 other("G.preUsed['Client#1:1'] = { sig = '1/road', t = os.clock() - 31, refused = true }", "G.preTick()")
 check(len(L.eval("SENT")) == 1 and L.eval("SENT")[1].kind == "replay_failed", "refused here and no word from its builder in 30 s: reloaded")
+
+# (0.9.16, #705) a build that may make a level crossing: its type is known once it is built, never at the click
+CROSSING = "SENT = {}; OKC = G.preship({ id = 21, at = 1, copy = { toAdd = {}, toRemove = {}, proposal = { crossing = %s, addedSegments = { {} }, tag = 'x' } } })"
+L.execute(CROSSING % "true")
+check(L.globals().OKC is False and len(L.eval("SENT")) == 0, "a build with a level crossing: not shipped at the click")
+L.execute("ENV = ENV or {}; OLDENV = os.getenv; os.getenv = function(k) if k == 'MPFEVER_PRESHIPRC' then return '1' end return OLDENV(k) end")
+L.execute(CROSSING % "true")
+check(L.globals().OKC is not False and len(L.eval("SENT")) == 1, "MPFEVER_PRESHIPRC=1: at the click, as before")
+L.execute("os.getenv = OLDENV; SENT = {}")
 
 L.execute("SENT = {}; OKX = G.preship({ id = 22, at = 1, copy = { toAdd = {}, toRemove = {}, proposal = { addedSegments = {} } } })")
 check(L.globals().OKX is False and len(L.eval("SENT")) == 0, "a copy with nothing in it: never shipped")

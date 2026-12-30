@@ -35,7 +35,9 @@ def check(cond, name):
 STUBS = r"""
 G = { cmode = "shared", me = "host", oseq = 0, frames = 1, loadId = 1, myCo = 1 }
 R = {}
-C = {}
+-- (0.9.16, #705: no level crossing in these builds, see test_rctype0916.py)
+SIM = { rcOn = true }
+C = { rcSpots = function() return {} end }
 SENT = {}
 LOGS = {}
 ENV = {}

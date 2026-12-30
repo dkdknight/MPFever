@@ -3550,6 +3550,175 @@ H.rcsig = function(from, p)
 	end }
 end
 
+-- (0.9.16, #705) A new level crossing of a chosen type (MPFEVER_SCENARIO=rctype, a world with a track and roads in the open, "Test
+-- Rcsig 40444"): each game in turn lays a track across a road, the crossing of a type that is not the one the game takes by itself,
+-- as the track tool's toolbar does. The type is put in the native proposal as a replay puts it (G.eoDryRun, C.rcStart): the maker's
+-- own crossing then tells whether that works in this build of the game, and the "build ids" line of the OTHER game's log ("level
+-- crossings <node> <type>") must name the same type. Before 0.9.16 the other game's was its own choice.
+H.rctype = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local CT = api.type.ComponentType
+	local function say(t) log("AUTOTEST rctype: " .. t); AUTO.results[#AUTO.results + 1] = "rctype " .. tostring(C.ROLE) .. ": " .. t end
+	-- (every crossing of the map by type's name: the same on every game)
+	local function census()
+		local n, seen, keys, out = {}, {}, {}, {}
+		for _, e in ipairs(R.allEdges()) do
+			pcall(function()
+				local c = api.engine.system.railRoadCrossingSystem.getRailroadCrossingForEdge(e)
+				if type(c) == "number" and c >= 0 and not seen[c] then
+					seen[c] = true
+					local t = tostring(C.rcName(api.engine.getComponent(c, CT.RAILROAD_CROSSING).typeIndex))
+					n[t] = (n[t] or 0) + 1
+				end
+			end)
+		end
+		for k in pairs(n) do keys[#keys + 1] = k end
+		table.sort(keys)
+		for _, k in ipairs(keys) do out[#out + 1] = k .. " " .. n[k] end
+		return "{" .. table.concat(out, ", ") .. "}"
+	end
+	local function typeAt(q)
+		local _, ni = R.idsAt({}, { q })
+		local ok, t = pcall(function()
+			local c = api.engine.system.railRoadCrossingSystem.getRailroadCrossingForNode(ni[1])
+			return C.rcName(api.engine.getComponent(c, CT.RAILROAD_CROSSING).typeIndex)
+		end)
+		return ok and t or "no crossing"
+	end
+	local ok, err = pcall(function()
+		say("census before: " .. census())
+		local best = C.rcBest(api.engine.util.getCalendarDate(gameTime()).year)
+		local ids = {}
+		for i in pairs(api.res.railroadCrossingTypeRep.getAll()) do if i ~= best then ids[#ids + 1] = i end end
+		table.sort(ids)
+		local want = ids[1]
+		if not want then say("no other type of crossing"); return autoFinish() end
+		-- a track to copy, and the straight, level roads in the open, their middle far from anything else
+		local roads, mids, track = {}, {}, nil
+		for _, e in ipairs(R.allEdges()) do
+			local c = api.engine.getComponent(e, CT.BASE_EDGE)
+			local a, b = c and nodePosition(c.node0), c and nodePosition(c.node1)
+			if a and b then
+				mids[#mids + 1] = { e = e, x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 }
+				if c.type == 1 and #c.objects == 0 and not track then track = e end
+				local len = math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+				if c.type == 0 and #c.objects == 0 and len > 60 and len < 160 and math.abs(a.z - b.z) < 1.5 then
+					local t = c.tangent0
+					local tl = math.sqrt(t.x ^ 2 + t.y ^ 2)
+					if tl > 0 and (t.x * (b.x - a.x) + t.y * (b.y - a.y)) / (tl * len) > 0.9998 then roads[#roads + 1] = { e = e, a = a, b = b, len = len } end
+				end
+			end
+		end
+		if not track then say("no track on this map to copy"); return autoFinish() end
+		local T = api.engine.getComponent(track, CT.BASE_EDGE)
+		local spots = {}
+		table.sort(roads, function(u, v) return u.e < v.e end)
+		for _, r in ipairs(roads) do
+			local m = { x = (r.a.x + r.b.x) / 2, y = (r.a.y + r.b.y) / 2, z = (r.a.z + r.b.z) / 2 }
+			local ux, uy = -(r.b.y - r.a.y) / r.len * 40, (r.b.x - r.a.x) / r.len * 40
+			local q1, q2 = { x = m.x + ux, y = m.y + uy, z = m.z }, { x = m.x - ux, y = m.y - uy, z = m.z }
+			local free = math.abs(groundZ(q1.x, q1.y, m.z) - m.z) < 2 and math.abs(groundZ(q2.x, q2.y, m.z) - m.z) < 2
+			for _, x in ipairs(mids) do
+				if not free then break end
+				if x.e ~= r.e and (x.x - m.x) ^ 2 + (x.y - m.y) ^ 2 < 90 ^ 2 then free = false end
+			end
+			if free then spots[#spots + 1] = { r = r, m = m, q1 = q1, q2 = q2 } end
+		end
+		say(#spots .. " place(s) of " .. #roads .. " straight road(s); type asked " .. want .. " " .. tostring(C.rcName(want)) .. ", the game's own choice "
+			.. tostring(best) .. " " .. tostring(best and C.rcName(best)))
+		local function proposal(s)
+			local E = s.r.e
+			local c = api.engine.getComponent(E, CT.BASE_EDGE)
+			local function node(id, q)
+				local n = api.type.NodeAndEntity.new()
+				n.entity = id
+				local bn = n.comp; bn.position = vec(q); n.comp = bn
+				return n
+			end
+			local function seg(id, k, from, n0, n1, p0, p1)
+				local g = api.type.SegmentAndEntity.new()
+				local t = { x = p1.x - p0.x, y = p1.y - p0.y, z = p1.z - p0.z }
+				g.entity = id; g.type = k
+				local cc = g.comp
+				cc.node0 = n0; cc.node1 = n1
+				cc.tangent0 = vec(t); cc.tangent1 = vec(t)
+				cc.position0 = vec(p0); cc.position1 = vec(p1)
+				cc.type = 0; cc.typeIndex = -1
+				cc.roadTemplate = from.roadTemplate; cc.roadStyle = from.roadStyle; cc.roadType = from.roadType
+				cc.laneConfigs = from.laneConfigs
+				g.comp = cc
+				local se = g.streetEdge; se.precedenceNode0 = 2; se.precedenceNode1 = 2; g.streetEdge = se
+				local po = C.newOf("PlayerOwned"); po.player = api.engine.util.getPlayer(); g.playerOwned = po
+				return g
+			end
+			local nodes = { node(-1, s.m), node(-2, s.q1), node(-3, s.q2) }
+			local segs = { seg(-4, 0, c, c.node0, -1, s.r.a, s.m), seg(-5, 0, c, -1, c.node1, s.m, s.r.b),
+				seg(-6, 1, T, -2, -1, s.q1, s.m), seg(-7, 1, T, -1, -3, s.m, s.q2) }
+			return nodes, segs, api.engine.util.proposal.makeSegmentsRemoveProposal({ E })
+		end
+		local k = 0
+		local nextSpot
+		local function lay(s, base)
+			local nodes, segs, rm = proposal(s)
+			local P = api.type.Proposal.new()
+			local st = C.rcStart(P, base)
+			st.addedNodes = nodes
+			st.addedSegments = segs
+			st.removedSegments = rm.proposal.removedSegments
+			st.removedNodes = rm.proposal.removedNodes
+			local ncr = {}
+			local c = api.engine.getComponent(s.r.e, CT.BASE_EDGE)
+			for _, n in ipairs({ c.node0, c.node1 }) do
+				local okn, nc = pcall(function() return api.engine.getComponent(n, CT.BASE_NODE_CONFIG) end)
+				if okn and nc then ncr[#ncr + 1] = n end
+			end
+			if #ncr > 0 then st.nodeConfigsToRemove = ncr end
+			P.proposal = st
+			deferredSend(G.wbp(P, playerContext(), false, true), function(res, success)
+				if not success then
+					local why = ""
+					pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end)
+					log("AUTOTEST rctype: place " .. k .. " refused " .. why)
+					return nextSpot()
+				end
+				AUTO.points[#AUTO.points + 1] = s.m
+				G.waits[#G.waits + 1] = { at = G.frames + 120, fn = function()
+					local got = typeAt(s.m)
+					say("place " .. k .. ": crossing made of type " .. tostring(got) .. ": " .. (got == C.rcName(want) and "OK" or "NOT THE TYPE ASKED"))
+					say("census after: " .. census())
+					autoFinish()
+				end }
+			end)
+		end
+		nextSpot = function()
+			k = k + 1
+			local s = spots[k]
+			if not s or k > 8 then say("no place where the track could be laid (" .. (k - 1) .. " tried)"); return autoFinish() end
+			local okk, e2 = pcall(function()
+				local nodes, segs = proposal(s)
+				local cn, cs = {}, {}
+				for i, n in ipairs(nodes) do cn[i] = C.marshal(n) end
+				for i, g in ipairs(segs) do cs[i] = C.marshal(g) end
+				local dry = G.eoDryRun({ proposal = { addedNodes = cn, addedSegments = cs, rcOf = { [-1] = want } } })
+				O.sendCommand(dry, function(res, success)
+					if success then say("the dry run was built"); return autoFinish() end
+					local okl, e3 = pcall(function() lay(s, res.proposal.proposal) end)
+					if not okl then say("not made: " .. tostring(e3):sub(1, 200)); autoFinish() end
+				end)
+			end)
+			if not okk then say("dry run not made: " .. tostring(e2):sub(1, 200)); autoFinish() end
+		end
+		nextSpot()
+	end)
+	if not ok then
+		say("error " .. tostring(err):sub(1, 200))
+		autoFinish()
+	end
+end
+
 -- (0.9.7, #482, MPFEVER_SCENARIO=conparams) The parameters of their own that G.preshipObjects reads (constructionRep.get(id).params):
 -- the base game's street stops and signals must have none (else every stop would go the usual way), a station several
 H.conparams = function(from, p)

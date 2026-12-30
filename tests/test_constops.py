@@ -50,6 +50,8 @@ C = { ser = function(v) return v end, deser = copy, copy = copy, errors = {},
   rebuildNativeWithConstruction = function(m, conv, rm, opts) REBUILT[#REBUILT + 1] = opts return { kind = "build" } end }
 R = { translateIn = function() return {} end, allEdges = function() return {} end }
 G = { bind = {}, waits = {}, refundInto = function() end, frames = 0 }
+-- (0.9.16, #705: no level crossing in these builds, see test_rctype0916.py)
+G.rcMark = function() return nil end
 G.eoDryRun = function(m) DRY = DRY + 1 return { kind = "stops dry run" }, #m.proposal.edgeObjectsToAdd end
 function log(s) LOGS[#LOGS + 1] = s end
 function shortErr(e) return tostring(e) end
