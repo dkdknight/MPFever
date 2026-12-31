@@ -1,6 +1,35 @@
 MPFever - Changelog
 ===================
 
+0.9.18 - not released
+
+  - FIX (#712, #642, umbrella #261): a station edit, a build or a rename no longer reaches the wrong piece of track after a vehicle
+    was sold. The game gives a sold vehicle's number to the next thing it makes; MPFever kept calling that number by the
+    vehicle's name, so a piece of track went to the other games as "the vehicle bought at...", without its place. When the games
+    had numbered the station's pieces in another order, one piece was removed twice and another never: the edit was refused, a
+    resynchronisation followed (Chrissi and Alex, 2026-12-31 12:40). About 25 sessions of the reports since 0.9.11 sent such names,
+    most without harm. A vehicle's or a line's name is now used for a vehicle or a line only. MPFEVER_KEYKIND=0: as before.
+  - FIX (#683; the same start in #485 and #674): MPFever started while Steam is not running now starts Steam first, waits until it is
+    signed in (a minute and a half at most, then as before), then starts the game. Before, the game started Steam and closed at
+    once (code 53), Steam started it again by itself, the player started it once more from MPFever, and one of the two stopped.
+    A game already running on this PC is also said before a second one is started. Steam's copy of the game on Windows only for
+    the first part. MPFEVER_STEAMFIRST=0, MPFEVER_ONEGAME=0: started as before.
+  - FIX (#712): the game no longer stops when a player edits a line in the seconds after the game has cleared a demolished stop. The
+    game keeps a demolished stop for 80 seconds, then takes it out of every line. In a session the line window keeps the line the
+    player has just edited until every game has applied the change (two seconds or more), and asked the game about the stop that
+    was gone: the game stopped (Chrissi, 2026-12-31 16:28:45; "it != components.end()", StationGroup). It is now told that the stop
+    has no carrier. MPFEVER_LINEGUARD=0: as before. The change itself, skipped as a whole on every game until now, is applied
+    without that stop. MPFEVER_DEADSTOP=0: skipped, as before.
+  - FIX (#670): a mod's script can no longer leave a station broken. Advanced Station Builder asked to move its tracks, the game
+    refused, and MPFever told the mod it was done; the mod then put its signals on the station's own tracks, the game replaced
+    them, and the station kept the numbers of tracks that no longer existed: the game stopped, and the savegame kept a station that
+    could be neither opened nor demolished. The first link was mended in 0.9.14 for most builds. Now a mod is told what the game
+    really answered (MPFEVER_GSVERDICT=0: always "built", as before), and a script's build that replaces a piece of a station or
+    of another construction without the construction itself is refused, with a line in mod.log (MPFEVER_GSOWNSEG=0: sent, as
+    before). A station already broken in a savegame is not repaired.
+  - TESTS: autotests "deadstop" (a demolished stop still in a line, #712) and "ownseg" (a mod's build that replaces a piece of a
+    station, #670). Not for players.
+
 0.9.17 - 2026-12-31
 
   - FASTER (#710): on a large map with a signalling mod, MPFever takes less than half of the time it took at each step of the

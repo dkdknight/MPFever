@@ -864,6 +864,25 @@ R.ARGS = {
 
 -- replace entity ids by references, in place, in marshalled arguments (originator side)
 -- rev: local entity -> creation key (lines and vehicles created by replicated actions)
+-- (0.9.18, #712: Chrissi and Alex, 2026-12-31 12:40; #642 the same) A creation key ("V..." of a vehicle, "L..." of a line)
+-- stands for a vehicle or a line only. The engine gives the id of a sold vehicle to the next thing it makes: a piece of track
+-- took the id of a vehicle sold before, and Alex's station edit named that piece by the vehicle's key, without its ends. The two
+-- games had numbered the station's pieces in another order: the key led to another piece of the same station, one piece was
+-- removed twice, another never, the edit was refused and a resynchronisation followed. The key is now used only while the entity
+-- is what the key names (or is gone: an order about a vehicle just sold, as before); anything else is described by its place.
+-- MPFEVER_KEYKIND=0: whatever has that id, as before
+local KEY_COMP = { V = "TRANSPORT_VEHICLE", L = "LINE" }
+function R.keyNames(key, kind, e)
+	if key == nil then return false end
+	if os.getenv("MPFEVER_KEYKIND") == "0" then return true end
+	local want = KEY_COMP[tostring(key):sub(1, 1)]
+	if want == nil then return true end
+	if kind ~= "any" and kind ~= "veh" and kind ~= "line" then return false end
+	if comp(e, want) ~= nil then return true end
+	local ok, exists = pcall(api.engine.entityExists, e)
+	return not (ok and exists)
+end
+
 function R.translateOut(fn, margs, rev)
 	rev = rev or {}
 	local function ref(kind, e)
@@ -871,7 +890,7 @@ function R.translateOut(fn, margs, rev)
 		-- a company's player entity travels as the company number (entity ids of players can differ between games)
 		local co = R.coIdOf and R.coIdOf(e) or nil
 		if co then return { __ref = true, k = "player", id = e, co = co } end
-		if rev[e] then return { __ref = true, key = rev[e], id = e, k = kind } end
+		if rev[e] and R.keyNames(rev[e], kind, e) then return { __ref = true, key = rev[e], id = e, k = kind } end
 		local d = (kind == "player") and { k = "player", id = e } or (kind == "any" and R.describeAny(e)) or describe(kind, e)
 		d = d or { k = kind, id = e }
 		d.__ref = true
@@ -1055,6 +1074,52 @@ function R.translateOut(fn, margs, rev)
 		end
 	end
 	return margs
+end
+
+-- (0.9.18, #670: barta and KnightGyuri, 2026-12-25 16:51:52, Advanced Station Builder) A script's build that replaces a piece of
+-- track or street belonging to a construction (a station's own piece) without replacing the construction: the engine does it, but
+-- the construction keeps the number of the piece it had. The game stopped a second later on that number, and the savegame kept a
+-- station that can be neither opened nor demolished. (autotest "ownseg", 2026-12-31, Test Gameplay: a station's track replaced by
+-- its copy with a signal, and the game stopped in the same step, "AppendUntilEndOfStation, 0 < 1": a train looked for the end of a
+-- station whose piece was gone.) Returns the first such piece and its construction, or nil. p: the script's proposal
+function R.ownedPiece(p)
+	local piece, owner = nil, nil
+	pcall(function()
+		local conn = api.engine.system.streetConnectorSystem
+		local gone = {}
+		pcall(function() local cr = p.constructionsToRemove; for k = 1, #cr do gone[cr[k]] = true end end)
+		local list = p.streetProposal.edgesToRemove
+		for k = 1, #list do
+			local e = list[k]
+			local con = type(e) == "number" and e >= 0 and conn.getConstructionEntityForEdge(e) or -1
+			if type(con) == "number" and con >= 0 and not gone[con] then
+				local okT, top = pcall(function() return conn.getConstructionEntityForSubconstruction(con) end)
+				if not (okT and type(top) == "number" and gone[top]) then piece, owner = e, con; return end
+			end
+		end
+	end)
+	return piece, owner
+end
+
+-- (0.9.18, #712: Chrissi, 2026-12-31 16:28:42) The game keeps the empty group of a demolished stop for 80 s of game time, then
+-- takes it away and takes the stop out of every line. A line order sent just before that second still names the stop when it is
+-- applied: the whole order was skipped ("DESYNC unresolved: sg#116498"), with the player's change in it. The stop that is no more
+-- (a group without a station when the order was sent, and gone here) is now left out of the order, as the game left it out of the
+-- line itself; the rest is applied. The same on every game: the group ends at the same step. MPFEVER_DEADSTOP=0: as before.
+-- Returns how many stops were left out
+function R.dropDeadStops(fn, margs, bind)
+	if (fn ~= "makeLineUpdateCmd" and fn ~= "makeLineCreateCmd") or os.getenv("MPFEVER_DEADSTOP") == "0" then return 0 end
+	local line = type(margs) == "table" and margs[fn == "makeLineCreateCmd" and 4 or 2] or nil
+	if type(line) ~= "table" or type(line.stops) ~= "table" then return 0 end
+	local keep, n = {}, 0
+	for _, stop in ipairs(line.stops) do
+		local r = type(stop) == "table" and stop.stationGroup or nil
+		local dead = type(r) == "table" and r.__ref and r.k == "sg" and not r.key and not (type(r.st) == "table" and (r.st.con or r.st.edge))
+			and resolve(r, bind) == nil
+		if dead then n = n + 1 else keep[#keep + 1] = stop end
+	end
+	if n > 0 then line.stops = keep end
+	return n
 end
 
 -- resolve every reference found in marshalled arguments (every game); returns the list of what is missing

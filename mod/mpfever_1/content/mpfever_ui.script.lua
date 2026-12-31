@@ -182,6 +182,33 @@ U.wrapModGuiUpdates = function()
 	end
 end
 
+-- (0.9.18, #712, see install) The engine's getCarriers for a station group that exists; for one that is no more, no carrier and no
+-- transport mode (the shape of its answer), said in the log the first three times
+U.carriersGuard = function(orig, exists, say)
+	return function(sg, ...)
+		if type(sg) == "number" and sg >= 0 and not exists(sg) then
+			U.deadGroups = (U.deadGroups or 0) + 1
+			if U.deadGroups <= 3 then say("line window guard: station group " .. sg .. " no longer exists: answered without a carrier (#712)") end
+			return { {}, {} }
+		end
+		return orig(sg, ...)
+	end
+end
+-- (test only, the autotest "deadstop" with MPFEVER_DEADSTOP_CALL=1) asks here, in the interface, for the carriers of the group
+-- the scenario names once the game has taken it away
+U.deadStopTest = function()
+	if U.deadStopSaid or os.getenv("MPFEVER_DEADSTOP_CALL") ~= "1" then return end
+	local f = C.IO.open(C.DIR .. C.BS .. "deadstop.txt", "rb")
+	if not f then return end
+	local sg = tonumber(f:read("*a") or "")
+	f:close()
+	if not sg then return end
+	U.deadStopSaid = true
+	log("AUTOTEST deadstop interface: the carriers of group " .. sg .. " are asked as the line window does")
+	local ok, r = pcall(function() return #api.engine.system.stationGroupSystem.getCarriers(sg, -1, -1)[1] end)
+	log("AUTOTEST deadstop interface: " .. (ok and (tostring(r) .. " carrier(s), the game goes on") or ("error " .. tostring(r):sub(1, 200))))
+end
+
 local function install()
 	if U.installed then return end
 	U.installed = true
@@ -495,6 +522,23 @@ local function install()
 		end
 	end)
 	if not okSp then log("speed buttons: not redirected: " .. tostring(errSp)) end
+	-- (0.9.18, #712: Chrissi's game, 2026-12-31 16:28:45, "it != components.end()" of a StationGroup, line_util.getLineCarriers)
+	-- The line window asks for the carriers of each stop of the line it shows, and the game stops when a stop's group is no more. The
+	-- game takes the group of a demolished stop away after 80 s, together with the stop in every line, and in a single-player game
+	-- the window shows the new line at once; in a session it keeps the line the player has just edited until every game has applied
+	-- the order, two seconds or more, with the stop in it. A group that no longer exists now has no carrier. MPFEVER_LINEGUARD=0:
+	-- as before
+	local okCg, errCg = pcall(function()
+		if os.getenv("MPFEVER_LINEGUARD") == "0" then return end
+		local sys = api.engine.system.stationGroupSystem
+		local orig = sys.getCarriers
+		local wrapped = U.carriersGuard(orig, function(e)
+			return api.engine.entityExists(e) and api.engine.getComponent(e, api.type.ComponentType.STATION_GROUP) ~= nil
+		end, log)
+		sys.getCarriers = wrapped
+		U.lineGuardOn = api.engine.system.stationGroupSystem.getCarriers == wrapped
+	end)
+	log("line window guard: " .. (U.lineGuardOn and "on" or ("off" .. (okCg and "" or (": " .. tostring(errCg):sub(1, 160))))))
 	-- the speed buttons also clamp the speed to what this PC is estimated to keep up with (getEstimatedMaximumGameSpeed) and
 	-- ask for the clamped speed again every frame while it is lower: in a session the lockstep's waits bring that estimate
 	-- down to 1, so every x2 or x3 a player asked was turned back into x1 by the host's game (a test: 190 requests for x1).
@@ -8298,6 +8342,7 @@ local function tick(pendingState)
 	local okc, errc = pcall(pollControl)
 	if not okc then log("control poll failed: " .. tostring(errc)) end
 	if not U.stepping then U.stepping = true; log("periodic UI hook active") end
+	pcall(U.deadStopTest)
 	local okp, errp = pcall(pollResults)
 	if not okp then log("results poll failed: " .. tostring(errp)) end
 	local okr, pending = pcall(readPending)

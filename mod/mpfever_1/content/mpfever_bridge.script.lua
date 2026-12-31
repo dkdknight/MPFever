@@ -1830,6 +1830,24 @@ C.gsNodeTries = function()
 	return { { v = "full", raw = true } }
 end
 
+-- (0.9.18, #670) A script's build applied in the simulation has no answer of the engine (no callbacks there): the mod was told
+-- "built" each time the command had gone, also when the engine then refused it. Advanced Station Builder went on as if its tracks
+-- had been moved, found none, and put its signals on the station's own pieces. The engine's verdict is now read from the
+-- proposal's data (made, nothing built) before the command goes, and only the mod's answer follows it: the command goes as before,
+-- on every game. Returns the engine's messages (a short text) when it refuses, else nil. MPFEVER_GSVERDICT=0: always "built"
+C.engineRefuses = function(cargs)
+	if os.getenv("MPFEVER_GSVERDICT") == "0" or type(cargs) ~= "table" then return nil end
+	local why = nil
+	pcall(function()
+		local pd = api.engine.util.proposal.makeProposalData(cargs[1], cargs[2])
+		if pd.errorState.critical == true then
+			why = "refused"
+			pcall(function() why = C.ser(C.marshal(pd.errorState.messages)):sub(1, 120) end)
+		end
+	end)
+	return why
+end
+
 -- Ways to rebuild a captured build, tried in this order; a factory failure has no side effect, so the same sequence
 -- gives the same outcome on every machine. ie/pi: the ignoreErrors and playerInitiated flags given to the factory
 -- (the game's own scripts pass true/false; the native tools true... as captured).
@@ -2116,6 +2134,9 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 		log("action " .. tostring(a.uid) .. " " .. result.err .. ": ignored on every game")
 		return result
 	end
+	-- (0.9.18, #712: a demolished stop whose group ended while the line's order was on its way, see R.dropDeadStops)
+	local okD, nDead = pcall(R.dropDeadStops, a.fn, a.args, bind or {})
+	if okD and nDead > 0 then log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. ": " .. nDead .. " demolished stop(s) no longer there left out of the line") end
 	local okt, unresolved = pcall(R.translateIn, a.args or {}, bind or {})
 	if not okt then
 		result.err = "references: " .. tostring(unresolved)
@@ -2546,9 +2567,16 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 			local okl, l = pcall(list)
 			if okl then beforeSet = l else log("creation watch failed: " .. tostring(l)) end
 		end
+		-- (0.9.18, #670: read before it goes, the build's proposal names entities of the world as it is)
+		local modNo = nil
+		if isBuild and tostring(a.tok):sub(1, 6) == "gsmod-" then
+			modNo = C.engineRefuses(cargs)
+			if modNo then log("action " .. tostring(a.uid) .. ": the engine refuses this build (" .. modNo .. "): the mod is told so") end
+		end
 		oks, errs = pcall(sendCommand, cmd)
 		if oks then
 			result.success = true
+			result.modRefused = modNo ~= nil or nil
 			local data = {}
 			-- the line manager's callback reads the vehicle and the line of an assignment ("Send To Line": with an empty
 			-- result it failed, and the window's follow-up never ran, issue #22); the references are this game's ids here
@@ -2615,7 +2643,7 @@ local function executeBatch(a, sendCommand, bind)
 			local okE, r = pcall(executeActionOnce, sub, sendCommand, false, bind, nil)
 			if okE and type(r) == "table" and r.success then ok = ok + 1 else skipped = skipped + 1 end
 			result.itemIds[#result.itemIds + 1] = item.id
-			result.itemOk[#result.itemOk + 1] = (okE and type(r) == "table" and r.success) and true or false
+			result.itemOk[#result.itemOk + 1] = (okE and type(r) == "table" and r.success and not r.modRefused) and true or false
 			kinds[item.fn] = (kinds[item.fn] or 0) + 1
 		else
 			skipped = skipped + 1
@@ -11644,6 +11672,14 @@ G.gsNameRefused = function(h, key, now)
 	if now - t > 600 then h.nameRefused[key] = nil; return false end
 	return true
 end
+-- (0.9.18, #670) Why a mod's build is not sent: it replaces a piece that belongs to a station or another construction, which would
+-- keep the old piece's number (see R.ownedPiece). nil: it may go. MPFEVER_GSOWNSEG=0: sent, as before
+G.gsOwnSegs = function(name, args)
+	if name ~= "makeWorldBuildProposalCmd" or os.getenv("MPFEVER_GSOWNSEG") == "0" or type(R.ownedPiece) ~= "function" then return nil end
+	local e, con = R.ownedPiece(args[1])
+	if e == nil then return nil end
+	return "it replaces the piece " .. tostring(e) .. " of the construction " .. tostring(con) .. ", which would be left broken (#670)"
+end
 -- (0.9.4) A mod's command that another game sends (the host's, or the owner company's), or that a resynchronisation drops, was
 -- never answered on this game: the mod waited for its callback in vain (Roadcraft Speed Limits, 2026-11-19/20, on the client
 -- after its jobs: "Batch journal failed; reload the save to recover before further edits. Batch command callback did not
@@ -11924,6 +11960,17 @@ G.installGsMods = function()
 				end
 				return
 			end
+			-- (0.9.18, #670: a build that would leave a station with a piece it no longer has, see R.ownedPiece)
+			local whyOwn = G.gsOwnSegs(tag.name, tag.args)
+			if whyOwn then
+				h.ownRefused = (h.ownRefused or 0) + 1
+				if h.ownRefused <= 5 or h.ownRefused % 100 == 0 then L("mods: a build of the game script " .. label .. " refused: " .. whyOwn .. " x" .. h.ownRefused) end
+				if type(cb) == "function" then
+					local function answer() pcall(cb, nil, false, {}) end
+					if type(h.later) == "function" then h.later(answer) else answer() end
+				end
+				return
+			end
 			local okm, margs = pcall(function()
 				local r = { n = tag.args.n }
 				for i = 1, tag.args.n do r[i] = C.marshal(tag.args[i]) end
@@ -11957,7 +12004,8 @@ G.gsAnswer = function(r)
 	local w = h.pending[r.id]
 	if not w then return end
 	h.pending[r.id] = nil
-	local ok, err = pcall(w.cb, nil, r.success == true, {})
+	-- (0.9.18, #670: a build the engine refuses is said refused, see C.engineRefuses)
+	local ok, err = pcall(w.cb, nil, r.success == true and r.modRefused ~= true, {})
 	if not ok and h.log then h.log("mods: the answer to " .. tostring(w.name) .. " #" .. tostring(r.id) .. " failed in the mod: " .. tostring(err):sub(1, 160)) end
 end
 
@@ -16681,7 +16729,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
-	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modedui modguard modstreet modwait newroad " ..
+	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modedui modguard modstreet deadstop ownseg modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig rctype refundprobe " ..
 	"replayfile restale rmorder roadtypes samestep samestep_at sandboxtown share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainpause terrainsoak test_save tlphase townburst townburst_done towncross " ..

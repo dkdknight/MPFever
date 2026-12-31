@@ -2217,6 +2217,289 @@ H.modstreet = function(from, p)
 	if not ok then say("error " .. tostring(err)); autoFinish() end
 end
 
+-- (0.9.18, #712) A demolished stop still in a line (MPFEVER_SCENARIO=deadstop): a street stop of a line of the savegame is given a
+-- second line (a copy), demolished, taken out of the first line, and watched: how long its station group lives, and what the
+-- second line still holds. The game's line window asks for the carriers of each stop's group (getCarriers) and stops when the
+-- group is gone. Then an order for the second line that still names the stop (R.dropDeadStops). MPFEVER_DEADSTOP_CALL=1: the
+-- interface asks for the carriers too once the group is gone (with MPFEVER_LINEGUARD=0: the game stops there, #712).
+H.deadstop = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST deadstop: " .. t); AUTO.results[#AUTO.results + 1] = "deadstop: " .. t end
+	local function lineC(l) return api.engine.entityExists(l) and api.engine.getComponent(l, api.type.ComponentType.LINE) or nil end
+	local ok, err = pcall(function()
+		-- a stop of a line, alone in its group, on a street segment that is no construction's
+		local pick = nil
+		for _, l in ipairs(R.entitiesWith("LINE")) do
+			local lc = not pick and lineC(l) or nil
+			for i = 1, lc and #lc.stops or 0 do
+				local sg = lc.stops[i].stationGroup
+				local sc = api.engine.getComponent(sg, api.type.ComponentType.STATION_GROUP)
+				if sc and #sc.stations == 1 and #lc.stops >= 3 then
+					local st = sc.stations[1]
+					local oke, e = pcall(function() return api.engine.system.streetSystem.getEdgeForEdgeObject(st) end)
+					if oke and type(e) == "number" and e >= 0 and api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE_STREET) then
+						pick = { line = l, sg = sg, st = st, e = e, i = i }
+						break
+					end
+				end
+			end
+		end
+		if not pick then say("no line with a street stop of its own in this savegame"); return autoFinish() end
+		local known = {}
+		for _, l in ipairs(R.entitiesWith("LINE")) do known[l] = true end
+		local function holders()
+			local out, txt = {}, {}
+			for _, l in ipairs(R.entitiesWith("LINE")) do
+				local lc = lineC(l)
+				for k = 1, lc and #lc.stops or 0 do
+					if lc.stops[k].stationGroup == pick.sg then out[#out + 1] = l; txt[#txt + 1] = l .. "[" .. k .. "] station " .. tostring(lc.stops[k].station); break end
+				end
+			end
+			return out, table.concat(txt, ", ")
+		end
+		local function groupState()
+			if not api.engine.entityExists(pick.sg) then return "GONE" end
+			local sc = api.engine.getComponent(pick.sg, api.type.ComponentType.STATION_GROUP)
+			local pr = "?"
+			if sc and #sc.stations == 0 then pcall(function() pr = tostring(api.engine.system.stationGroupSystem.getExpiryProgress(pick.sg, gameTime())) end) end
+			return sc and (#sc.stations .. " station(s), expiry " .. pr) or "no group any more"
+		end
+		say("group " .. pick.sg .. " (stop " .. pick.st .. " on segment " .. pick.e .. ") of line " .. pick.line)
+		uiRequest("makeLineCreateCmd", { n = 4, [1] = "MPF deadstop", [2] = C.marshal(api.type.Vec3f.new(0.9, 0.2, 0.1)), [3] = api.engine.util.getPlayer(),
+			[4] = C.marshal(lineC(pick.line)) })
+		local second, last, gone, t0, stale = nil, "", nil, nil, nil
+		local function watch(untilFn, secs, nextFn)
+			local start = os.clock()
+			local function look()
+				local _, h = holders()
+				local s = groupState()
+				local key = s:gsub("expiry .*", "") .. " | " .. h
+				if key ~= last then last = key; say(string.format("t=%s (+%.0f s): group %s; held by %s", tostring(gameTime()), t0 and os.clock() - t0 or 0, s, h ~= "" and h or "no line")) end
+				if untilFn() or os.clock() - start > secs then return nextFn(os.clock() - start <= secs) end
+				G.waits[#G.waits + 1] = { at = G.frames + 10, fn = look }
+			end
+			look()
+		end
+		local function finish()
+			local hs = holders()
+			if gone and #hs == 0 and second and lineC(second) then
+				-- the order the player's window sends a moment after: the line as it was, with the stop, and another waiting time
+				local lc = stale
+				lc.stops[#lc.stops].minWaitingTime = 23
+				uiRequest("makeLineUpdateCmd", { n = 2, [1] = second, [2] = lc })
+				G.waits[#G.waits + 1] = { at = G.frames + 240, fn = function()
+					local now = lineC(second)
+					say("the order that still names the stop: line of " .. #lc.stops .. " stops -> " .. #now.stops .. ", waiting time " .. tostring(now.stops[#now.stops].minWaitingTime)
+						.. (now.stops[#now.stops].minWaitingTime == 23 and " (APPLIED)" or " (NOT applied)"))
+				end }
+			end
+			if gone and os.getenv("MPFEVER_DEADSTOP_CALL") == "1" then
+				-- (the interface's half reads this file and asks, see U.deadStopTest)
+				local f = C.IO.open(C.DIR .. BS .. "deadstop.txt", "wb")
+				if f then f:write(tostring(pick.sg)); f:close() end
+			end
+			G.waits[#G.waits + 1] = { at = G.frames + 900, fn = function() say("done"); autoFinish() end }
+		end
+		-- (its number may already be another thing's: seen on Test Leawood)
+		local function isGone() gone = not (api.engine.entityExists(pick.sg) and api.engine.getComponent(pick.sg, api.type.ComponentType.STATION_GROUP)); return gone end
+		watch(function()
+			for _, l in ipairs(R.entitiesWith("LINE")) do if not known[l] then second = l end end
+			return second ~= nil
+		end, 20, function()
+			if not second then say("the second line was not made"); return autoFinish() end
+			-- the stop taken away from its segment, as the bulldozer does (the segment's copy without it)
+			local c = api.engine.getComponent(pick.e, api.type.ComponentType.BASE_EDGE)
+			local sp = api.type.SimpleProposal.new()
+			local ssp = sp.streetProposal
+			local e = api.type.SegmentAndEntity.new()
+			e.entity = -1
+			e.type = 0
+			local cc = e.comp
+			cc.node0 = c.node0; cc.node1 = c.node1
+			cc.tangent0 = vec(c.tangent0); cc.tangent1 = vec(c.tangent1)
+			cc.position0, cc.position1 = G.autoSegEnds(c)
+			cc.type = c.type; cc.typeIndex = c.typeIndex
+			cc.roadTemplate = c.roadTemplate; cc.roadStyle = c.roadStyle; cc.roadType = c.roadType
+			cc.laneConfigs = c.laneConfigs
+			C.keepSegmentLook(cc, c)
+			local keep = {}
+			for k = 1, #c.objects do if c.objects[k][1] ~= pick.st then keep[#keep + 1] = { c.objects[k][1], c.objects[k][2] } end end
+			cc.objects = keep
+			e.comp = cc
+			local se = e.streetEdge; se.precedenceNode0 = 2; se.precedenceNode1 = 2; e.streetEdge = se
+			local owner = R.ownerOf(pick.e)
+			if type(owner) == "number" and owner >= 0 then pcall(function() local po = C.newOf("PlayerOwned"); po.player = owner; e.playerOwned = po end) end
+			ssp.edgesToRemove = { pick.e }
+			ssp.edgesToAdd = { e }
+			ssp.edgeObjectsToRemove = { pick.st }
+			local ncr = {}
+			for _, nd in ipairs({ c.node0, c.node1 }) do
+				local okn, nc = pcall(function() return api.engine.getComponent(nd, api.type.ComponentType.BASE_NODE_CONFIG) end)
+				if okn and nc then ncr[#ncr + 1] = nd end
+			end
+			if #ncr > 0 then ssp.nodeConfigsToRemove = ncr end
+			sp.streetProposal = ssp
+			local ctx = playerContext()
+			local function make(q) return api.cmd.makeWorldBuildProposalCmd(q, ctx, false, true) end
+			local cmd = nil
+			if #ncr > 0 then cmd = C.stopWithNodeConfigs(sp, ssp, ncr, pick.e, make) end
+			deferredSend(cmd or make(sp), function(res, success)
+				local why = ""
+				if not success then pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end) end
+				say("the stop is " .. (success and "demolished" or ("NOT demolished: " .. why)))
+				if not success then return autoFinish() end
+				t0 = os.clock()
+				watch(isGone, 15, function()
+					local hs = holders()
+					for _, l in ipairs(hs) do
+						if l == second then
+							stale = C.marshal(lineC(l))
+						else
+							local lc = C.marshal(lineC(l))
+							local stops = {}
+							for k = 1, #lc.stops do if lc.stops[k].stationGroup ~= pick.sg then stops[#stops + 1] = lc.stops[k] end end
+							lc.stops = stops
+							uiRequest("makeLineUpdateCmd", { n = 2, [1] = l, [2] = lc })
+							say("taken out of line " .. l)
+						end
+					end
+					watch(isGone, tonumber(os.getenv("MPFEVER_DEADSTOP_SECONDS") or "") or 180, finish)
+				end)
+			end)
+		end)
+	end)
+	if not ok then say("error " .. tostring(err)); autoFinish() end
+end
+
+-- (0.9.18, #670) A mod's script replaces a piece of track that belongs to a station (MPFEVER_SCENARIO=ownseg): Advanced Station
+-- Builder's signal builds did it once and the game stopped right after. A track piece of a station of the savegame is replaced by
+-- its copy with a signal, sent as a mod's game script sends a build (by the game scripts' hook, G.gsHook). Then: does the station
+-- still name pieces that exist, and MPFEVER_OWNSEG_DOZE=1: the station is demolished.
+H.ownseg = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST ownseg: " .. t); AUTO.results[#AUTO.results + 1] = "ownseg: " .. t end
+	local ok, err = pcall(function()
+		local E, con, best, isStation = nil, nil, 5, false
+		local seen = {}
+		for _, e in ipairs(R.allEdges()) do
+			local okC, c = pcall(function() return api.engine.system.streetConnectorSystem.getConstructionEntityForEdge(e) end)
+			if okC and type(c) == "number" and c >= 0 and not api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE_STREET) then
+				-- (a modular station: the piece belongs to one of its modules, the station is the construction above it)
+				local okT, top = pcall(function() return api.engine.system.streetConnectorSystem.getConstructionEntityForSubconstruction(c) end)
+				top = okT and type(top) == "number" and top >= 0 and top or c
+				local be, cc = api.engine.getComponent(e, api.type.ComponentType.BASE_EDGE), api.engine.getComponent(top, api.type.ComponentType.CONSTRUCTION)
+				local file = cc and tostring(cc.fileName) or "?"
+				local a, b = nodePosition(be.node0), nodePosition(be.node1)
+				local len = a and b and math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) or 0
+				local k = file .. " type " .. tostring(be.type) .. " objects " .. #be.objects
+				seen[k] = (seen[k] or 0) + 1
+				-- (a station first; a savegame without one: the tracks of an industry, held the same way)
+				local st = file:find("stations/", 1, true) ~= nil
+				if be.type == 0 and #be.objects == 0 and ((st and not isStation and len > 5) or (st == isStation and len > best)) then E, con, best, isStation = e, top, len, st end
+			end
+		end
+		if not E then
+			for k, n in pairs(seen) do say("  track pieces of " .. k .. ": " .. n) end
+			say("no station with a free piece of track in this savegame")
+			return autoFinish()
+		end
+		local function frozen()
+			local cc = api.engine.entityExists(con) and api.engine.getComponent(con, api.type.ComponentType.CONSTRUCTION) or nil
+			if not cc then return "the station is gone" end
+			local dead = {}
+			for k = 1, #cc.frozenEdges do local x = cc.frozenEdges[k]; if not (api.engine.entityExists(x) and api.engine.getComponent(x, api.type.ComponentType.BASE_EDGE)) then dead[#dead + 1] = x end end
+			return #cc.frozenEdges .. " pieces, " .. #dead .. " that are no piece any more {" .. table.concat(dead, ",") .. "}"
+		end
+		-- would the engine demolish it? Its proposal data made, nothing built
+		local function canGo()
+			local okD, r = pcall(function()
+				local sq = api.type.SimpleProposal.new()
+				sq.constructionsToRemove = { con }
+				local cx = api.type.Context.new()
+				cx.player = api.engine.util.getPlayer()
+				return api.engine.util.proposal.makeProposalData(sq, cx).errorState.critical == true and "refused" or "possible"
+			end)
+			return okD and r or ("FAILS: " .. shortErr(r))
+		end
+		say("before: the demolition of " .. con .. " is " .. canGo())
+		say("piece " .. E .. " of station " .. con .. " (" .. tostring(api.engine.getComponent(con, api.type.ComponentType.CONSTRUCTION).fileName) .. "): " .. frozen())
+		local c = api.engine.getComponent(E, api.type.ComponentType.BASE_EDGE)
+		local sp = api.type.SimpleProposal.new()
+		local ssp = sp.streetProposal
+		local e = api.type.SegmentAndEntity.new()
+		e.entity = -1
+		e.type = 1
+		local cc = e.comp
+		cc.node0 = c.node0; cc.node1 = c.node1
+		cc.tangent0 = vec(c.tangent0); cc.tangent1 = vec(c.tangent1)
+		cc.position0, cc.position1 = G.autoSegEnds(c)
+		cc.type = c.type; cc.typeIndex = c.typeIndex
+		pcall(function() if c.distance ~= 0 then cc.distance = c.distance end end)
+		cc.roadTemplate = c.roadTemplate; cc.roadStyle = c.roadStyle; cc.roadType = c.roadType
+		cc.laneConfigs = c.laneConfigs
+		cc.objects = { { -400000000, 2 } }
+		e.comp = cc
+		local se = e.streetEdge; se.precedenceNode0 = 2; se.precedenceNode1 = 2; e.streetEdge = se
+		local po = C.newOf("PlayerOwned"); po.player = api.engine.util.getPlayer(); e.playerOwned = po
+		local eo = api.type.SimpleStreetProposal.EdgeObject.new()
+		eo.edgeEntity = -1
+		eo.param = 0.5
+		eo.oneWay = false
+		eo.left = true
+		eo.model = "infrastructure/signal/signal_path_a.con"
+		eo.playerEntity = api.engine.util.getPlayer()
+		eo.name = "MPF signal"
+		ssp.edgesToRemove = { E }
+		ssp.edgesToAdd = { e }
+		ssp.edgeObjectsToAdd = { eo }
+		sp.streetProposal = ssp
+		local ctx = api.type.Context.new()
+		ctx.checkTerrainAlignment = false
+		ctx.cleanupStreetGraph = false
+		ctx.gatherBuildings = false
+		ctx.gatherFields = true
+		ctx.player = api.engine.util.getPlayer()
+		-- (the refusal of a mod's build is asked as the hook asks it, before the build is shipped)
+		local why = G.gsOwnSegs and G.gsOwnSegs("makeWorldBuildProposalCmd", { sp, ctx }) or nil
+		if why then
+			say("REFUSED before it is shipped: " .. tostring(why) .. "; " .. frozen())
+			return autoFinish()
+		end
+		local function after(success)
+			say("the mod's build is " .. (success and "BUILT" or "refused"))
+			G.waits[#G.waits + 1] = { at = G.frames + 60, fn = function()
+				say("piece " .. E .. ((api.engine.entityExists(E) and api.engine.getComponent(E, api.type.ComponentType.BASE_EDGE)) and " is still there" or (api.engine.entityExists(E) and " is something else now" or " no longer exists")) .. "; the station: " .. frozen())
+				say("after: the demolition of " .. con .. " is " .. canGo())
+				if os.getenv("MPFEVER_OWNSEG_DOZE") ~= "1" then return autoFinish() end
+				local sq = api.type.SimpleProposal.new()
+				sq.constructionsToRemove = { con }
+				say("the station is demolished now")
+				local okW, cmdW = pcall(G.wbp, sq, nil, false, true)
+				if not okW then say("the station's demolition FAILS: " .. shortErr(cmdW)); return autoFinish() end
+				deferredSend(cmdW, function(_, s2)
+					say("the station's demolition: " .. (s2 and "done" or "refused"))
+					G.waits[#G.waits + 1] = { at = G.frames + 120, fn = autoFinish }
+				end)
+			end }
+		end
+		local margs = { n = 4, [1] = C.marshal(sp), [2] = C.marshal(ctx), [3] = false, [4] = true }
+		pcall(R.translateOut, "makeWorldBuildProposalCmd", margs, G.rev or {})
+		local h = package.loaded["mpfever_gs_hook"]
+		if type(h) ~= "table" or type(h.tok) ~= "string" or type(h.pending) ~= "table" then say("the game scripts' hook is not there"); return autoFinish() end
+		h.seq = (h.seq or 0) + 1
+		h.pending[h.seq] = { cb = function(_, success) after(success) end, at = os.clock(), name = "makeWorldBuildProposalCmd" }
+		C.appendFile(C.DIR .. BS .. "ui.log", C.line("act_req", { tok = h.tok, id = h.seq, fn = "makeWorldBuildProposalCmd", args = margs }))
+		say("written as a game script's build")
+	end)
+	if not ok then say("error " .. tostring(err)); autoFinish() end
+end
+
 -- Build and demolish scenario (MPFEVER_SCENARIO=dozenew): this game lays a road and demolishes its new segments a second after
 -- the engine's answer, three times, each sent like a tool's build (with MPFEVER_BUILDLEAD=1 once it leads, with the street tool
 -- in hand). The game gives money back for something just built; the costs of both are logged on every game ("build stats"),

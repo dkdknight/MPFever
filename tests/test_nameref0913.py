@@ -33,7 +33,7 @@ blk = refs[a:refs.index("\treturn nil\nend\n", refs.index('if comp(e, "CONSTRUCT
 check('os.getenv("MPFEVER_NAMEREF") == "0"' in blk, "the switch MPFEVER_NAMEREF=0 (as before)")
 check('or (kind == "any" and R.describeAny(e)) or describe(kind, e)' in refs, "R.translateOut describes the \"any\" arguments")
 i = refs.index("function R.translateOut(fn, margs, rev)")
-check(refs.index("if rev[e] then return", i) < refs.index("R.describeAny(e)", i), "a line's or a vehicle's creation key still comes first")
+check(refs.index("if rev[e] and R.keyNames(rev[e], kind, e) then return", i) < refs.index("R.describeAny(e)", i), "a line's or a vehicle's creation key still comes first")
 check('makeEntitySetNameCmd = { [1] = "any" }' in refs and 'makeEntitySetColorCmd = { [1] = "any" }' in refs, "names and colours are the \"any\" arguments")
 # the resolver of a station group: its station first, then the id only if it is a group here
 r0 = refs.index('if k == "sg" then', refs.index("resolve = function(r, bind)"))

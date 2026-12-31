@@ -121,6 +121,7 @@ namespace MPFever
             ok &= RunModStop088();
             ok &= RunPersonalWorld0817();
             ok &= RunPersonalModels096();
+            ok &= RunLaunchGuard0918();
             ok &= RunNewModRestart098();
             ok &= RunFailClock0817();
             ok &= RunSafeInstall0817();
@@ -2267,6 +2268,22 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 Mods.NoteLaunch();
                 try { Directory.Delete(root, true); } catch { }
             }
+            return ok;
+        }
+
+        /// <summary>(0.9.18, #683) What is looked at right before the game is started: LaunchGuard's two decisions.</summary>
+        static bool RunLaunchGuard0918()
+        {
+            bool ok = true;
+            void Check(bool cond, string what) { Log.W((cond ? "  ok    " : "  FAIL  ") + "0.9.18 start of the game (#683): " + what); ok &= cond; }
+            Check(LaunchGuard.StartSteamFirst("Steam", false, false, null), "Steam's copy, Steam not running: Steam first");
+            Check(!LaunchGuard.StartSteamFirst("Steam", true, false, null), "  Steam running: the game at once");
+            Check(!LaunchGuard.StartSteamFirst("GOG", false, false, null) && !LaunchGuard.StartSteamFirst("Epic", false, false, null) && !LaunchGuard.StartSteamFirst("", false, false, null),
+                "  another store's copy: Steam is not started");
+            Check(!LaunchGuard.StartSteamFirst("Steam", false, true, null), "  under Wine or Proton, where Steam is not seen: the game at once");
+            Check(!LaunchGuard.StartSteamFirst("Steam", false, false, "0"), "  MPFEVER_STEAMFIRST=0: as before");
+            Check(LaunchGuard.AskFirst(1, null) && !LaunchGuard.AskFirst(0, null), "a game already running is said, none is not");
+            Check(!LaunchGuard.AskFirst(1, "0"), "  MPFEVER_ONEGAME=0: as before");
             return ok;
         }
 

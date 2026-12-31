@@ -152,7 +152,7 @@ namespace MPFever
 
     sealed partial class MainForm : Form
     {
-        public const string Version = "0.9.17";
+        public const string Version = "0.9.18";
         /// <summary>Developer mode (MPFever.exe --dev): local two-game test and determinism test buttons.</summary>
         public static bool Dev;
         public static bool MenuModeDefault;
@@ -1407,7 +1407,7 @@ namespace MPFever
             if (ModMissingStop()) return;
             waitingLaunch = false;
             ShowLaunchControls();
-            StartMenuMode();
+            StartMenuModeChecked();
         }
 
         void Init()
@@ -1516,7 +1516,7 @@ namespace MPFever
             {
                 // (0.8.8, #294: not without the mod; the button stays, and says it again)
                 bool modMissing = ModMissingStop();
-                if (!modMissing && LaunchAtStart(AutoLaunchSetting(), JoinAtStart != null, Program.Args)) { ShowLaunchControls(); StartMenuMode(); return; }
+                if (!modMissing && LaunchAtStart(AutoLaunchSetting(), JoinAtStart != null, Program.Args)) { ShowLaunchControls(); StartMenuModeChecked(); return; }
                 waitingLaunch = true;
                 ShowLaunchControls();
                 if (!modMissing) Log.Ok(T("Prêt : réglez MPFever si besoin (⚙ Réglages en bas), puis cliquez sur « Lancer Transport Fever 3 ».",
