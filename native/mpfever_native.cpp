@@ -1041,8 +1041,11 @@ typedef u64 (*SyncF)(void*, void*);
 static SyncF g_syncOrig = 0;
 static const u8 P_SYNC[] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56 };
 static u32 RVA_SYNC = 0x11f650;      // CGame::Sync: the main thread waits for / receives the simulation thread's frame
+// (0.9.17, #710) the simulation's time, measured: see sim_prof.h (MPFEVER_SIMPROF=1)
+#include "sim_prof.h"
 extern "C" u64 SyncDetour(void* a, void* b)
 {
+    if (g_simProf) { i64 t0 = NowUs(); u64 r = g_syncOrig(a, b); g_spFrames++; g_spSync += NowUs() - t0; if (!g_timing) return r; TimingLine("sync-end", r, 0); return r; }
     TimingLine("sync-begin", (u64)a, (u64)b);
     u64 r = g_syncOrig(a, b);
     TimingLine("sync-end", r, 0);
@@ -2455,7 +2458,9 @@ extern "C" u64 ReplDetour(void* src, void* dst, u64 flag)
         if (!LoadKeepLocal()) DropAtLoad();
         MaintAtLoad(src, dst);
     }
+    i64 spT0 = g_simProf ? NowUs() : 0;
     u64 r = g_replOrig(src, dst, flag);
+    if (g_simProf) { g_spCopy += NowUs() - spT0; g_spCopies++; }
     if (dst && (u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) g_uiWord = (long)*(u32*)((u8*)dst + 0x20c);
     // (the platform-decision flags of the state just simulated, into the one about to be)
     if ((u32)((uptr)_ReturnAddress() - g_base) == RVA_REPL_LOOP) DecisionCopy(src, dst);
@@ -4199,34 +4204,53 @@ typedef u64 (*RoadFn9)(u64, u64, u64, u64, u64, u64, u64, u64, u64);
 static RoadFn9 g_roadAddOrig = 0, g_roadAddRangeOrig = 0;
 static volatile long g_roadOn = 0;
 static const int ROAD_W = 13;
-// the entries vector (&begin) of the edge an EdgeId (int entity, int index, int direction) names, or 0
-static u64 RoadEntriesOf(u64 data, u64 edgeId)
+// (0.9.17, #710) The memory of these lists is asked of Windows (VirtualQuery, six times an edge) only for the first ROAD_TRUST
+// edges: with about 1500 vehicles and as many persons on the roads that was 2900 edges a step, 12 ms of the step and as much of the
+// copy for the interface, whose replay adds the same vehicles again (CF's savegame, 2026-12-31: a quarter of the step's time over
+// the game alone). The engine has just walked the very same pointers in the call before this one; every bound is still checked.
+// One edge refused among the first ones: every edge stays checked. The order is the same either way.
+// MPFEVER_ROADCHECK=1: every edge checked, as before
+static const long ROAD_TRUST = 20000;
+static volatile long g_roadSeen = 0, g_roadCheckAll = -1;
+static bool RoadTrusted()
 {
-    if (!Readable((void*)edgeId, 8) || !Readable((void*)data, 0x28)) return 0;
+    if (g_roadCheckAll < 0) { char v[4] = {}; g_roadCheckAll = GetEnvironmentVariableA("MPFEVER_ROADCHECK", v, 3) == 1 && v[0] == '1' ? 1 : 0; }
+    if (g_roadCheckAll) return false;
+    if (g_roadSeen >= ROAD_TRUST) return true;
+    if (g_orderRefused[ROAD_W]) { g_roadCheckAll = 1; return false; }
+    _InterlockedIncrement(&g_roadSeen);
+    return false;
+}
+static bool RoadRead(const void* p, u64 n, bool trust) { return trust ? (u64)p >= 0x10000 && (u64)p < 0x7FFFFFFF0000ull : Readable(p, n); }
+// the entries vector (&begin) of the edge an EdgeId (int entity, int index, int direction) names, or 0
+static u64 RoadEntriesOf(u64 data, u64 edgeId, bool trust)
+{
+    if (!RoadRead((void*)edgeId, 8, trust) || !RoadRead((void*)data, 0x28, trust)) return 0;
     i32 ent = *(i32*)edgeId, idx = *(i32*)(edgeId + 4);
     if (ent < 0 || idx < 0) return 0;
     u64 so = *(u64*)data, se = *(u64*)(data + 8);
-    if (se < so || (u64)ent >= (se - so) / 4 || !Readable((void*)(so + (u64)ent * 4), 4)) return 0;
+    if (se < so || (u64)ent >= (se - so) / 4 || !RoadRead((void*)(so + (u64)ent * 4), 4, trust)) return 0;
     i32 slot = *(i32*)(so + (u64)ent * 4);
     if (slot < 0) return 0;
     u64 sl = *(u64*)(data + 0x18), sle = *(u64*)(data + 0x20);
     if (sle < sl || (sle - sl) % 72 || (u64)slot >= (sle - sl) / 72) return 0;
     u64 at = sl + (u64)slot * 72;
-    if (!Readable((void*)at, 16)) return 0;
+    if (!RoadRead((void*)at, 16, trust)) return 0;
     u64 eb = *(u64*)at, ee = *(u64*)(at + 8);
     if (ee < eb || (ee - eb) % 32 || (u64)idx >= (ee - eb) / 32) return 0;
     u64 vec = eb + (u64)idx * 32 + 8;
-    return Readable((void*)vec, 16) ? vec : 0;
+    return RoadRead((void*)vec, 16, trust) ? vec : 0;
 }
 // the entries of one edge put in entity order, in place (insertion: a kept list is out of order only in its appended last entry)
 static void RoadSortEdge(u64 data, u64 edgeId)
 {
     _InterlockedIncrement(&g_orderSorts[ROAD_W]);
-    u64 vec = RoadEntriesOf(data, edgeId);
+    bool trust = RoadTrusted();
+    u64 vec = RoadEntriesOf(data, edgeId, trust);
     if (!vec) { _InterlockedIncrement(&g_orderRefused[ROAD_W]); return; }
     u64 b = *(u64*)vec, e = *(u64*)(vec + 8);
     if (b == e) return;
-    if (e < b || (e - b) % 20 || (e - b) / 20 > 65536 || !Writable((void*)b, e - b)) { _InterlockedIncrement(&g_orderRefused[ROAD_W]); return; }
+    if (e < b || (e - b) % 20 || (e - b) / 20 > 65536 || !(trust ? RoadRead((void*)b, e - b, true) : Writable((void*)b, e - b))) { _InterlockedIncrement(&g_orderRefused[ROAD_W]); return; }
     u64 n = (e - b) / 20;
     u8* p = (u8*)b;
     bool sorted = true;
@@ -4742,6 +4766,7 @@ static void SysClassName(u64 vt, char* out, int cap)
     out[k] = 0;
 }
 
+static const char* SpName(int i) { return g_sysName[i & 255]; }
 static long SysIndex(u64 vt)
 {
     long n = g_sysN;
@@ -4764,7 +4789,7 @@ static void DiagSystem(SavedRegs* r)
     g_curSys = SysIndex(*(u64*)sys);
 }
 // (after the loop: the next additions come from elsewhere, commands, notifications)
-static void DiagSystemsDone(SavedRegs*) { if ((long)GetCurrentThreadId() == g_simTid) g_curSys = 0; }
+static void DiagSystemsDone(SavedRegs*) { if ((long)GetCurrentThreadId() == g_simTid) { g_curSys = 0; if (g_simProf) SpSystem(0); } }
 
 // the simulation's engine on its thread only (the interface's copy follows at its own pace and makes the same entities later)
 static void DriftOp(int entity, bool add, void* ret)
@@ -8196,6 +8221,84 @@ static void InstallModuleBuilderGuard464()
     LogLine(b);
 }
 
+// (0.9.17, #709 #635) The module editor's kept preview: see mb_guard3.h. Step (0x73eb50) asks twice "is a preview kept?" (cmp byte
+// [rax+0AE8h],0 at 0x741a01 and 0x741b62, rax = the tool) just before it draws it (the call at 0x741ab9): both are spliced (7
+// bytes). When the preview names a strip or a link that is gone, rax is pointed at a block of zeros for that one comparison: the
+// answer is "no", and that way reads the tool again from its own variable ([rbp+0BB8h], at 0x741b8f) before it uses it. The
+// engine is the one the preview is drawn from (Step's own view of the game at rbp-0x20, its engine at +0xb0).
+#include "mb_guard3.h"
+static u64 g_mg3Strip = 0, g_mg3Link = 0;
+static int g_mg3Test = 0;
+static volatile long g_mg3Skips = 0;
+static u8 g_mg3None[MG3_PENDING + 16];
+static bool Mg3HasComponent(u64 eng, i32 id, int kind)
+{
+    if (g_mg3Test) return false;
+    u64 type = kind ? g_mg3Link : g_mg3Strip;
+    i32 idx = -1;
+    if (!g_mbExists(eng, id)) return false;
+    if (!((MbLookup464)(g_base + 0x61dc0))(eng + 0x48, &type, &idx) || idx < 0) return false;
+    if (!Readable((void*)(eng + 0xc0), 8)) return true;
+    u64 bits = *(u64*)(eng + 0xc0);
+    const u64* w = (const u64*)(bits + (u64)(u32)id * 16 + (u64)((u32)idx >> 6) * 8);
+    if (!bits || !Readable(w, 8)) return true;
+    return ((*w >> ((u32)idx & 63)) & 1) != 0;
+}
+static void PreviewGuard464(SavedRegs* r)
+{
+    u64 tool = r->rax;
+    if (!g_mbExists || !tool || !Readable((void*)(r->rbp + 0x90), 8)) return;
+    int kind = 0;
+    i32 id = Mg3Gone(tool, *(u64*)(r->rbp + 0x90), Readable, Mg3HasComponent, &kind);
+    if (!id) return;
+    r->rax = (u64)g_mg3None;
+    long n = _InterlockedIncrement(&g_mg3Skips);
+    static i32 told = 0;
+    if (id != told && n < 100000) {
+        told = id;
+        Buf b; b.str("module builder: the preview of its held click names ").str(kind ? "link " : "strip ").dec((long)id)
+            .str(", which is gone (the station was rebuilt meanwhile): not drawn, instead of the game stopping (").dec(n).str(" frame(s) so far)");
+        LogLine(b);
+    }
+}
+
+static void InstallPreviewGuard464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_MG3", v, 3) == 1 && v[0] == '0') { Buf b; b.str("module builder preview: not checked (MPFEVER_MG3=0)"); LogLine(b); return; }
+    char t[4] = {};
+    g_mg3Test = GetEnvironmentVariableA("MPFEVER_MG3TEST", t, 3) == 1 && t[0] == '1';
+    // the two questions with their jumps, the preview's data and the call that draws it, where that reads its two lists, and the
+    // way without a preview (it reads the tool again)
+    static const u8 q1[] = { 0x80, 0xB8, 0xE8, 0x0A, 0x00, 0x00, 0x00, 0x0F, 0x84, 0x61, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x88, 0x30, 0x01, 0x00, 0x00 };
+    static const u8 q2[] = { 0x80, 0xB8, 0xE8, 0x0A, 0x00, 0x00, 0x00, 0x0F, 0x85, 0x9F, 0xFE, 0xFF, 0xFF };
+    static const u8 pd[] = { 0x48, 0x8B, 0x82, 0xA0, 0x04, 0x00, 0x00 };
+    static const u8 pv[] = { 0x48, 0x8D, 0x55, 0xE0 };
+    static const u8 l1[] = { 0x48, 0x8B, 0x88, 0xE8, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x80, 0xF0, 0x01, 0x00, 0x00 };
+    static const u8 l2[] = { 0x4C, 0x8B, 0xA0, 0xA8, 0x04, 0x00, 0x00, 0x4C, 0x8B, 0xA8, 0xB0, 0x04, 0x00, 0x00 };
+    static const u8 ag[] = { 0x48, 0x8B, 0x85, 0xB8, 0x0B, 0x00, 0x00 };
+    static const char nStrip[] = ".?AUBaseParallelStrip@component@ecs@@";
+    static const char nLink[] = ".?AUTpNetLink@component@ecs@@";
+    const char* miss = 0;
+    if (!g_mbExists) miss = "the first guard is off";
+    else if (!(A2Bytes464(0x741a01, q1, (int)sizeof(q1)) && A2Bytes464(0x741b62, q2, (int)sizeof(q2)) && A2Bytes464(0x741b8f, ag, (int)sizeof(ag)))) miss = "Step has other bytes";
+    else if (!(A2Bytes464(0x741a82, pd, (int)sizeof(pd)) && A2Bytes464(0x741ab5, pv, (int)sizeof(pv)) && A2Calls464(0x741ab9, 0x838420))) miss = "the preview is drawn another way";
+    else if (!(A2Bytes464(0x83c139, l1, (int)sizeof(l1)) && A2Bytes464(0x83ebbf, l2, (int)sizeof(l2)))) miss = "the preview's lists are elsewhere";
+    else if (!(A2Bytes464(0x6f85c20 + 16, (const u8*)nStrip, (int)sizeof(nStrip)) && A2Bytes464(0x6f7ac00 + 16, (const u8*)nLink, (int)sizeof(nLink)))) miss = "the components' type_info not found";
+    u8* mem = miss ? 0 : AllocNear(0x400);
+    if (!miss && !mem) miss = "no memory near the game's code";
+    int done = 0;
+    if (!miss) {
+        g_mg3Strip = (u64)(g_base + 0x6f85c20); g_mg3Link = (u64)(g_base + 0x6f7ac00);
+        if (Splice(mem, 0x741a01, 7, PreviewGuard464)) done++;
+        if (Splice(mem, 0x741b62, 7, PreviewGuard464)) done++;
+    }
+    Buf b;
+    if (miss) b.str("module builder preview: OFF on 40464 (").str(miss).str(")");
+    else b.str("module builder preview: ").dec(done).str(" of 2 places checked (40464; a preview of the held click that names a piece that is gone is not drawn)").str(g_mg3Test ? " TEST: every preview counts as gone" : "");
+    LogLine(b);
+}
+
 // ---- the tools' money check and the line viewers on 40464 (see MoneyCheckDetour, LinesDetour). The money check (player_util,
 // 40444's 0xcda0f0, 18 callers) is inline in most of its callers on 40464 (the tools' Steps and clicks read their own player
 // there, which the tools' company above corrects); its copy that is still a function, 0x143cb80 (engine, ctx, player, cost; the
@@ -9226,6 +9329,29 @@ static void DiagSystemC(SavedRegs* r)
     u64 sys = *(u64*)slot;
     if (!sys || !Readable((void*)sys, 8)) return;
     g_curSys = SysIndex(*(u64*)sys);
+    if (g_simProf) SpSystem((int)g_curSys);
+}
+// (MPFEVER_SIMPROF without MPFever: MPFEVER_PROFDIR set and MPFEVER_DIR not) the game as it is, only the clock around its systems,
+// its copy and its frames: to compare the same savegame with and without MPFever
+static ReplF g_spRepl = 0;
+extern "C" u64 SpReplDetour(void* src, void* dst, u64 flag)
+{
+    i64 t0 = NowUs(); u64 r = g_spRepl(src, dst, flag); g_spCopy += NowUs() - t0; g_spCopies++; return r;
+}
+static void SpSystemBare(SavedRegs* r) { g_simTid = (long)GetCurrentThreadId(); DiagSystemC(r); }
+static void SimProfBare()
+{
+    char e[4] = {};
+    if (!(GetEnvironmentVariableA("MPFEVER_SIMPROF", e, 3) > 0 && e[0] == '1')) return;
+    NowUs();
+    if (!At464(0x4ffb9a0, "4C 3B BE 38 01 00 00 74 56 49 8B 4F 18 48 8B 01 FF 50 08 48 8B 0B 4C 8B 09 48 89 F2 49 89 C0 C5 F8 28 DE 41 FF 51 58 48 83 C3 08 4C 39 F3")) { Buf b; b.str("simulation profile: off (not build 40464)"); LogLine(b); return; }
+    u8* mem = AllocNear(0x200);
+    if (!mem) return;
+    g_simProf = true;
+    bool ok = Splice(mem, 0x4ffb9b3, 6, SpSystemBare) && Splice(mem, 0x4ffb9d4, 5, DiagSystemsDone);
+    bool ro = memcmp((void*)(g_base + RVA_REPL_464), P_REPL_C, sizeof(P_REPL_C)) == 0 && InstallDetour(RVA_REPL_464, P_REPL_C, sizeof(P_REPL_C), (void*)&SpReplDetour, (void**)&g_spRepl);
+    bool so = memcmp((void*)(g_base + 0x113aa0), P_SYNC_C, sizeof(P_SYNC_C)) == 0 && InstallDetour(0x113aa0, P_SYNC_C, sizeof(P_SYNC_C), (void*)&SyncDetour, (void**)&g_syncOrig);
+    Buf b; b.str("simulation profile WITHOUT MPFever: systems ").dec(ok).str(" copy ").dec(ro).str(" frames ").dec(so); LogLine(b);
 }
 static void InstallDriftDiag464()
 {
@@ -9621,6 +9747,8 @@ static DWORD WINAPI Init(void*)
     DWORD dl = GetEnvironmentVariableA("MPFEVER_DIR", dir, 260);
     // loaded by every start of the game (winhttp.dll slot): without an MPFever session it does nothing at all, except
     // when Steam started the game from an MPFever invitation
+    bool bare = false;
+    if (dl == 0) { dl = GetEnvironmentVariableA("MPFEVER_PROFDIR", dir, 260); bare = dl > 0 && dl < 260; }   // (tests: see SimProfBare)
     if (dl == 0 || dl >= 260) { ColdJoin(); return 0; }
     {
         const char* tail = "\\native.log";
@@ -9636,6 +9764,7 @@ static DWORD WINAPI Init(void*)
     g_buildStamp = fh->TimeDateStamp;
     b.str("mpfever_native v3 loaded, base ").hex(g_base).str(", build stamp ").hex(fh->TimeDateStamp);
     LogLine(b);
+    if (bare) { SimProfBare(); return 0; }
     // (0.8.7 diagnostic build: every thread's floating-point control, see FpuDiag; MPFEVER_FPUDIAG=1 or MPFEVER_FINEDIAG=1)
     {
         char e1[4] = {}, e2[4] = {};
@@ -9688,6 +9817,7 @@ static DWORD WINAPI Init(void*)
         // (the module builder's guard is no separate companies' fix: on as on 40425; the others need the separate companies' layout,
         // g_layout, as on 40425. RVA_MONEYCHECK / RVA_LINES stay 0 on 40464: their later generic install is skipped, done here.)
         InstallModuleBuilderGuard464();
+        InstallPreviewGuard464();
         if (g_layout) {
             InstallToolCompany464();
             InstallHudShare464();
@@ -9782,6 +9912,12 @@ static DWORD WINAPI Init(void*)
             g_entLog = g_entFile != INVALID_HANDLE_VALUE;
         }
     }
+    { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_SIMPROF", v, 3) > 0 && v[0] == '1' && g_clang) {
+        NowUs();
+        g_simProf = true;
+        if (RVA_SYNC && !(GetEnvironmentVariableA("MPFEVER_TIMING", 0, 0) > 0)) InstallDetour(RVA_SYNC, P_SYNC_C, sizeof(P_SYNC_C), (void*)&SyncDetour, (void**)&g_syncOrig);
+        Buf t; t.str("simulation profile: on (MPFEVER_SIMPROF, one block of lines each 10 s)"); LogLine(t);
+    } }
     { char v[4]; if (GetEnvironmentVariableA("MPFEVER_TIMING", v, 3) > 0) {
         QueryPerformanceFrequency(&g_qpf);
         if (g_qpf > 0) {
@@ -9943,6 +10079,7 @@ static void SetupSimPools()
 // the simulation systems, the renderer and the loaders keep every core.
 static void PatchScriptPool(uptr base)
 {
+    { char v[4] = {}; if (GetEnvironmentVariableA("MPFEVER_SCRIPTPOOL", v, 3) > 0 && v[0] == '0') return; }   // (measures: the game's own pool)
     if (g_clang) {
         // (0.9.11) 40464: "call hardware_concurrency / cmp eax,7 / jg (shared pool) / mov byte [rbp-9],0 / mov [rbp-18h],1 / call
         // hardware_concurrency / (threads/2, at least 1)": the jump and the second call are taken out, as on 40425

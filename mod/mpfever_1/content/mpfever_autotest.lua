@@ -3032,6 +3032,78 @@ H.trackmergeui = function(from, p)
 	end
 end
 
+-- (0.9.17, issue #709, a test with the real module editor) The host's camera is put over this player's rail station with the most
+-- modules, which is then at the screen's centre; a person (or a click harness) opens its module editor and clicks twice in a row,
+-- within MPFEVER_MODEDUI_SECONDS (300). Before 0.9.17, or with MPFEVER_MG3=0, the second click could stop the game
+-- (native/mb_guard3.h); with MPFEVER_MG3TEST=1 every kept preview counts as one that names a piece that is gone.
+H.modedui = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST modedui: " .. t); AUTO.results[#AUTO.results + 1] = "modedui: " .. t end
+	if C.ROLE ~= "host" then say("the host clicks"); return autoFinish() end
+	local ok, err = pcall(function()
+		local mine = api.engine.util.getPlayer()
+		local pick, most, at, name = nil, 0, nil, nil
+		for _, e in ipairs(R.entitiesWith("CONSTRUCTION")) do
+			local okc, c = pcall(function() return api.engine.getComponent(e, api.type.ComponentType.CONSTRUCTION) end)
+			local f = okc and c and tostring(c.fileName) or ""
+			local okO, owner = pcall(R.ownerOf, e)
+			if f:find("rail", 1, true) and not f:find("depot", 1, true) and okO and owner == mine then
+				local n = 0
+				pcall(function() for _ in pairs(C.plain(C.marshal(c.params)).modules or {}) do n = n + 1 end end)
+				local q = R.matPos(c.transf)
+				if n > most and q then pick, most, at, name = e, n, q, f end
+			end
+		end
+		if not pick then say("no rail station of this player"); return autoFinish() end
+		local cam = api.gui.camera
+		local okc, why = pcall(function()
+			local d = cam.getCameraData()
+			if d.x ~= nil then d.x, d.y = at.x, at.y else d[1], d[2], d[3] = at.x, at.y, 250 end
+			cam.setCameraData(d)
+		end)
+		say(string.format("station %d (%s), %d modules, at %.1f, %.1f; camera %s", pick, name, most, at.x, at.y, okc and "set" or tostring(why)))
+		-- (MPFEVER_MODEDUI_REBUILD=1: this game also rebuilds the station by script, as it is, every 6 s from the 20th on. A click
+		-- made while such a build waits for its step is still held when that build is applied: the pieces its preview names are
+		-- gone, #709's case. With MPFEVER_NOMODGUARD2=1 only native/mb_guard3.h looks at it)
+		if os.getenv("MPFEVER_MODEDUI_REBUILD") == "1" then
+			local n = 0
+			local function rebuild()
+				n = n + 1
+				local k = n
+				local okb, errb = pcall(function()
+					local c = api.engine.getComponent(pick, api.type.ComponentType.CONSTRUCTION)
+					if not c then error("the station is gone", 0) end
+					local params = C.marshal(c.params) or {}
+					params.upgrade = true
+					local sp = C.rebuildProposal({ toAdd = { { fileName = c.fileName, params = params, transf = C.marshal(c.transf), playerEntity = mine } },
+						toRemove = { pick }, old2newByRank = { [1] = 0 } }, { noStreet = true, seed = 7919 })
+					local ctx = api.type.Context.new()
+					ctx.checkTerrainAlignment = true
+					ctx.cleanupStreetGraph = false
+					ctx.gatherBuildings = true
+					ctx.gatherFields = true
+					ctx.player = mine
+					log("AUTOTEST modedui: rebuild " .. k .. " given at t=" .. tostring(gameTime()))
+					deferredSend(G.wbp(sp, ctx, false, true), function(res, success)
+						log("AUTOTEST modedui: rebuild " .. k .. " " .. (success and "applied" or "refused") .. " at t=" .. tostring(gameTime()))
+					end)
+				end)
+				if not okb then log("AUTOTEST modedui: rebuild " .. k .. " failed: " .. tostring(errb)) end
+				if AUTO.running then G.waits[#G.waits + 1] = { at = G.frames + 180, fn = rebuild } end
+			end
+			G.waits[#G.waits + 1] = { at = G.frames + 600, fn = rebuild }
+		end
+		G.waits[#G.waits + 1] = { at = G.frames + 60 * (tonumber(os.getenv("MPFEVER_MODEDUI_SECONDS") or "") or 300), fn = function()
+			say("over, the station " .. (api.engine.entityExists(pick) and "is still there" or "is gone"))
+			autoFinish()
+		end }
+	end)
+	if not ok then say("error " .. tostring(err)); autoFinish() end
+end
+
 -- (0.8.4, issue #221) A track removed at a junction of three tracks: the engine joins the two left into one (the tool's shape of
 -- #221, segments removed and a joined one added), built here as a held native build; the other games replay it as the tool's
 -- native proposal (G.trackMergeNative). The sync check says whether every game has the same tracks and ground.

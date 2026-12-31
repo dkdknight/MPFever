@@ -216,6 +216,13 @@ local function loadPending()
 		log("loading savegame '" .. p.name .. "'")
 	end
 	if not has or #added > 0 or #dropped > 0 then details.mods = mods end
+	-- (tests: the game only says that mods are missing, not which)
+	if SAVE and okrep and rep0 then
+		for _, m in ipairs(mods) do
+			local ok, ex = pcall(function() return rep0:exists(m) end)
+			if not ok or not ex then log("mod of the savegame not on this PC: " .. tostring(m.name) .. (ok and "" or " (" .. tostring(ex) .. ")")) end
+		end
+	end
 	if #dropped > 0 then log("mods left out: " .. table.concat(dropped, ", ")) end
 	if #added > 0 then log("mods added: " .. table.concat(added, ", ")) end
 	app.loadGame(p.id, false, details)

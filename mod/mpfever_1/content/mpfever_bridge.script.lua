@@ -2611,7 +2611,7 @@ local function executeBatch(a, sendCommand, bind)
 	for k, item in ipairs(list) do
 		if type(item) == "table" and type(item.fn) == "string" and item.fn ~= "mpfBatch" then
 			local sub = { tok = a.tok, id = item.id, fn = item.fn, args = item.args, origin = a.origin, co = a.co, uid = tostring(a.uid) .. "#" .. k,
-				at = a.at, paused = a.paused, ep = a.ep, batchQuiet = true }
+				at = a.at, paused = a.paused, ep = a.ep, batchQuiet = true, speed = item.speed, mod = item.mod }
 			local okE, r = pcall(executeActionOnce, sub, sendCommand, false, bind, nil)
 			if okE and type(r) == "table" and r.success then ok = ok + 1 else skipped = skipped + 1 end
 			result.itemIds[#result.itemIds + 1] = item.id
@@ -2620,6 +2620,13 @@ local function executeBatch(a, sendCommand, bind)
 		else
 			skipped = skipped + 1
 		end
+	end
+	-- ((0.9.17, #710) the speed orders of a mod, one batch a step: the first ones, then one in 500)
+	-- (no command of theirs waits for an answer: no list of answers, the script's state stays small)
+	if a.tok == "mod" then
+		result.itemIds, result.itemOk = nil, nil
+		SIM.modBatches = (SIM.modBatches or 0) + 1
+		if SIM.modBatches > 5 and SIM.modBatches % 500 ~= 0 then return result end
 	end
 	local t = {}
 	for f, n in pairs(kinds) do t[#t + 1] = f .. " x" .. n end
@@ -3931,6 +3938,75 @@ function DET.wrapModEvents()
 	end
 end
 
+-- Diagnostic (0.9.17, #710, MPFEVER_SCRIPTPROF=1): the time of each game script's functions in the simulation, written once a
+-- minute, the heaviest first. MPFever's own wrappers of a script are inside its time
+SIM.scriptProf = function(state)
+	if os.getenv("MPFEVER_SCRIPTPROF") ~= "1" or type(game) ~= "table" then return end
+	local P = SIM.spf or { t = {}, t2 = {}, n = {}, m = {}, fn = {}, at = os.clock(), nev = 0 }
+	SIM.spf = P
+	for k, v in pairs(game) do
+		if type(k) == "string" and type(v) == "table" then
+			for _, f in ipairs({ "update", "postUpdate", "preUpdate", "handleEvent" }) do
+				local o = v[f]
+				if type(o) == "function" and not P.fn[o] then
+					local key = k .. " " .. f
+					local function done(t0, ...)
+						local d = os.clock() - t0
+						P.t[key] = (P.t[key] or 0) + d
+						P.n[key] = (P.n[key] or 0) + 1
+						if d > (P.m[key] or 0) then P.m[key] = d end
+						return ...
+					end
+					local w = function(...) return done(os.clock(), o(...)) end
+					if f == "handleEvent" and k:find("mpfever_bridge", 1, true) then
+						-- (MPFever's own: by event)
+						w = function(u, stt, src, id, name, ...)
+							local t0 = os.clock()
+							o(u, stt, src, id, name, ...)
+							local d, ek = os.clock() - t0, "  event " .. tostring(id) .. " " .. tostring(name)
+							local p1 = ...
+							if name == "queue" and type(p1) == "table" then ek = ek .. " " .. tostring(p1.fn or p1.kind) end
+							P.t2[ek] = (P.t2[ek] or 0) + d
+							P.n[ek] = (P.n[ek] or 0) + 1
+							if d > (P.m[ek] or 0) then P.m[ek] = d end
+							return done(t0)
+						end
+					end
+					P.fn[w] = true
+					v[f] = w
+				end
+			end
+		end
+	end
+	local now = os.clock()
+	if now - P.at < 60 then return end
+	local l, sum = {}, 0
+	for k, s in pairs(P.t) do l[#l + 1] = k; sum = sum + s end
+	table.sort(l, function(x, y) return P.t[x] > P.t[y] end)
+	log(string.format("scriptprof: %.1f s, scripts %.2f s", now - P.at, sum))
+	for i = 1, math.min(25, #l) do local k = l[i]; log(string.format("scriptprof   %.3f s, %d calls, max %.0f ms: %s", P.t[k], P.n[k], (P.m[k] or 0) * 1000, k)) end
+	l = {}
+	for k in pairs(P.t2) do l[#l + 1] = k end
+	table.sort(l, function(x, y) return P.t2[x] > P.t2[y] end)
+	for i = 1, math.min(30, #l) do local k = l[i]; log(string.format("scriptprof   %.3f s, %d calls, max %.0f ms: %s", P.t2[k], P.n[k], (P.m[k] or 0) * 1000, k)) end
+	pcall(function()
+		local a = os.clock()
+		local st
+		for i = 1, 20 do st = state:get() end
+		local b = os.clock()
+		for i = 1, 200 do api.engine.getComponent(api.engine.util.getWorld(), api.type.ComponentType.GAME_TIME) end
+		local c = os.clock()
+		local function count(t, seen) if seen[t] then return 0 end seen[t] = true; local n = 0; for _, v in pairs(t) do n = n + 1; if type(v) == "table" then n = n + count(v, seen) end end return n end
+		local sz = {}
+		for k, v in pairs(st) do sz[#sz + 1] = { tostring(k), type(v) == "table" and count(v, {}) or 1 } end
+		table.sort(sz, function(x, y) return x[2] > y[2] end)
+		local o = {}
+		for i = 1, math.min(8, #sz) do o[i] = sz[i][1] .. " " .. sz[i][2] end
+		log(string.format("scriptprof state:get %.3f ms, gameTime %.4f ms; state: %s", (b - a) * 50, (c - b) * 5, table.concat(o, ", ")))
+	end)
+	P.t, P.t2, P.n, P.m, P.at = {}, {}, {}, {}, now
+end
+
 -- Diagnostic (MPFEVER_EVSTEPLOG=1, tests): the step at which the contracts' script receives each engine event ("evstep <name>
 -- t=<time> n=<entries>"), to compare two games: does an event reach the scripts at the same step on every game, whatever the
 -- engine's batches? (a contract completed one step apart on two games, 2026-10-27, tests 522 and 525)
@@ -4377,6 +4453,13 @@ SIM.cbTest = function()
 	log("SIMCBTEST at t=" .. now .. " on station " .. best .. " (owner " .. tostring(owner) .. "): " .. table.concat(seq, " | "))
 end
 
+-- (0.9.17, measures without MPFever: MPFEVER_BARESPEED=n, the savegame runs at that speed, nobody at the keyboard)
+SIM.bare = not C.ACTIVE and tonumber(os.getenv("MPFEVER_BARESPEED") or "") or nil
+SIM.bareStep = function()
+	SIM.bareN = (SIM.bareN or 0) + 1
+	if SIM.bareN == 20 then pcall(function() api.cmd.sendCommand(api.cmd.makeGameSetSpeedCmd(SIM.bare)) end) end
+end
+
 local function update(userParams, state, dt)
 	if SIM.api == nil then pcall(SIM.installApi) end
 	if not C.ACTIVE then return end
@@ -4439,7 +4522,7 @@ local function update(userParams, state, dt)
 	pcall(DET.installTownRatings)
 	pcall(DET.installSkySpeed)
 	SIM.evTick = (SIM.evTick or 0) + 1
-	if SIM.evTick % 50 == 1 then pcall(DET.wrapModEvents); pcall(DET.wrapEventDraws) end
+	if SIM.evTick % 50 == 1 then pcall(DET.wrapModEvents); pcall(DET.wrapEventDraws); pcall(SIM.scriptProf, state) end
 	-- (0.8.7 diagnostic build) the fine drift diagnostic: every aircraft's moving state and the animals' digest at every step,
 	-- written with each drift kept (mpfever_finediag.lua). Only with MPFEVER_FINEDIAG=1: nothing of it is loaded otherwise
 	if SIM.fine ~= false then
@@ -11409,13 +11492,43 @@ end
 -- ... and shipped at once: no wait for the vehicle's key, none of the filters below (the mod sends an order once and remembers it),
 -- and no company named (the host's game sends them for every company's trains). The vehicle's reference is optional: sold since,
 -- its order is skipped by every game, never a "missing entity"
-G.modSpeedShip = function(p, now)
-	if G.session.resync then return end
+-- (0.9.17, #710) The orders of one frame go together, as one "mpfBatch" action (see executeBatch): the French signals mod gives
+-- about five a step on a big network (CF's savegame), each was an action of its own: put in the simulation's queue and applied by
+-- reading and writing the script's whole state twice, 1.8 ms each time, and remembered for 600 steps, which made that state, read
+-- several times a step, three thousand entries longer. 10 ms of every step. Applied in the same order, at the same step on every
+-- game. MPFEVER_MODSPEEDBATCH=0: one action each, as before
+G.modSpeedRef = function(p)
 	local ev = p.fn == "makeScriptingSendEventCmd"
 	local ref = { ev and p.args[4].entity or p.args[1] }
 	pcall(R.translateOut, "makeVehicleSetModifiersCmd", ref, G.rev)
 	if type(ref[1]) == "table" then ref[1].opt = true end
 	if ev then p.args[4].entity = ref[1] else p.args[1] = ref[1] end
+end
+G.modSpeedFlush = function(list, now)
+	if #list == 0 then return end
+	if #list == 1 or os.getenv("MPFEVER_MODSPEEDBATCH") == "0" then
+		for _, p in ipairs(list) do G.modSpeedShip(p, now) end
+		return
+	end
+	local i = 1
+	while i <= #list do
+		local items = {}
+		while i <= #list and #items < G.GSBATCH_MAX do items[#items + 1] = list[i]; i = i + 1 end
+		G.modSpeedShip({ list = items, mod = items[1].mod, t = items[1].t }, now)
+	end
+end
+G.modSpeedShip = function(p, now)
+	if G.session.resync then return end
+	if p.list then
+		local out = {}
+		for k, q in ipairs(p.list) do
+			G.modSpeedRef(q)
+			out[k] = { fn = q.fn, args = q.args, id = k, speed = true, mod = q.mod }
+		end
+		p.fn, p.args = "mpfBatch", { n = 1, out }
+	else
+		G.modSpeedRef(p)
+	end
 	G.oseq = G.oseq + 1
 	G.modSeq = (G.modSeq or 0) + 1
 	G.modSpeeds = (G.modSpeeds or 0) + 1
@@ -14892,10 +15005,11 @@ local function stampHeld()
 	end
 	local waiting = G.modSpeedLast(G.modWait)
 	G.modWait = {}
+	local speeds = {}
 	for _, p in ipairs(waiting) do
 		local e = type(p.args) == "table" and p.args[1] or nil
 		if p.speed then
-			G.modSpeedShip(p, gameTime())
+			speeds[#speeds + 1] = p
 		elseif type(e) == "number" and G.rev[e] == nil and G.frames - p.frame < 30 then
 			G.modWait[#G.modWait + 1] = p
 		elseif G.session.resync then
@@ -14925,6 +15039,7 @@ local function stampHeld()
 			end
 		end
 	end
+	if #speeds > 0 then G.modSpeedFlush(speeds, gameTime()) end
 end
 
 -- native builds captured by the simulation half: ship them with their exact time
@@ -16566,7 +16681,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
-	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modguard modstreet modwait newroad " ..
+	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modedui modguard modstreet modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig rctype refundprobe " ..
 	"replayfile restale rmorder roadtypes samestep samestep_at sandboxtown share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainpause terrainsoak test_save tlphase townburst townburst_done towncross " ..
@@ -19493,7 +19608,7 @@ end
 function data()
 	return {
 		early = early,
-		update = update,
+		update = SIM.bare and SIM.bareStep or update,
 		handleEvent = handleEvent,
 		guiUpdate = guiUpdate,
 		guiHandleEvent = guiHandleEvent,

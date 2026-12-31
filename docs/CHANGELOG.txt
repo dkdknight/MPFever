@@ -1,6 +1,32 @@
 MPFever - Changelog
 ===================
 
+0.9.17 - 2026-12-31
+
+  - FASTER (#710): on a large map with a signalling mod, MPFever takes less than half of the time it took at each step of the
+    simulation. Measured on CF's savegame (166 mods, about 2900 road edges changed a step), one player, x1, 5 minutes, the checks
+    as players have them, one PC, 2026-12-31: 97 ms a step without MPFever, 137 ms as in 0.9.16, 115 ms now (the copy: 13, 28, 16). Two causes, both in
+    every session, with one player or several:
+      . the order of the vehicles on a street (0.8.x, the same on every game) asked Windows about each piece of memory it read,
+        six times an edge, twice a step (the engine's copy of a step does it again): 12 ms in the step, 12 in the copy. It is asked for the first 20,000
+        edges of a game only; as soon as one answer is no, for all of them. The order made is the same.
+        MPFEVER_ROADCHECK=1: asked every time, as before;
+      . the speed orders of the French signals mod went one by one, five a step, each as an action of its own that read and wrote
+        the script's whole state, and was remembered for two minutes: 10 ms. The orders of one frame now go together: the same
+        ones, in the same order, at the same step on every game. MPFEVER_MODSPEEDBATCH=0: one by one, as before.
+    What is left (about 18 ms on that map) is mostly the checks, and the animals handled in one piece (protects against #150).
+  - FIX (#709, #706, #682, #679, #678, #686, #655; #635): the game no longer stops when a player clicks twice in a row in the
+    module editor. Seven reports stop at the same place. After a click the editor keeps drawing a preview of it until the build is
+    done: a frame in single player, two seconds or more in a session. That preview names the pieces of the station the click takes
+    away, and the game did not look whether they were still there; the player's own click before, applied meanwhile, had replaced
+    them. They are now looked up right before the drawing: when one is gone the preview is not drawn, the station stays selected
+    and the click goes on as before. The protections of 0.9.12 to 0.9.16 stay. Seen in the game with real clicks: without it the
+    game stopped at the first click made that way, with it 8 of 8 went on, and the next ones built. MPFEVER_MG3=0: as before.
+  - TESTS: MPFEVER_SIMPROF=1 (the time of each part of a step, in native.log), MPFEVER_SCRIPTPROF=1 (of each script), MPFEVER_SOLO=1
+    (autotest: the host alone), MPFEVER_BARESPEED and MPFEVER_PROFDIR (measured without a session), MPFEVER_SCRIPTPOOL=0; an
+    autotest names the mods of its savegame that are missing; autotest "modedui" (the camera over a station, for real clicks in the
+    module editor). All off for players.
+
 0.9.16 - 2026-12-30
 
   - FIX (#706, #635): the game no longer stops when a player clicks in the module editor while the engine is still applying an

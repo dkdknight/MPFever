@@ -152,7 +152,7 @@ namespace MPFever
 
     sealed partial class MainForm : Form
     {
-        public const string Version = "0.9.16";
+        public const string Version = "0.9.17";
         /// <summary>Developer mode (MPFever.exe --dev): local two-game test and determinism test buttons.</summary>
         public static bool Dev;
         public static bool MenuModeDefault;
@@ -3609,6 +3609,7 @@ namespace MPFever
                     int n; lock (players) n = players.Count;
                     // (0.7.18: three games with MPFEVER_CLIENT2=1)
                     int want = Environment.GetEnvironmentVariable("MPFEVER_CLIENT2") == "1" ? 3 : 2;
+                    if (Environment.GetEnvironmentVariable("MPFEVER_SOLO") == "1") want = 1;   // (0.9.17: the host alone, to measure)
                     lock (clocks) return n >= want && clocks.Count >= want && clocks.Values.Select(c => c.T).Distinct().Count() == 1;
                 }, 600);
                 if (!ready) { AutoLine("FAILED: the two games did not get ready with the same save"); return; }
@@ -3821,6 +3822,7 @@ namespace MPFever
                         Thread.Sleep(5000);
                         continue;
                     }
+                    if (role == "client" && Environment.GetEnvironmentVariable("MPFEVER_SOLO") == "1") continue;   // (nobody to play it)
                     lock (autoDone) autoDone.Remove(role);
                     AutoLine("scenario " + scenario + " by " + role);
                     HostSend(Msg.Make(scenario, hostName, "{[\"role\"]=\"" + role + "\",[\"offset\"]=" + (role == "host" ? 0 : 7) + (role == "host" ? ",[\"ab\"]=true" : "") + "}"));
