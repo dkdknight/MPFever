@@ -1,6 +1,15 @@
 MPFever - Changelog
 ===================
 
+0.9.19 - not released
+
+  - FIX (#714): a problem report over what MPFever's report service takes (32 MB) is now always made to fit, and sent. Before, the
+    largest log was halved 16 times at most: the report of a long session with several drifts holds dozens of files of a middle
+    size, stayed too large, was not sent, and its player was asked to attach 32 MB by hand, more than GitHub takes (Kevin,
+    2027-01-01). The files that are in the report twice go first: nothing is lost, and that was 13.7 MB of the 33 MB of one
+    report (#677). Then the large logs are shortened, the drifts between the first and the last left out, and the rest only if
+    still needed. left_out.txt in the report says what was done. MPFEVER_REPORTFIT=0: as before.
+
 0.9.18 - 2027-01-01
 
   - FIX (#712, #642, umbrella #261): a station edit, a build or a rename no longer reaches the wrong piece of track after a vehicle

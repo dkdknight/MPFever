@@ -113,6 +113,7 @@ namespace MPFever
             ok &= RunSync0717();
             ok &= RunInstall0717();
             ok &= RunTrim0717();
+            ok &= RunReportFit0919();
             ok &= RunPlatforms0718();
             ok &= RunOldCopy081();
             ok &= RunKnownMods0916();
@@ -1066,6 +1067,128 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
 
         /// <summary>(0.7.17, #195) A report over the service's limit: its largest logs (a player's report inside too) cut to
         /// their end until it fits.</summary>
+        static bool RunReportFit0919()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.19 report fit: " + what); ok &= c; }
+            var dir = Path.Combine(Path.GetTempPath(), "mpfever-selftest-fit-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                // text that packs badly, another one for each seed
+                string Text(int seed, int kb)
+                {
+                    var rnd = new Random(seed); var raw = new byte[kb * 768]; rnd.NextBytes(raw);
+                    var b = Convert.ToBase64String(raw); var sb = new StringBuilder("first line " + seed + "\n");
+                    for (int i = 0; i < b.Length; i += 100) sb.Append(b, i, Math.Min(100, b.Length - i)).Append('\n');
+                    return sb.Append("last line " + seed + "\n").ToString();
+                }
+                void Put(System.IO.Compression.ZipArchive z, string name, string text)
+                {
+                    using (var w = new StreamWriter(z.CreateEntry(name, System.IO.Compression.CompressionLevel.Fastest).Open())) w.Write(text);
+                }
+                // two players, 5 kept drifts, each game's dump on both sides, many logs of a middle size, a file that is no text
+                string Make(string file)
+                {
+                    var p = Path.Combine(dir, file);
+                    byte[] inner;
+                    using (var im = new MemoryStream())
+                    {
+                        using (var iz = new System.IO.Compression.ZipArchive(im, System.IO.Compression.ZipArchiveMode.Create, true))
+                        {
+                            Put(iz, "report.txt", "Bob\r\n");
+                            foreach (int c in new[] { 3, 20, 40, 60, 80 })
+                            {
+                                Put(iz, "session/Bob-1/sdump_drift_c" + c + ".txt", Text(1000 + c, 90));
+                                Put(iz, "session/Bob-1/players_drift/Ann/c" + c + "/sdump_drift_c" + c + ".txt", Text(2000 + c, 90));
+                            }
+                            for (int i = 0; i < 20; i++) Put(iz, "session/Bob-1/log" + i + ".log", Text(3000 + i, 100));
+                        }
+                        inner = im.ToArray();
+                    }
+                    using (var z = System.IO.Compression.ZipFile.Open(p, System.IO.Compression.ZipArchiveMode.Create))
+                    {
+                        Put(z, "report.txt", "MPFever 0.9.19\r\n");
+                        Put(z, "players.txt", "Bob\r\n");
+                        Put(z, "game/crash_summary.txt", "summary\r\n");
+                        foreach (int c in new[] { 3, 20, 40, 60, 80 })
+                        {
+                            Put(z, "session/Ann-1/sdump_drift_c" + c + ".txt", Text(2000 + c, 90));
+                            Put(z, "session/Ann-1/players_drift/Bob/c" + c + "/sdump_drift_c" + c + ".txt", Text(1000 + c, 90));
+                        }
+                        for (int i = 0; i < 20; i++) Put(z, "session/Ann-1/log" + i + ".log", Text(4000 + i, 100));
+                        Put(z, "session/Ann-1/other.bin", Text(5000, 200));
+                        Put(z, "session/Ann-1/bindings.log", Text(6000, 20));
+                        Put(z, "players/Cid/session/Cid-1/bindings.log", Text(6000, 20));
+                        using (var s2 = z.CreateEntry("players/Bob/report.zip").Open()) s2.Write(inner, 0, inner.Length);
+                    }
+                    return p;
+                }
+                // every file of a report: "name" or "outer > name", with its text
+                Dictionary<string, string> Read(string file)
+                {
+                    var r = new Dictionary<string, string>();
+                    void From(System.IO.Compression.ZipArchive z, string pre)
+                    {
+                        foreach (var e in z.Entries)
+                            using (var b = new MemoryStream())
+                            {
+                                using (var es = e.Open()) es.CopyTo(b);
+                                if (e.FullName.EndsWith("report.zip")) { b.Position = 0; using (var iz = new System.IO.Compression.ZipArchive(b, System.IO.Compression.ZipArchiveMode.Read)) From(iz, e.FullName + " > "); }
+                                else r[pre + e.FullName] = Encoding.UTF8.GetString(b.ToArray());
+                            }
+                    }
+                    using (var z = System.IO.Compression.ZipFile.OpenRead(file)) From(z, "");
+                    return r;
+                }
+                const string bob = "players/Bob/report.zip > session/Bob-1/", ann = "session/Ann-1/";
+                var a = Make("a.zip");
+                var whole = Read(a);
+                long before = new FileInfo(a).Length;
+
+                // the copies alone are enough: nothing else is touched
+                long max = before * 88 / 100;
+                Reporter.Shrink(a, max);
+                var got = Read(a);
+                C(new FileInfo(a).Length <= max && got.ContainsKey(ann + "sdump_drift_c20.txt") && got.ContainsKey(bob + "sdump_drift_c20.txt")
+                    && !got.Keys.Any(k => k.Contains("players_drift")) && got.Count == whole.Count - 11 + 1 && got.ContainsKey(ann + "bindings.log") && got.All(k => k.Key == "left_out.txt" || whole[k.Key] == k.Value),
+                    "a file there twice is kept once, where its player made it; every other file untouched (" + (before >> 10) + " KB -> " + (new FileInfo(a).Length >> 10) + " KB)");
+                C(got["left_out.txt"].Contains("players_drift/Bob/c20/sdump_drift_c20.txt: the same file as players/Bob/report.zip > session/Bob-1/sdump_drift_c20.txt"), "  left_out.txt says which and where the same one is");
+
+                // far over: 16 cuts were not enough
+                max = before * 45 / 100;
+                var o = Make("o.zip");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTFIT", "0");
+                Reporter.Shrink(o, max);
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTFIT", null);
+                C(new FileInfo(o).Length > max, "  MPFEVER_REPORTFIT=0: too large after 16 cuts, as before (" + (new FileInfo(o).Length >> 10) + " KB for " + (max >> 10) + " KB)");
+                a = Make("b.zip");
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Reporter.Shrink(a, max);
+                got = Read(a);
+                C(new FileInfo(a).Length <= max, "a report far over the limit fits (" + (before >> 10) + " KB -> " + (new FileInfo(a).Length >> 10) + " KB for " + (max >> 10) + " KB, " + clock.ElapsedMilliseconds + " ms)");
+                C(!got.Keys.Any(k => k.Contains("_c20.txt") || k.Contains("_c40.txt") || k.Contains("_c60.txt")), "  the drifts between the first and the last left out, on both sides");
+                C(got.TryGetValue(ann + "sdump_drift_c3.txt", out var f1) && f1 == whole[ann + "sdump_drift_c3.txt"] && got.TryGetValue(bob + "sdump_drift_c80.txt", out var f2) && f2 == whole[bob + "sdump_drift_c80.txt"],
+                    "  the first and the last whole, for both players");
+                C(got.ContainsKey(ann + "log7.log") && got[ann + "log7.log"].EndsWith("last line 4007\n"), "  a log keeps its end");
+
+                // whatever the limit, the report goes with what tells it
+                max = 40 * 1024;
+                a = Make("c.zip");
+                Reporter.Shrink(a, max);
+                got = Read(a);
+                C(new FileInfo(a).Length <= max && got["report.txt"] == "MPFever 0.9.19\r\n" && got["players.txt"] == "Bob\r\n" && got["game/crash_summary.txt"] == "summary\r\n",
+                    "a limit far too low: still fits, report.txt, players.txt and the crash's summary kept (" + (new FileInfo(a).Length >> 10) + " KB)");
+
+                C(Reporter.DriftCheck("session/x/sdump_drift_c12.txt") == 12 && Reporter.DriftCheck("session/x/drift_7_ops.txt") == 7 && Reporter.DriftCheck("session/x/ids_9.txt") == 9
+                    && Reporter.DriftCheck("session/x/players_drift/Bob/c5/mod_tail.log") == 5 && Reporter.DriftCheck("session/x/sdump_drift_first.txt") == -1 && Reporter.DriftCheck("session/x/mod.log") == -1,
+                    "the check of a kept drift's files by their names");
+            }
+            catch (Exception e) { C(false, e.ToString()); }
+            finally { Environment.SetEnvironmentVariable("MPFEVER_REPORTFIT", null); try { Directory.Delete(dir, true); } catch { } }
+            return ok;
+        }
+
         static bool RunTrim0717()
         {
             bool ok = true;

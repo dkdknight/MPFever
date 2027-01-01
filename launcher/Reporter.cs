@@ -413,6 +413,7 @@ namespace MPFever
         {
             var cuts = new List<string>();
             if (Environment.GetEnvironmentVariable("MPFEVER_REPORTTRIM") == "0") return cuts;
+            if (Environment.GetEnvironmentVariable("MPFEVER_REPORTFIT") != "0") return Fit(zip, max);
             for (int round = 0; round < 16; round++)
             {
                 long size;
@@ -425,6 +426,210 @@ namespace MPFever
                 cuts.Add(cut);
             }
             return cuts;
+        }
+
+        /// <summary>One file of a report, or of a player's report.zip inside it (Outer: that zip's name, else null).</summary>
+        sealed class Part
+        {
+            public string Outer, Name, Same;
+            public long Packed, Size;
+            public int Act;   // 1: shortened (ShrinkText), 2: left out
+            public string Path => Outer == null ? Name : Outer + " > " + Name;
+            public string File => Name.Substring(Name.Replace((char)92, '/').LastIndexOf('/') + 1).ToLowerInvariant();
+        }
+
+        /// <summary>(0.9.19, #714) A report over `max` made to fit, whatever it holds. Until 0.9.18 the largest log was halved 16 times at
+        /// most: a report with dozens of files of half a megabyte stayed too large, was not sent, and its player was asked to
+        /// attach 32 MB by hand, more than GitHub takes (Kevin, 2027-01-01: no logs at all). In this order, until it fits:
+        ///   1. the files that are there twice, the same to the last byte: one is kept (a drift dump is in the session of the player
+        ///      who made it and in players_drift of the others: 13.7 MB of the 33 MB of #677). Nothing is lost;
+        ///   2. the logs over 256 KB packed, the largest first (ShrinkText: their chatter, then their first half);
+        ///   3. the drifts kept between the first and the last check, whole (every player's files of that check), the oldest first;
+        ///   4. the logs over 64 KB, then the drift dumps over 64 KB (read from their start: shortened last);
+        ///   5. any other file, the largest first; never report.txt, players.txt or the crash's summary.
+        /// What was done is in left_out.txt. MPFEVER_REPORTFIT=0: as before.</summary>
+        static List<string> Fit(string zip, long max)
+        {
+            var cuts = new List<string>();
+            long size;
+            try { size = new FileInfo(zip).Length; } catch { return cuts; }
+            if (size <= max) return cuts;
+            var bytes = File.ReadAllBytes(zip);
+            long goal = max - Math.Min(16384, max / 32);   // (room for left_out.txt)
+            var said = new List<string>();
+            var twice = Twice(bytes, Parts(bytes));
+            if (twice.Count > 0)
+            {
+                bytes = Apply(bytes, twice, null);
+                cuts.Add(twice.Count + " identical copies left out (" + (twice.Sum(p => p.Packed) >> 10) + " KB)");
+                foreach (var p in twice) said.Add(p.Path + ": the same file as " + p.Same);
+            }
+            // (each turn shortens or leaves out at least one file, so this ends by itself; the bound is for a zip that would not shrink)
+            for (int turn = 0; turn < 200 && bytes.Length > goal; turn++)
+            {
+                var todo = NextCuts(Parts(bytes), bytes.Length - goal);
+                if (todo.Count == 0) break;
+                var notes = new List<string>();
+                bytes = Apply(bytes, todo, notes);
+                cuts.AddRange(notes);
+                said.AddRange(notes);
+            }
+            using (var ms = new MemoryStream())
+            {
+                ms.Write(bytes, 0, bytes.Length);
+                using (var z = new ZipArchive(ms, ZipArchiveMode.Update, true))
+                using (var w = new StreamWriter(z.CreateEntry("left_out.txt", CompressionLevel.Optimal).Open(), new UTF8Encoding(false)))
+                {
+                    w.Write("The report was over what the report service takes (" + (size >> 10) + " KB, " + (max >> 10) + " KB at most). Made smaller:\r\n");
+                    foreach (var l in said) w.Write("  " + l + "\r\n");
+                }
+                bytes = ms.ToArray();
+            }
+            File.WriteAllBytes(zip, bytes);
+            return cuts;
+        }
+
+        static List<Part> Parts(byte[] zipBytes)
+        {
+            var r = new List<Part>();
+            using (var ms = new MemoryStream(zipBytes))
+            using (var z = new ZipArchive(ms, ZipArchiveMode.Read))
+                foreach (var e in z.Entries)
+                {
+                    if (e.FullName.EndsWith("report.zip", StringComparison.OrdinalIgnoreCase))
+                        try
+                        {
+                            var inner = new List<Part>();
+                            using (var im = new MemoryStream(ReadEntry(e)))
+                            using (var iz = new ZipArchive(im, ZipArchiveMode.Read))
+                                foreach (var ie in iz.Entries) inner.Add(new Part { Outer = e.FullName, Name = ie.FullName, Packed = ie.CompressedLength, Size = ie.Length });
+                            r.AddRange(inner);
+                            continue;
+                        }
+                        catch { }
+                    r.Add(new Part { Name = e.FullName, Packed = e.CompressedLength, Size = e.Length });
+                }
+            return r;
+        }
+
+        /// <summary>The copies of files the report holds twice, byte for byte (over 4 KB), to leave out. Kept: the file in the folder of
+        /// the player who made it rather than in players_drift, then the report's own rather than a player's report inside it.</summary>
+        static List<Part> Twice(byte[] zipBytes, List<Part> parts)
+        {
+            var r = new List<Part>();
+            var groups = parts.Where(p => p.Size > 4096 && Sendable(p)).GroupBy(p => p.Size).Where(g => g.Count() > 1).ToList();
+            var sums = new Dictionary<Part, string>();
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var ms = new MemoryStream(zipBytes))
+            using (var z = new ZipArchive(ms, ZipArchiveMode.Read))
+                foreach (var byOuter in groups.SelectMany(g => g).GroupBy(p => p.Outer))
+                {
+                    if (byOuter.Key == null) { foreach (var p in byOuter) sums[p] = Convert.ToBase64String(sha.ComputeHash(ReadEntry(z.GetEntry(p.Name)))); continue; }
+                    using (var im = new MemoryStream(ReadEntry(z.GetEntry(byOuter.Key))))
+                    using (var iz = new ZipArchive(im, ZipArchiveMode.Read))
+                        foreach (var p in byOuter) sums[p] = Convert.ToBase64String(sha.ComputeHash(ReadEntry(iz.GetEntry(p.Name))));
+                }
+            foreach (var g in sums.GroupBy(k => k.Value).Where(g => g.Count() > 1))
+            {
+                var same = g.Select(k => k.Key).OrderBy(p => p.Name.Contains("players_drift") ? 1 : 0).ThenBy(p => p.Path.StartsWith("players/", StringComparison.OrdinalIgnoreCase) ? 1 : 0).ThenBy(p => p.Path, StringComparer.Ordinal).ToList();
+                foreach (var p in same.Skip(1)) { p.Act = 2; p.Same = same[0].Path; r.Add(p); }
+            }
+            return r;
+        }
+
+        static bool Sendable(Part p) => p.File != "report.txt" && p.File != "players.txt" && p.File != "crash_summary.txt" && p.File != "left_out.txt";
+
+        /// <summary>The check of a kept drift a file belongs to (players_drift\&lt;name&gt;\c&lt;check&gt;\..., sdump_drift_c&lt;check&gt;.txt,
+        /// drift_&lt;check&gt;_ops.txt, ids_&lt;check&gt;.txt), or -1.</summary>
+        internal static int DriftCheck(string name)
+        {
+            var m = Regex.Match((name ?? "").Replace((char)92, '/'), @"(?:/players_drift/[^/]+/c(\d{1,9})/[^/]+|(?:^|/)(?:(?:sdump_drift|vdump_drift|sdump_epochs)_c(\d{1,9})\.txt|drift_(\d{1,9})_\w+\.txt|ids_(\d{1,9})\.txt))$", RegexOptions.IgnoreCase);
+            if (!m.Success) return -1;
+            for (int i = 1; i < m.Groups.Count; i++) if (m.Groups[i].Success) return int.Parse(m.Groups[i].Value, CultureInfo.InvariantCulture);
+            return -1;
+        }
+
+        /// <summary>What to make smaller now, for about `over` bytes: the first kind (see Fit) that has something left.</summary>
+        static List<Part> NextCuts(List<Part> parts, long over)
+        {
+            var logs = parts.Where(p => TrimmableText(p.Name) && Sendable(p) && !DriftDump(p.Name)).ToList();
+            var r = Largest(logs, 256 * 1024, over);
+            if (r.Count > 0) return r;
+            var checks = parts.Where(p => DriftCheck(p.Name) >= 0).GroupBy(p => DriftCheck(p.Name)).OrderBy(g => g.Key).ToList();
+            if (checks.Count > 2)
+            {
+                long saved = 0;
+                foreach (var g in checks.Skip(1).Take(checks.Count - 2))
+                {
+                    if (saved >= over) break;
+                    foreach (var p in g) { p.Act = 2; saved += p.Packed; r.Add(p); }
+                }
+                return r;
+            }
+            r = Largest(logs, 64 * 1024, over);
+            if (r.Count > 0) return r;
+            r = Largest(parts.Where(p => TrimmableText(p.Name) && Sendable(p) && DriftDump(p.Name)).ToList(), 64 * 1024, over);
+            if (r.Count > 0) return r;
+            long left = 0;
+            foreach (var p in parts.Where(Sendable).OrderByDescending(p => p.Packed))
+            {
+                if (left >= over) break;
+                p.Act = 2; left += p.Packed; r.Add(p);
+            }
+            return r;
+        }
+
+        /// <summary>The largest files of `from` over `floor` to halve, for about `over` bytes: none under half of the largest (it comes at a later turn).</summary>
+        static List<Part> Largest(List<Part> from, long floor, long over)
+        {
+            var r = new List<Part>();
+            long saved = 0, top = from.Count == 0 ? 0 : from.Max(p => p.Packed);
+            foreach (var p in from.Where(p => p.Packed >= floor && p.Packed >= top / 2).OrderByDescending(p => p.Packed))
+            {
+                if (saved >= over) break;
+                p.Act = 1; saved += p.Packed / 2; r.Add(p);
+            }
+            return r;
+        }
+
+        /// <summary>The zip with these files shortened or left out, written once for all of them (a player's report.zip inside too).</summary>
+        static byte[] Apply(byte[] zipBytes, List<Part> parts, List<string> notes)
+        {
+            using (var ms = new MemoryStream())
+            {
+                ms.Write(zipBytes, 0, zipBytes.Length);
+                using (var z = new ZipArchive(ms, ZipArchiveMode.Update, true))
+                    foreach (var g in parts.GroupBy(p => p.Outer).ToList())
+                    {
+                        if (g.Key == null) { foreach (var p in g) ApplyOne(z, p, notes); continue; }
+                        var e = z.GetEntry(g.Key);
+                        using (var im = new MemoryStream())
+                        {
+                            var data = ReadEntry(e);
+                            im.Write(data, 0, data.Length);
+                            using (var iz = new ZipArchive(im, ZipArchiveMode.Update, true)) foreach (var p in g) ApplyOne(iz, p, notes);
+                            e.Delete();
+                            using (var to = z.CreateEntry(g.Key, CompressionLevel.NoCompression).Open()) { im.Position = 0; im.CopyTo(to); }
+                        }
+                    }
+                return ms.ToArray();
+            }
+        }
+
+        static void ApplyOne(ZipArchive z, Part p, List<string> notes)
+        {
+            var e = z.GetEntry(p.Name);
+            if (e == null) return;
+            if (p.Act == 2)
+            {
+                e.Delete();
+                if (notes != null) notes.Add(p.Path + ": left out (" + (p.Packed >> 10) + " KB)");
+                return;
+            }
+            var data = ShrinkText(p.Name, ReadEntry(e), out string how);
+            e.Delete();
+            using (var to = z.CreateEntry(p.Name, CompressionLevel.Optimal).Open()) to.Write(data, 0, data.Length);
+            if (notes != null) notes.Add(p.Path + ": " + how);
         }
 
         /// <summary>(0.8.16, #359) The drift dumps (sdump_drift*, drift_*, native_drift.txt): what the first drift looked like, read
