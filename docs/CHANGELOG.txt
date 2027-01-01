@@ -1,7 +1,7 @@
 MPFever - Changelog
 ===================
 
-0.9.18 - not released
+0.9.18 - 2027-01-01
 
   - FIX (#712, #642, umbrella #261): a station edit, a build or a rename no longer reaches the wrong piece of track after a vehicle
     was sold. The game gives a sold vehicle's number to the next thing it makes; MPFever kept calling that number by the
