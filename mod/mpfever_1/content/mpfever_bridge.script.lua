@@ -2148,6 +2148,9 @@ local function executeActionOnce(a, sendCommand, useCallback, bind, done)
 		log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. " SKIPPED, " .. result.err)
 		return result
 	end
+	-- (0.9.19, #719: a stop sent while its group was empty, the group having a station now, see R.fillEmptyStops)
+	local okF, nFill = pcall(R.fillEmptyStops, a.fn, a.args)
+	if okF and nFill > 0 then log("action " .. tostring(a.uid) .. " " .. tostring(a.fn) .. ": " .. nFill .. " stop(s) without a station given the one their group has now") end
 	-- a mod's automatic command (see DET.installModCmds) names, colours or updates a line: on anything else (an id that is
 	-- another entity here) the engine asserts and the game closes. Skipped instead, the same on every game. (0.7.1, issue #128:
 	-- a name or a colour goes on any entity that has one here, a vehicle's too: Improved Destination Displays names the
@@ -16729,7 +16732,7 @@ for n in ("apiprobe area_dump assetdescribe assettest attach autotest autotest_d
 	"bulldoze buy buy2 buyline buymany buypoor buystorm camtour cfgjunction cmdlat cmds cobroke cocheck coeco cofeat " ..
 	"company conbulldoze conedgeobj conedit conparams contract ctxprobe deferroad dnodemove dozenew dsigmulti dsignal dslip " ..
 	"dsplit dsplitbusy dstop extend extendpreview farmdraw farmnew featstats fees fincat flockspawn funspawn gsburst gscon housebulldoze iterclock " ..
-	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modedui modguard modstreet deadstop ownseg modwait newroad " ..
+	"keepowner langnames latebuild latebuild_at leadhold line lineedit loan loanseq loantest logprobe maintshare matrix modedui modguard modstreet deadstop emptystop ownseg modwait newroad " ..
 	"newroadstop notiftest observe ownertest pauseorder pickcheck pmix pprobe pubtest pvcam pvtest rcsig rctype refundprobe " ..
 	"replayfile restale rmorder roadtypes samestep samestep_at sandboxtown share sharemine skysync split splitstop stalecfg stationedit stopexp " ..
 	"stoprule stops stops2 stops3 streetcon terrain terrainlead terrainlead_stop terrainpause terrainsoak test_save tlphase townburst townburst_done towncross " ..

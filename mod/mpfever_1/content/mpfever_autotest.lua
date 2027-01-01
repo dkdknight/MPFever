@@ -2374,6 +2374,189 @@ H.deadstop = function(from, p)
 	if not ok then say("error " .. tostring(err)); autoFinish() end
 end
 
+-- (0.9.19, #719) A stop sent while its group is empty, applied once the group has a station (MPFEVER_SCENARIO=emptystop): a street
+-- stop of a line is demolished (the game writes station -1, terminal -1 in the lines that hold it), built again at the same place
+-- (it takes the empty group over), then a line is created, and changed, with the stop as it was while the group was empty. The game
+-- stops there without R.fillEmptyStops ("Some stop has not empty stations and no terminal index"). MPFEVER_EMPTYSTOP_FULL=1: first
+-- the other way round, a line whose stop names a station, applied while the group is empty. MPFEVER_EMPTYSTOP_NOLINE=1: the stop
+-- demolished and built again, no line made.
+H.emptystop = function(from, p)
+	if p.role ~= C.ROLE or AUTO.running then return end
+	AUTO.running = true
+	AUTO.results = {}
+	AUTO.points = {}
+	local function say(t) log("AUTOTEST emptystop: " .. t); AUTO.results[#AUTO.results + 1] = "emptystop: " .. t end
+	local CT = api.type.ComponentType
+	local function lineC(l) return api.engine.entityExists(l) and api.engine.getComponent(l, CT.LINE) or nil end
+	local ok, err = pcall(function()
+		local pick = nil
+		for _, l in ipairs(R.entitiesWith("LINE")) do
+			local lc = not pick and lineC(l) or nil
+			for i = 1, lc and #lc.stops or 0 do
+				local sg = lc.stops[i].stationGroup
+				local sc = api.engine.getComponent(sg, CT.STATION_GROUP)
+				if sc and #sc.stations == 1 and #lc.stops >= 2 then
+					local st = sc.stations[1]
+					local oke, e = pcall(function() return api.engine.system.streetSystem.getEdgeForEdgeObject(st) end)
+					if oke and type(e) == "number" and e >= 0 and api.engine.getComponent(e, CT.BASE_EDGE_STREET) then
+						pick = { line = l, sg = sg, st = st, e = e, i = i }
+						break
+					end
+				end
+			end
+		end
+		if not pick then say("no line with a street stop of its own in this savegame"); return autoFinish() end
+		local function stopOf(l)
+			local lc = lineC(l)
+			for k = 1, lc and #lc.stops or 0 do
+				if lc.stops[k].stationGroup == pick.sg then return "station " .. tostring(lc.stops[k].station) .. ", terminal " .. tostring(lc.stops[k].terminal), lc.stops[k] end
+			end
+			return lc and "the stop is not in it" or "no line"
+		end
+		local function stations()
+			local sc = api.engine.entityExists(pick.sg) and api.engine.getComponent(pick.sg, CT.STATION_GROUP) or nil
+			return sc and #sc.stations or -1
+		end
+		local function waitFor(untilFn, secs, nextFn)
+			local start = os.clock()
+			local function look()
+				if untilFn() or os.clock() - start > secs then return nextFn(os.clock() - start <= secs) end
+				G.waits[#G.waits + 1] = { at = G.frames + 5, fn = look }
+			end
+			look()
+		end
+		local b0 = api.engine.getComponent(pick.e, CT.BASE_EDGE)
+		local n0, n1, side = b0.node0, b0.node1, 1
+		for k = 1, #b0.objects do if b0.objects[k][1] == pick.st then side = b0.objects[k][2] end end
+		-- the segment's copy without the stop, or with a new one
+		local function build(e0, add, done)
+			local c = api.engine.getComponent(e0, CT.BASE_EDGE)
+			local sp = api.type.SimpleProposal.new()
+			local ssp = sp.streetProposal
+			local e = api.type.SegmentAndEntity.new()
+			e.entity = -1
+			e.type = 0
+			local cc = e.comp
+			cc.node0 = c.node0; cc.node1 = c.node1
+			cc.tangent0 = vec(c.tangent0); cc.tangent1 = vec(c.tangent1)
+			cc.position0, cc.position1 = G.autoSegEnds(c)
+			cc.type = c.type; cc.typeIndex = c.typeIndex
+			cc.roadTemplate = c.roadTemplate; cc.roadStyle = c.roadStyle; cc.roadType = c.roadType
+			cc.laneConfigs = c.laneConfigs
+			C.keepSegmentLook(cc, c)
+			local keep = {}
+			for k = 1, #c.objects do if c.objects[k][1] ~= pick.st then keep[#keep + 1] = { c.objects[k][1], c.objects[k][2] } end end
+			if add then
+				keep[#keep + 1] = { -400000000, side }
+				local eo = api.type.SimpleStreetProposal.EdgeObject.new()
+				eo.edgeEntity = -1
+				eo.param = 0.5
+				eo.oneWay = false
+				eo.left = side == 2
+				eo.model = K.STOP_MODEL
+				eo.playerEntity = api.engine.util.getPlayer()
+				eo.name = "MPF emptystop"
+				ssp.edgeObjectsToAdd = { eo }
+			else
+				ssp.edgeObjectsToRemove = { pick.st }
+			end
+			cc.objects = keep
+			e.comp = cc
+			local se = e.streetEdge; se.precedenceNode0 = 2; se.precedenceNode1 = 2; e.streetEdge = se
+			local owner = R.ownerOf(e0)
+			if type(owner) == "number" and owner >= 0 then pcall(function() local po = C.newOf("PlayerOwned"); po.player = owner; e.playerOwned = po end) end
+			ssp.edgesToRemove = { e0 }
+			ssp.edgesToAdd = { e }
+			local ncr = {}
+			for _, nd in ipairs({ c.node0, c.node1 }) do
+				local okn, nc = pcall(function() return api.engine.getComponent(nd, CT.BASE_NODE_CONFIG) end)
+				if okn and nc then ncr[#ncr + 1] = nd end
+			end
+			if #ncr > 0 then ssp.nodeConfigsToRemove = ncr end
+			sp.streetProposal = ssp
+			local ctx = playerContext()
+			local function make(q) return api.cmd.makeWorldBuildProposalCmd(q, ctx, false, true) end
+			local cmd = nil
+			if #ncr > 0 then cmd = C.stopWithNodeConfigs(sp, ssp, ncr, e0, make) end
+			deferredSend(cmd or make(sp), function(res, success)
+				if not success then
+					local why = ""
+					pcall(function() why = C.ser(C.marshal(res.resultProposalData.errorState.messages)) end)
+					say((add and "the new stop is NOT built: " or "the stop is NOT demolished: ") .. why)
+					return autoFinish()
+				end
+				done()
+			end)
+		end
+		-- a line created with the given content: its number, once it is there
+		local function create(name, data, nextFn)
+			local known = {}
+			for _, l in ipairs(R.entitiesWith("LINE")) do known[l] = true end
+			uiRequest("makeLineCreateCmd", { n = 4, [1] = name, [2] = C.marshal(api.type.Vec3f.new(0.9, 0.2, 0.1)), [3] = api.engine.util.getPlayer(), [4] = data })
+			local got = nil
+			waitFor(function()
+				for _, l in ipairs(R.entitiesWith("LINE")) do if not known[l] then got = l end end
+				return got ~= nil
+			end, 20, function() nextFn(got) end)
+		end
+		local full = C.marshal(lineC(pick.line))
+		say("group " .. pick.sg .. " (stop " .. pick.st .. " on segment " .. pick.e .. ", side " .. side .. ") of line " .. pick.line .. ": " .. stopOf(pick.line))
+		local function rebuild()
+			local e1 = nil
+			for _, x in ipairs(R.allEdges()) do
+				local c = api.engine.getComponent(x, CT.BASE_EDGE)
+				if c and c.type == 0 and ((c.node0 == n0 and c.node1 == n1) or (c.node0 == n1 and c.node1 == n0)) then e1 = x end
+			end
+			if not e1 then say("the segment is not found again"); return autoFinish() end
+			local empty = C.marshal(lineC(pick.line))
+			say("t=" .. tostring(gameTime()) .. ": group of " .. stations() .. " station(s), the line: " .. stopOf(pick.line))
+			build(e1, true, function()
+				waitFor(function() return stations() > 0 end, 10, function(okW)
+					say("t=" .. tostring(gameTime()) .. ": the new stop is built, group of " .. stations() .. " station(s), the line: " .. stopOf(pick.line))
+					if not okW then say("the new stop did not take the group over: nothing to try"); return autoFinish() end
+					-- (the control: everything but the line, to tell what the line brings from what the rebuilt stop does)
+					if os.getenv("MPFEVER_EMPTYSTOP_NOLINE") == "1" then
+						G.waits[#G.waits + 1] = { at = G.frames + 300, fn = function() say("done, without a line"); autoFinish() end }
+						return
+					end
+					create("MPF emptystop", empty, function(l)
+						if not l then say("the line is NOT created"); return autoFinish() end
+						say("the line sent while the group was empty is created (" .. l .. "): " .. stopOf(l))
+						local again = C.copy(empty)
+						again.stops[#again.stops].minWaitingTime = 23
+						uiRequest("makeLineUpdateCmd", { n = 2, [1] = l, [2] = again })
+						G.waits[#G.waits + 1] = { at = G.frames + 240, fn = function()
+							local lc = lineC(l)
+							say("the line changed the same way: " .. stopOf(l) .. ", waiting time " .. tostring(lc and lc.stops[#lc.stops].minWaitingTime))
+							say("done")
+							autoFinish()
+						end }
+					end)
+				end)
+			end)
+		end
+		build(pick.e, false, function()
+			waitFor(function() return stations() == 0 end, 10, function(okW)
+				if not okW then say("the group is not empty (" .. stations() .. ")"); return autoFinish() end
+				if os.getenv("MPFEVER_EMPTYSTOP_FULL") ~= "1" then return rebuild() end
+				say("the other way round: a line whose stop names a station, the group being empty")
+				create("MPF fullstop", full, function(l)
+					say("that line: " .. (l and (l .. ", " .. stopOf(l)) or "NOT created"))
+					local lc = C.copy(full)
+					lc.stops[#lc.stops].minWaitingTime = 23
+					uiRequest("makeLineUpdateCmd", { n = 2, [1] = pick.line, [2] = lc })
+					G.waits[#G.waits + 1] = { at = G.frames + 120, fn = function()
+						local now = lineC(pick.line)
+						say("the line itself changed the same way: " .. stopOf(pick.line) .. ", waiting time " .. tostring(now and now.stops[#now.stops].minWaitingTime))
+						rebuild()
+					end }
+				end)
+			end)
+		end)
+	end)
+	if not ok then say("error " .. tostring(err)); autoFinish() end
+end
+
 -- (0.9.18, #670) A mod's script replaces a piece of track that belongs to a station (MPFEVER_SCENARIO=ownseg): Advanced Station
 -- Builder's signal builds did it once and the game stopped right after. A track piece of a station of the savegame is replaced by
 -- its copy with a signal, sent as a mod's game script sends a build (by the game scripts' hook, G.gsHook). Then: does the station

@@ -1122,6 +1122,33 @@ function R.dropDeadStops(fn, margs, bind)
 	return n
 end
 
+-- (0.9.19, #719: Damian's session, 2027-01-01 21:04:39) A stop of a line whose station group is empty has no station and no terminal
+-- (-1): the game writes so when a stop is demolished, and the line tool sends so. The group stays 80 s, and what is built there
+-- takes it over. Lesander's line was sent while the group was empty and applied after his terminal had taken it: the engine stopped
+-- every game ("LineSystem.cpp:844, Some stop has not empty stations and no terminal index"). The order was also in the savegame
+-- with the others still to come: every game stopped again at the same step after the load. Once the references are found, such a
+-- stop takes the group's first station and its first terminal when the group has a station here, what the game writes itself in the
+-- lines that hold the group. The same on every game: the group is the same at that step. MPFEVER_EMPTYSTOP=0: as before.
+-- Returns how many stops were filled
+function R.fillEmptyStops(fn, margs)
+	if (fn ~= "makeLineUpdateCmd" and fn ~= "makeLineCreateCmd") or os.getenv("MPFEVER_EMPTYSTOP") == "0" then return 0 end
+	local line = type(margs) == "table" and margs[fn == "makeLineCreateCmd" and 4 or 2] or nil
+	if type(line) ~= "table" or type(line.stops) ~= "table" then return 0 end
+	local n = 0
+	for _, stop in ipairs(line.stops) do
+		local sg = type(stop) == "table" and stop.stationGroup or nil
+		local s, t = type(stop) == "table" and tonumber(stop.station) or nil, type(stop) == "table" and tonumber(stop.terminal) or nil
+		if type(sg) == "number" and sg >= 0 and s and t and (s < 0 or t < 0) then
+			local sc = comp(sg, "STATION_GROUP")
+			if sc and #sc.stations > 0 then
+				if s < 0 then stop.station, stop.terminal = 0, 0 else stop.terminal = 0 end
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
 -- resolve every reference found in marshalled arguments (every game); returns the list of what is missing
 function R.translateIn(margs, bind)
 	local missing = {}
