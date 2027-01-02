@@ -5,7 +5,7 @@
 // stays inert. Built freestanding (no Windows SDK / C runtime on the build machine): see win.h.
 #include "win.h"
 
-// (0.9.20, #723) this file is compiled twice: as it is, and as its twin for GOG's build 40464 (tools/gog464.py: every place GOG's,
+// (0.9.20, #723) this file is compiled three times: as it is, and as its twins for GOG's and Epic's 40464 (tools/gog464.py: their places,
 // MPF_TWIN defined), which DllMain hands the module over to. What the linker may have once only is left out of the twin.
 #ifndef MPF_TWIN
 extern "C" int _fltused = 0;
@@ -3289,18 +3289,33 @@ extern "C" void MpfSteamNetSetShutdown(void* original);
 static void* PatchImport(uptr base, const char* dll, const char* fn, void* repl);
 // (for mpf_steamnet.cpp, a translation unit of its own: native.log and the session folder)
 #ifndef MPF_TWIN
-// (0.9.20) GOG's build 40464: the twin (tools/gog464.py) holds the log and the session folder; the module's other parts call these
+// (0.9.20) GOG's and Epic's 40464: the twin (tools/gog464.py) holds the log and the session folder; the module's other parts call these
 extern "C" BOOL WINAPI Gog464_DllMain(HMODULE inst, DWORD reason, void* reserved);
 extern "C" void Gog464_MpfLogText(const char* text, int n);
 extern "C" void Gog464_MpfSessionPath(char* out, const char* name);
 extern "C" void Gog464_MpfProxyFailed(const char* what, u32 err);
-static bool g_twin = false;
-static bool TwinProxyFailed(const char* what, u32 err) { if (g_twin) Gog464_MpfProxyFailed(what, err); return g_twin; }
+extern "C" BOOL WINAPI Epic464_DllMain(HMODULE inst, DWORD reason, void* reserved);
+extern "C" void Epic464_MpfLogText(const char* text, int n);
+extern "C" void Epic464_MpfSessionPath(char* out, const char* name);
+extern "C" void Epic464_MpfProxyFailed(const char* what, u32 err);
+struct TwinCopy {
+    u32 stamp; const char* off;      // the executable's stamp; the switch: 0 = an unknown build, as before (no Multiplayer card)
+    BOOL (WINAPI* main)(HMODULE, DWORD, void*);
+    void (*log)(const char*, int);
+    void (*path)(char*, const char*);
+    void (*proxy)(const char*, u32);
+};
+static const TwinCopy TWINS[] = {
+    { 0x6b226695, "MPFEVER_GOG464", Gog464_DllMain, Gog464_MpfLogText, Gog464_MpfSessionPath, Gog464_MpfProxyFailed },
+    { 0x6b22663a, "MPFEVER_EPIC464", Epic464_DllMain, Epic464_MpfLogText, Epic464_MpfSessionPath, Epic464_MpfProxyFailed },
+};
+static const TwinCopy* g_twin = 0;
+static bool TwinProxyFailed(const char* what, u32 err) { if (g_twin) g_twin->proxy(what, err); return g_twin != 0; }
 #endif
 extern "C" void MpfLogText(const char* text, int n)
 {
 #ifndef MPF_TWIN
-    if (g_twin) { Gog464_MpfLogText(text, n); return; }
+    if (g_twin) { g_twin->log(text, n); return; }
 #endif
     Buf b; for (int i = 0; i < n && b.n < 1000; i++) b.s[b.n++] = text[i];
     LogLine(b);
@@ -3308,7 +3323,7 @@ extern "C" void MpfLogText(const char* text, int n)
 extern "C" void MpfSessionPath(char* out, const char* name)
 {
 #ifndef MPF_TWIN
-    if (g_twin) { Gog464_MpfSessionPath(out, name); return; }
+    if (g_twin) { g_twin->path(out, name); return; }
 #endif
     PathOf(out, name);
 }
@@ -10337,23 +10352,26 @@ static void PatchLuaSeed(uptr base)
 }
 
 #ifndef MPF_TWIN
-// (0.9.20, #723) GOG's executable of build 40464: another stamp and other places than Steam's. MPFEVER_GOG464=0: an unknown build, as
-// before (no Multiplayer card)
-static bool IsGog464()
+// (0.9.20, #723) GOG's and Epic's executables of build 40464: another stamp and other places than Steam's (TWINS, MPFEVER_GOG464=0,
+// MPFEVER_EPIC464=0)
+static const TwinCopy* FindTwin()
 {
-    char v[4] = {};
-    if (GetEnvironmentVariableA("MPFEVER_GOG464", v, 3) > 0 && v[0] == '0') return false;
     uptr base = (uptr)GetModuleHandleW(0);
     auto dos = (IMAGE_DOS_HEADER_*)base;
-    return ((IMAGE_FILE_HEADER_*)((u8*)(base + dos->e_lfanew) + 4))->TimeDateStamp == 0x6b226695;
+    u32 stamp = ((IMAGE_FILE_HEADER_*)((u8*)(base + dos->e_lfanew) + 4))->TimeDateStamp;
+    for (const TwinCopy& t : TWINS) {
+        char v[4] = {};
+        if (t.stamp == stamp) return GetEnvironmentVariableA(t.off, v, 3) > 0 && v[0] == '0' ? 0 : &t;
+    }
+    return 0;
 }
 #endif
 
 extern "C" BOOL WINAPI DllMain(HMODULE inst, DWORD reason, void* reserved)
 {
 #ifndef MPF_TWIN
-    if (reason == DLL_PROCESS_ATTACH) g_twin = IsGog464();
-    if (g_twin) return Gog464_DllMain(inst, reason, reserved);
+    if (reason == DLL_PROCESS_ATTACH) g_twin = FindTwin();
+    if (g_twin) return g_twin->main(inst, reason, reserved);
 #endif
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);

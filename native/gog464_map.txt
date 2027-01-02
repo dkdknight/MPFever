@@ -1,4 +1,4 @@
-# made by tools/gog464.py --make: the places of GOG's build 40464 (stamp 6b226695), see that file
+# made by tools/gog464.py --make: the places of build 40464 of the store 'gog' (stamp 6b226695), see that file
 N 10000
 P 1b3c0 1b3c0
 P 1b410 1b410

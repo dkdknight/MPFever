@@ -1,4 +1,4 @@
-"""GOG's build 40464 (0.9.20, found on #723): the native module's places for the copy of the game GOG sells.
+"""GOG's and Epic's build 40464 (0.9.20, found on #723): the native module's places for the copies of the game GOG and Epic sell.
 
 The game's update of 2026-12-17 (build 40464) is made with another compiler, and the module's places in it are fixed addresses, read
 in Steam's executable (link stamp 6b226566). GOG's executable of the same build (stamp 6b226695) is compiled from the same code 5
@@ -7,21 +7,30 @@ menu without its Multiplayer card, for every player of GOG's copy.
 
 The module is not edited for it: this makes a second copy of mpfever_native.cpp, its "twin", in which every place is GOG's, compiled
 next to the first into the same winhttp.dll. DllMain of the first hands the whole module over to the twin when the game's stamp is GOG's.
+Epic's executable (stamp 6b22663a) is a third one, compiled between the two: a twin of its own, made the same way from a map of its own.
 For a player of Steam's copy nothing changes: not one address, not one byte of the first copy.
 
-    python tools/gog464.py <out.cpp>            (native/build.bat) makes the twin from native/gog464_map.txt; no game file needed.
+    python tools/gog464.py gog|epic <out.cpp>   (native/build.bat) makes the twin from native/<store>464_map.txt; no game file needed.
                                                 Stops when a place of the module has no twin in the map: run --make again
-    python tools/gog464.py --make <Steam's TransportFever3.exe> <GOG's TransportFever3.exe>      makes the map (needs capstone, numpy)
+    python tools/gog464.py --make <Steam's TransportFever3.exe> <the other store's>      makes its map (needs capstone, numpy)
 
-The map, native/gog464_map.txt: "P <steam> <gog>" a place; "N <number>" a number that is no place of 40464 (a size, another build's
-place); "B <bytes> = <bytes>" the bytes the module expects at a place, where GOG's differ (an address is part of the instruction).
+A map, native/gog464_map.txt or epic464_map.txt: "P <steam> <the other's>" a place; "N <number>" a number that is no place of 40464 (a size, another build's
+place); "B <bytes> = <bytes>" the bytes the module expects at a place, where the other's differ (an address is part of the instruction).
 """
 import bisect, collections, hashlib, os, re, struct, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NATIVE = os.path.join(ROOT, "native")
-MAP = os.path.join(NATIVE, "gog464_map.txt")
-STEAM_STAMP, GOG_STAMP = "0x6b226566", "0x6b226695"
+STEAM_STAMP = "0x6b226566"
+# each store: its executable's stamp, the head of its twin's shared names
+STORES = {"gog": ("0x6b226695", "Gog464_"), "epic": ("0x6b22663a", "Epic464_")}
+STAMPS = {int(STEAM_STAMP, 16)} | {int(x[0], 16) for x in STORES.values()}
+
+
+def map_of(store):
+    return os.path.join(NATIVE, store + "464_map.txt")
+
+
 LOW, HIGH = 0x10000, 0x7720000
 HEX = re.compile(r"\b0x([0-9a-fA-F]{5,8})(u?)\b")
 ARRAY = re.compile(r"\{\s*((?:0x[0-9a-fA-F]{1,2}\s*,\s*){4,}0x[0-9a-fA-F]{1,2})\s*,?\s*\}", re.S)
@@ -51,7 +60,7 @@ def no_comments(s):
 
 
 def numbers(s):
-    return sorted({int(m.group(1), 16) for m in HEX.finditer(no_comments(s))} - {int(STEAM_STAMP, 16), int(GOG_STAMP, 16)})
+    return sorted({int(m.group(1), 16) for m in HEX.finditer(no_comments(s))} - STAMPS)
 
 
 def patterns(s):
@@ -71,9 +80,9 @@ def text_of(b):
 
 
 # ---------------------------------------------------------------- the twin
-def load_map():
+def load_map(store):
     places, none, by = {}, set(), {}
-    for l in read(MAP).splitlines():
+    for l in read(map_of(store)).splitlines():
         if l.startswith("P "):
             _, a, b = l.split()
             places[int(a, 16)] = int(b, 16)
@@ -85,9 +94,10 @@ def load_map():
     return places, none, by
 
 
-def twin(out):
+def twin(store, out):
     s = source()
-    places, none, by = load_map()
+    stamp, prefix = STORES[store]
+    places, none, by = load_map(store)
     new = [x for x in numbers(s) if LOW <= x < HIGH and x not in places and x not in none]
     if new:
         sys.exit("gog464: no twin for " + " ".join(hex(x) for x in new) + ": run tools/gog464.py --make (see its text)")
@@ -96,7 +106,7 @@ def twin(out):
     for m in HEX.finditer(c):
         v = int(m.group(1), 16)
         if v == int(STEAM_STAMP, 16):
-            edits.append((m.start(), m.end(), GOG_STAMP + m.group(2)))
+            edits.append((m.start(), m.end(), stamp + m.group(2)))
         elif v in places and places[v] != v:
             edits.append((m.start(), m.end(), hex(places[v]) + m.group(2)))
     for m in ARRAY.finditer(c):
@@ -125,10 +135,10 @@ def twin(out):
         names |= set(re.findall(r"^[ \t]*(?:template\s*<[^>]*>\s*)?(?:struct|class|union)\s+(\w+)\s*(?::[^{;\n]*)?(?:\{|\n\s*\{)", t, re.M))
         # (a function template's copies are shared by the linker too)
         names |= set(re.findall(r"^template\s*<[^>]*>\s*(?:static\s+|extern \"C\"\s+)?[^(;{=]*?\b(\w+)\s*\(", t, re.M))
-    head = "// made by tools/gog464.py from mpfever_native.cpp: GOG's build 40464. Do not edit.\n#define MPF_TWIN 1\n"
-    head += "".join("#define %s Gog464_%s\n" % (n, n) for n in sorted(names))
+    head = "// made by tools/gog464.py from mpfever_native.cpp: build 40464 of the store '%s'. Do not edit.\n#define MPF_TWIN 1\n" % store
+    head += "".join("#define %s %s%s\n" % (n, prefix, n) for n in sorted(names))
     open(out, "w", encoding="utf-8", newline="\n").write(head + s)
-    print("gog464: %d places, %d byte patterns, %d names" % (sum(1 for e in edits if e[2].startswith("0x") and "," not in e[2]), len(by), len(names)))
+    print("%s464: %%d places, %%d byte patterns, %%d names" % store % (sum(1 for e in edits if e[2].startswith("0x") and "," not in e[2]), len(by), len(names)))
 
 
 # ---------------------------------------------------------------- the map
@@ -223,10 +233,11 @@ def pair(A, B):
     return m
 
 
-def make(steam, gog):
+def make(steam, other_exe):
     import capstone, numpy as np
-    S, G = PE(steam), PE(gog)
-    if S.stamp != int(STEAM_STAMP, 16) or G.stamp != int(GOG_STAMP, 16):
+    S, G = PE(steam), PE(other_exe)
+    store = next((n for n, x in STORES.items() if int(x[0], 16) == G.stamp), None)
+    if S.stamp != int(STEAM_STAMP, 16) or not store:
         sys.exit("gog464: not the two executables of 40464 (%x, %x)" % (S.stamp, G.stamp))
     A, B = masked(S), masked(G)
     fm = pair(A, B)
@@ -339,14 +350,14 @@ def make(steam, gog):
             continue
         nb += 1
         out.append("B %s = %s" % (t, twins.pop()))
-    open(MAP, "w", encoding="utf-8", newline="\n").write("# made by tools/gog464.py --make: the places of GOG's build 40464 (stamp 6b226695), see that file\n" + "\n".join(out) + "\n")
-    print("%d places (%d moved), %d byte patterns that differ: %s" % (len(places), sum(1 for a, b in places.items() if a != b), nb, MAP))
+    open(map_of(store), "w", encoding="utf-8", newline="\n").write("# made by tools/gog464.py --make: the places of build 40464 of the store '%s' (stamp %x), see that file\n" % (store, G.stamp) + "\n".join(out) + "\n")
+    print("%d places (%d moved), %d byte patterns that differ: %s" % (len(places), sum(1 for a, b in places.items() if a != b), nb, map_of(store)))
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--make":
         make(sys.argv[2], sys.argv[3])
-    elif len(sys.argv) == 2:
-        twin(sys.argv[1])
+    elif len(sys.argv) == 3 and sys.argv[1] in STORES:
+        twin(sys.argv[1], sys.argv[2])
     else:
         sys.exit(__doc__)

@@ -1938,6 +1938,7 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
                 Environment.SetEnvironmentVariable("MPFEVER_REPORTNATIVEONLY", "0");
                 C(Reporter.EarlierSessions(new string[0], sessions).Count == 0, "  MPFEVER_REPORTNATIVEONLY=0: left out, as before");
                 C(Reporter.BuildFlavor("6b226695") == "GOG", "GOG's 40464 is named");
+                C(Reporter.BuildFlavor("6b22663a") == "Epic", "Epic's 40464 is named");
             }
             catch (Exception e) { C(false, "exception: " + e.Message); }
             finally

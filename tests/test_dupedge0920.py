@@ -7,7 +7,7 @@ made impossible, as for any place where a station cannot go.
 Checked:
   - the two functions, compiled as the module's are and run: an answer is made critical once after a duplicate, on the same thread
     only, and no other byte of it is touched;
-  - on the game's file (build 40464, Steam's and GOG's): the two places, the answer's byte and the instruction that reads it, no jump
+  - on the game's file (build 40464, Steam's, GOG's and Epic's): the two places, the answer's byte and the instruction that reads it, no jump
     into the replaced bytes, the message's place reached only by a duplicate;
   - the wiring: bytes compared first, the switch, one message to the player in 30 s (run, with lupa).
 Run: python tests/test_dupedge0920.py
@@ -88,9 +88,10 @@ if dll:
 else:
     print("note Visual Studio's C++ tools not found: the functions' part is skipped")
 
-places = g.load_map()[0]
+places, epic = g.load_map("gog")[0], g.load_map("epic")[0]
 for store, path, conv, stamp in (("Steam", os.environ.get("MPFEVER_STEAMEXE") or str(ROOT.parent / "TransportFever3.exe"), lambda r: r, g.STEAM_STAMP),
-                                 ("GOG", os.environ.get("MPFEVER_GOGEXE") or r"H:\GOG\TPF3\Transport Fever 3\TransportFever3.exe", lambda r: places[r], g.GOG_STAMP)):
+                                 ("GOG", os.environ.get("MPFEVER_GOGEXE") or r"H:\GOG\TPF3\Transport Fever 3\TransportFever3.exe", lambda r: places[r], g.STORES["gog"][0]),
+                                 ("Epic", os.environ.get("MPFEVER_EPICEXE") or r"H:\EpicGame\TPF3\TransportFever3\TransportFever3.exe", lambda r: epic[r], g.STORES["epic"][0])):
     pe = g.PE(path) if os.path.isfile(path) else None
     if not pe or pe.stamp != int(stamp, 16):
         print("note %s's executable of 40464 is not here: skipped" % store); continue

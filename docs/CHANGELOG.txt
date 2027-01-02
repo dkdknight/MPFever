@@ -1,12 +1,13 @@
 MPFever - Changelog
 ===================
 
-0.9.20 - unreleased
+0.9.20 - 2027-01-02
 
-  - FIX: GOG's copy of the game's current build (40464, the update of 2026-12-17) has multiplayer again. Since 0.9.11 MPFever's
-    native module knew that build by Steam's executable only. GOG's is made from the same code but has everything at another
-    place: MPFever took it for an unknown build, and the main menu had no Multiplayer card (found while looking at #723). The
-    module now holds GOG's places too. Nothing changes for Steam's copy. MPFEVER_GOG464=0: as before.
+  - FIX: GOG's and Epic's copies of the game's current build (40464, the update of 2026-12-17) have multiplayer again. Since 0.9.11
+    MPFever's native module knew that build by Steam's executable only. GOG's and Epic's are made from the same code but have
+    everything at another place: MPFever took them for an unknown build, and the main menu had no Multiplayer card (found while
+    looking at #723). The module now holds the places of both. Nothing changes for Steam's copy. MPFEVER_GOG464=0 and
+    MPFEVER_EPIC464=0: as before.
   - FIX (#722): in a pause, a build announced too late no longer makes the games go apart. In a pause the host gives every build
     its turn; a game that got no turn in 10 seconds applied its own build alone, and the host applied it a few steps later: a
     resynchronisation followed (Kevin and cyrus, 2027-01-01 21:02, during the pause of the host's automatic save). Such a build
