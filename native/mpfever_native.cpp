@@ -5,7 +5,11 @@
 // stays inert. Built freestanding (no Windows SDK / C runtime on the build machine): see win.h.
 #include "win.h"
 
+// (0.9.20, #723) this file is compiled twice: as it is, and as its twin for GOG's build 40464 (tools/gog464.py: every place GOG's,
+// MPF_TWIN defined), which DllMain hands the module over to. What the linker may have once only is left out of the twin.
+#ifndef MPF_TWIN
 extern "C" int _fltused = 0;
+#endif
 
 extern "C" void* memcpy(void*, const void*, size_t);
 extern "C" void* memset(void*, int, size_t);
@@ -13,9 +17,11 @@ extern "C" int memcmp(const void*, const void*, size_t);
 #pragma function(memcpy)
 #pragma function(memset)
 #pragma function(memcmp)
+#ifndef MPF_TWIN
 extern "C" void* memcpy(void* d, const void* s, size_t n) { u8* a = (u8*)d; const u8* b = (const u8*)s; while (n--) *a++ = *b++; return d; }
 extern "C" void* memset(void* d, int v, size_t n) { u8* a = (u8*)d; while (n--) *a++ = (u8)v; return d; }
 extern "C" int memcmp(const void* x, const void* y, size_t n) { const u8* a = (const u8*)x; const u8* b = (const u8*)y; for (; n; n--, a++, b++) if (*a != *b) return *a < *b ? -1 : 1; return 0; }
+#endif
 
 static const u32 EXPECTED_TIMESTAMP = 0x6ab69fe5;   // TransportFever3.exe build 40408
 
@@ -63,8 +69,14 @@ static void LogLine(Buf& b)
 
 // the winhttp relay could not reach the system's winhttp.dll (winhttp_proxy.cpp): the game's internet requests, its Mod Hub
 // among them, fail too (issue #83)
+#ifndef MPF_TWIN
+static bool TwinProxyFailed(const char* what, u32 err);
+#endif
 extern "C" void MpfProxyFailed(const char* what, u32 err)
 {
+#ifndef MPF_TWIN
+    if (TwinProxyFailed(what, err)) return;
+#endif
     static long shown = 0;
     if (_InterlockedIncrement(&shown) > 8) return;
     Buf b; b.str("winhttp relay: ").str(what).str(" failed, error ").dec(err).str(" (the game's internet requests fail too)"); LogLine(b);
@@ -836,8 +848,10 @@ static DWORD CtlFileSizeNow()
     CloseHandle(h);
     return s == INVALID_FILE_SIZE ? 0 : s;
 }
+static void DupEdgeTell();     // (0.9.20, #724: see InstallDupEdgeGuard464)
 static void ReadControl()
 {
+    DupEdgeTell();
     HANDLE f = KeptHandle(g_ctlFile, "native_ctl.txt");
     if (f == INVALID_HANDLE_VALUE) return;
     static char buf[16384];
@@ -3274,8 +3288,30 @@ extern "C" void MpfSteamShutdownHook();
 extern "C" void MpfSteamNetSetShutdown(void* original);
 static void* PatchImport(uptr base, const char* dll, const char* fn, void* repl);
 // (for mpf_steamnet.cpp, a translation unit of its own: native.log and the session folder)
-extern "C" void MpfLogText(const char* text, int n) { Buf b; for (int i = 0; i < n && b.n < 1000; i++) b.s[b.n++] = text[i]; LogLine(b); }
-extern "C" void MpfSessionPath(char* out, const char* name) { PathOf(out, name); }
+#ifndef MPF_TWIN
+// (0.9.20) GOG's build 40464: the twin (tools/gog464.py) holds the log and the session folder; the module's other parts call these
+extern "C" BOOL WINAPI Gog464_DllMain(HMODULE inst, DWORD reason, void* reserved);
+extern "C" void Gog464_MpfLogText(const char* text, int n);
+extern "C" void Gog464_MpfSessionPath(char* out, const char* name);
+extern "C" void Gog464_MpfProxyFailed(const char* what, u32 err);
+static bool g_twin = false;
+static bool TwinProxyFailed(const char* what, u32 err) { if (g_twin) Gog464_MpfProxyFailed(what, err); return g_twin; }
+#endif
+extern "C" void MpfLogText(const char* text, int n)
+{
+#ifndef MPF_TWIN
+    if (g_twin) { Gog464_MpfLogText(text, n); return; }
+#endif
+    Buf b; for (int i = 0; i < n && b.n < 1000; i++) b.s[b.n++] = text[i];
+    LogLine(b);
+}
+extern "C" void MpfSessionPath(char* out, const char* name)
+{
+#ifndef MPF_TWIN
+    if (g_twin) { Gog464_MpfSessionPath(out, name); return; }
+#endif
+    PathOf(out, name);
+}
 
 static DWORD WINAPI SteamThread(void*)
 {
@@ -8221,6 +8257,56 @@ static void InstallModuleBuilderGuard464()
     LogLine(b);
 }
 
+// (0.9.20, #724 #563) A build that lays the same path (a track's or a walkway's: a lane of its network) twice. OwenWessel's station of 2027-01-01 (Japanese Modular Stations) and
+// CalvinPigeon's of 2026-12-03 (the base game's modular station), both in the module editor: the game's computation of the build
+// finds the duplicate ("Duplicate edge detected", construction_util_connector.cpp:223), leaves it out of a list, and goes on; the
+// build is applied and the engine stops the game of every player ("Duplicate edges found", TransportNetworkSystem.cpp:308). The
+// message is in no other of the stored reports: every build applied with it ended that way.
+// The computation (CreateProposalDataImpl) has a step that makes the construction's transport network and returns an ErrorState
+// (its 1st byte: critical, "this cannot be built"): a duplicate seen on that step's thread now makes its answer critical. The
+// preview turns red and the click does nothing, as for any place where a station cannot go; a build that comes all the same is
+// refused by the engine, on every game alike (each computes it from the same data). MPFEVER_DUPEDGE=0: off, as before.
+//   0x45f0339  CreateTransportNetwork, only on its way to the message: "mov [rbp+208h],rdx"
+//   0xf4f72c   the step (lambda 5, 0xf4f680) after its call of ConstructTransportNetwork: "movzx eax,byte [rbp-30h] (the answer's
+//              critical) / mov rsi,[rbp+50h]"
+static u32 g_dupTls = 0xFFFFFFFFu;
+static volatile long g_dupRefused = 0, g_dupTold = 0;
+static void DupEdgeSeen464(SavedRegs*) { TlsSetValue(g_dupTls, (void*)1); }
+static void DupEdgeRefuse464(SavedRegs* r)
+{
+    if (!TlsGetValue(g_dupTls)) return;
+    TlsSetValue(g_dupTls, 0);
+    *(u8*)(r->rbp - 0x30) = 1;
+    _InterlockedIncrement(&g_dupRefused);
+}
+// (the interface's thread, with the mod's control file: the event file is written from there only)
+static void DupEdgeTell()
+{
+    long n = g_dupRefused;
+    if (n == g_dupTold) return;
+    if (g_dupTold == 0) { Buf b; b.str("duplicate paths: a build that lays the same path twice made impossible (#724)"); LogLine(b); }
+    g_dupTold = n;
+    Buf e; e.str("dupedge ").dec(n); AppendEvent(e);
+}
+static void InstallDupEdgeGuard464()
+{
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_DUPEDGE", v, 3) > 0 && v[0] == '0') { Buf b; b.str("duplicate paths: not refused (MPFEVER_DUPEDGE=0)"); LogLine(b); return; }
+    const char* miss = 0;
+    // (the call before the first site is the message's text made; the second site follows the call of ConstructTransportNetwork)
+    if (!B464Is(0x45f032c, "8B 43 34 8B 4B 38 48 8D 15 ?? ?? ?? ?? 48 89 95 08 02 00 00 48 8D 15 ?? ?? ?? ?? 48 89 95 10 02 00 00 C7 85 18 02 00 00 DF 00 00 00")) miss = "the message's place has other bytes";
+    else if (!B464Is(0xf4f72c, "0F B6 45 D0 48 8B 75 50 88 06 48 39 F3") || !B464Call(0xf4f727, 0xf13e10)) miss = "the computation's step has other bytes";
+    if (!miss && g_dupTls == 0xFFFFFFFFu) g_dupTls = TlsAlloc();
+    if (!miss && g_dupTls == 0xFFFFFFFFu) miss = "no thread slot";
+    u8* m1 = miss ? 0 : AllocNear(0x400);
+    if (!miss && !m1) miss = "no memory near the game's code";
+    if (!miss && !(Splice(m1, 0xf4f72c, 8, DupEdgeRefuse464) && Splice(m1, 0x45f0339, 7, DupEdgeSeen464))) miss = "not written";
+    Buf b;
+    if (miss) b.str("duplicate paths: guard OFF on 40464 (").str(miss).str("): a station that lays the same path twice can stop the game");
+    else b.str("duplicate paths: a build that lays the same path twice cannot be built (40464)");
+    LogLine(b);
+}
+
 // (0.9.17, #709 #635) The module editor's kept preview: see mb_guard3.h. Step (0x73eb50) asks twice "is a preview kept?" (cmp byte
 // [rax+0AE8h],0 at 0x741a01 and 0x741b62, rax = the tool) just before it draws it (the call at 0x741ab9): both are spliced (7
 // bytes). When the preview names a strip or a link that is gone, rax is pointed at a block of zeros for that one comparison: the
@@ -9818,6 +9904,7 @@ static DWORD WINAPI Init(void*)
         // g_layout, as on 40425. RVA_MONEYCHECK / RVA_LINES stay 0 on 40464: their later generic install is skipped, done here.)
         InstallModuleBuilderGuard464();
         InstallPreviewGuard464();
+        InstallDupEdgeGuard464();
         if (g_layout) {
             InstallToolCompany464();
             InstallHudShare464();
@@ -10249,8 +10336,25 @@ static void PatchLuaSeed(uptr base)
     g_luaSeedFixed = true;
 }
 
-extern "C" BOOL WINAPI DllMain(HMODULE inst, DWORD reason, void*)
+#ifndef MPF_TWIN
+// (0.9.20, #723) GOG's executable of build 40464: another stamp and other places than Steam's. MPFEVER_GOG464=0: an unknown build, as
+// before (no Multiplayer card)
+static bool IsGog464()
 {
+    char v[4] = {};
+    if (GetEnvironmentVariableA("MPFEVER_GOG464", v, 3) > 0 && v[0] == '0') return false;
+    uptr base = (uptr)GetModuleHandleW(0);
+    auto dos = (IMAGE_DOS_HEADER_*)base;
+    return ((IMAGE_FILE_HEADER_*)((u8*)(base + dos->e_lfanew) + 4))->TimeDateStamp == 0x6b226695;
+}
+#endif
+
+extern "C" BOOL WINAPI DllMain(HMODULE inst, DWORD reason, void* reserved)
+{
+#ifndef MPF_TWIN
+    if (reason == DLL_PROCESS_ATTACH) g_twin = IsGog464();
+    if (g_twin) return Gog464_DllMain(inst, reason, reserved);
+#endif
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
         g_mainTid = (long)GetCurrentThreadId();      // the game loads this module on its main thread, the interface's

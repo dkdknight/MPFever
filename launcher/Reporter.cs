@@ -47,6 +47,11 @@ namespace MPFever
                         var d = Path.Combine(u, GameInstall.AppId, "local", "crash_dump");
                         if (Directory.Exists(d)) list.Add(d);
                     }
+                // (0.9.20, #723: a GOG copy whose main menu had no Multiplayer card. Its report held three launcher logs and nothing
+                // of the game: GOG's and Epic's copies keep their data in %APPDATA%\Transport Fever 3, read only once the game
+                // had given its savegame folders, which it does when a game is loaded. MPFEVER_REPORTAPPDATA=0: as before)
+                var other = OtherStoresDump();
+                if (other != null) list.Add(other);
                 // (next to the savegame folders the game gave, wherever it keeps its data: issue #80's report had no game log)
                 lock (GameInstall.GameSaveDirs)
                     foreach (var s in GameInstall.GameSaveDirs)
@@ -58,6 +63,17 @@ namespace MPFever
             }
             catch { }
             return list.OrderByDescending(d => LastWrite(Path.Combine(d, "stdout.txt"))).ToList();
+        }
+
+        /// <summary>(0.9.20, #723) The crash_dump folder of the copies Steam does not install (GOG, Epic), or null. `appData`: the
+        /// self-test's.</summary>
+        internal static string OtherStoresDump(string appData = null)
+        {
+            if (Environment.GetEnvironmentVariable("MPFEVER_REPORTAPPDATA") == "0") return null;
+            var root = appData ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (string.IsNullOrEmpty(root)) return null;
+            var d = Path.Combine(root, "Transport Fever 3", "crash_dump");
+            return Directory.Exists(d) ? d : null;
         }
 
         static DateTime LastWrite(string f) { try { return File.Exists(f) ? File.GetLastWriteTimeUtc(f) : DateTime.MinValue; } catch { return DateTime.MinValue; } }
@@ -324,7 +340,7 @@ namespace MPFever
                     int pe = BitConverter.ToInt32(b, 0x3c);
                     uint stamp = BitConverter.ToUInt32(b, pe + 8);
                     // (0.8.17, #407: GOG's executable of 40425 is known too)
-                    string known = stamp == 0x6b226566 ? "40464" : stamp == 0x6af6fd97 ? "40444" : stamp == 0x6ad9ce10 ? "40425" : stamp == 0x6ad9e27e ? "40425 GOG" : stamp == 0x6ad0e4e5 ? "40423" : stamp == 0x6ac50427 ? "40420" : stamp == 0x6ab69fe5 ? "40408" : "unknown build";
+                    string known = stamp == 0x6b226566 ? "40464" : stamp == 0x6b226695 ? "40464 GOG" : stamp == 0x6af6fd97 ? "40444" : stamp == 0x6ad9ce10 ? "40425" : stamp == 0x6ad9e27e ? "40425 GOG" : stamp == 0x6ad0e4e5 ? "40423" : stamp == 0x6ac50427 ? "40420" : stamp == 0x6ab69fe5 ? "40408" : "unknown build";
                     // (0.7.7, issue #135: a GOG copy, build 40393, read "unknown build (6ab3eec7)": the game's own log says which,
                     // and whether Steam installed it. MPFEVER_REPORTBUILD=0: as before)
                     string extra = "";
@@ -359,7 +375,7 @@ namespace MPFever
                     int pe = BitConverter.ToInt32(b, 0x3c);
                     stamp = BitConverter.ToUInt32(b, pe + 8);
                 }
-                string known = stamp == 0x6b226566 ? "40464" : stamp == 0x6af6fd97 ? "40444" : stamp == 0x6ad9ce10 || stamp == 0x6ad9e27e ? "40425" : stamp == 0x6ad0e4e5 ? "40423" : stamp == 0x6ac50427 ? "40420" : stamp == 0x6ab69fe5 ? "40408" : null;
+                string known = stamp == 0x6b226566 || stamp == 0x6b226695 ? "40464" : stamp == 0x6af6fd97 ? "40444" : stamp == 0x6ad9ce10 || stamp == 0x6ad9e27e ? "40425" : stamp == 0x6ad0e4e5 ? "40423" : stamp == 0x6ac50427 ? "40420" : stamp == 0x6ab69fe5 ? "40408" : null;
                 var tag = stamp.ToString("x8") + "|" + (known ?? BuildInLog(GameLog()) ?? "?") + "|" + (GameInstall.NotSteamCopy(gameDir) ? "other" : "steam");
                 // (an unknown build whose number the log does not give yet: not kept, the log may have it at the next call)
                 if (!tag.Contains("|?|")) lock (buildTagCache) buildTagCache[key] = tag;
@@ -375,7 +391,7 @@ namespace MPFever
             switch ((stamp ?? "").ToLowerInvariant())
             {
                 case "6b226566": case "6af6fd97": case "6ad9ce10": case "6ad0e4e5": case "6ac50427": case "6ab69fe5": return "Steam";   // (0.9.2: 6af6fd97 = 40444; 0.9.11: 6b226566 = 40464)
-                case "6ad9e27e": return "GOG";
+                case "6ad9e27e": case "6b226695": return "GOG";   // (0.9.20: 6b226695 = GOG's 40464)
                 default: return null;
             }
         }
@@ -829,7 +845,7 @@ namespace MPFever
                 {
                     var found = Directory.GetDirectories(parent)
                         .Where(d => !cur.Contains(Path.GetFullPath(d).TrimEnd('\\', '/')))
-                        .Where(d => !none || File.Exists(Path.Combine(d, "mod.log")))
+                        .Where(d => !none || File.Exists(Path.Combine(d, "mod.log")) || NativeOnly(d))
                         .Select(d => new { d, t = LastActivity(d) })
                         .Where(x => x.t >= since)
                         .OrderByDescending(x => x.t)
@@ -841,6 +857,10 @@ namespace MPFever
             catch { }
             return res.Take(2).ToList();
         }
+
+        /// <summary>(0.9.20, #723) A session whose game started and never came to a map: no mod.log, but the native module's log, the
+        /// one that says why the main menu has no Multiplayer card. MPFEVER_REPORTNATIVEONLY=0: left out, as before.</summary>
+        static bool NativeOnly(string dir) => Environment.GetEnvironmentVariable("MPFEVER_REPORTNATIVEONLY") != "0" && File.Exists(Path.Combine(dir, "native.log"));
 
         /// <summary>(0.9.14, #696 #697: D9) The other players' drift files an earlier session received (players_drift\&lt;name&gt;\
         /// c&lt;check&gt;\, see DriftShare.cs), as (path, name under the session's folder). An earlier session gave its top folder's
@@ -871,6 +891,7 @@ namespace MPFever
             try
             {
                 var log = Path.Combine(dir, "mod.log");
+                if (!File.Exists(log)) log = Path.Combine(dir, "native.log");
                 return File.Exists(log) ? File.GetLastWriteTime(log) : Directory.GetLastWriteTime(dir);
             }
             catch { return DateTime.MinValue; }

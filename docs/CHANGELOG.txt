@@ -1,6 +1,25 @@
 MPFever - Changelog
 ===================
 
+0.9.20 - unreleased
+
+  - FIX: GOG's copy of the game's current build (40464, the update of 2026-12-17) has multiplayer again. Since 0.9.11 MPFever's
+    native module knew that build by Steam's executable only. GOG's is made from the same code but has everything at another
+    place: MPFever took it for an unknown build, and the main menu had no Multiplayer card (found while looking at #723). The
+    module now holds GOG's places too. Nothing changes for Steam's copy. MPFEVER_GOG464=0: as before.
+  - FIX (#722): in a pause, a build announced too late no longer makes the games go apart. In a pause the host gives every build
+    its turn; a game that got no turn in 10 seconds applied its own build alone, and the host applied it a few steps later: a
+    resynchronisation followed (Kevin and cyrus, 2027-01-01 21:02, during the pause of the host's automatic save). Such a build
+    now waits 30 seconds for its turn; with no turn, or when the host hears of it after its time, it is made on no game, and its
+    player is told to make it again. MPFEVER_TURNWAIT: the seconds (0: as before).
+  - FIX (#724, #563): a station that would lay the same path (a track's or a walkway's) twice at one place can no longer be
+    built. The game found the duplicate, built it all the same, and stopped for every player ("Duplicate edges found"), with the
+    base game's stations as with a mod's. The preview now turns red, the click does nothing, and the chat says why.
+    MPFEVER_DUPEDGE=0: as before.
+  - FIX (#723): a problem report sent because the main menu has no Multiplayer card now holds what says why: the game's own logs of
+    GOG's and Epic's copies, and the session of a game that never came to a map. MPFEVER_REPORTAPPDATA=0 and
+    MPFEVER_REPORTNATIVEONLY=0: as before.
+
 0.9.19 - 2027-01-02
 
   - FIX (#719): the game no longer stops when a player makes or changes a line with a stop that was demolished and built again just

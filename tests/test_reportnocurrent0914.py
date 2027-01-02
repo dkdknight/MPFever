@@ -37,8 +37,8 @@ check("the reports' call looks in MPFever's sessions folder", "try { root = Game
 check("no current session: the sessions folder itself is searched",
       'bool none = cur.Count == 0 && root != null && Directory.Exists(root) && Environment.GetEnvironmentVariable("MPFEVER_REPORTNOCURRENT") != "0";' in e
       and "if (none) parents.Add(root);" in e)
-check("  for the sessions that ran only (a mod.log), never when there is a current session",
-      '.Where(d => !none || File.Exists(Path.Combine(d, "mod.log")))' in e)
+check("  for the sessions that ran only (a mod.log, or since 0.9.20 a native.log), never when there is a current session",
+      '.Where(d => !none || File.Exists(Path.Combine(d, "mod.log")) || NativeOnly(d))' in e)
 check("  still within the hours, newest first, two at most", ".Where(x => x.t >= since)" in e and ".OrderByDescending(x => x.t)" in e and "return res.Take(2).ToList();" in e)
 p = rp[rp.index("internal static List<KeyValuePair<string, string>> EarlierPlayersDrift(string dir)"):]
 p = p[:p.index("static DateTime LastActivity(string dir)")]

@@ -28353,6 +28353,32 @@
       "ko": "{0}: 호스트가 떠난 게임에서의 동작이라 유지되지 않습니다",
       "zh-CN": "{0}：在主机已离开的游戏中的操作，未保留",
       "zh-TW": "{0}：在主機已離開的遊戲中的操作，未保留"
+    },
+    "Your build was not made: it reached the host too late (slow connection, or a save under way). Please make it again.": {
+      "de": "Dein Bau wurde nicht ausgeführt: Er kam zu spät beim Host an (langsame Verbindung oder laufende Speicherung). Bitte baue ihn noch einmal.",
+      "es": "Tu construcción no se ha realizado: llegó demasiado tarde al anfitrión (conexión lenta o guardado en curso). Vuelve a hacerla, por favor.",
+      "it": "La tua costruzione non è stata eseguita: è arrivata troppo tardi all'host (connessione lenta o salvataggio in corso). Ripetila, per favore.",
+      "nl": "Je bouw is niet uitgevoerd: hij kwam te laat aan bij de host (trage verbinding of bezig met opslaan). Doe het alsjeblieft opnieuw.",
+      "pl": "Twoja budowa nie została wykonana: dotarła do hosta za późno (wolne połączenie lub trwający zapis). Wykonaj ją ponownie.",
+      "pt-BR": "Sua construção não foi feita: ela chegou tarde demais ao anfitrião (conexão lenta ou salvamento em andamento). Faça-a de novo, por favor.",
+      "ru": "Ваша постройка не выполнена: она дошла до хоста слишком поздно (медленное соединение или идёт сохранение). Постройте ещё раз, пожалуйста.",
+      "ja": "建設は行われませんでした。ホストへの到着が遅すぎました(接続が遅いか、保存中です)。もう一度建設してください。",
+      "ko": "건설이 이루어지지 않았습니다. 호스트에 너무 늦게 도착했습니다(느린 연결 또는 저장 중). 다시 건설해 주세요.",
+      "zh-CN": "您的建造未执行：到达主机太晚（连接缓慢或正在保存）。请重新建造。",
+      "zh-TW": "您的建造未執行：到達主機太晚（連線緩慢或正在儲存）。請重新建造。"
+    },
+    "This layout would lay the same path (track or walkway) twice at one place, and the game would stop. The build is blocked: please choose another module or another spot.": {
+      "de": "Diese Anordnung würde denselben Weg (Gleis oder Gehweg) zweimal an eine Stelle legen, und das Spiel würde abstürzen. Der Bau ist gesperrt: Bitte wähle ein anderes Modul oder eine andere Stelle.",
+      "es": "Esta disposición pondría el mismo camino (vía o paso peatonal) dos veces en un mismo sitio y el juego se cerraría. La construcción está bloqueada: elige otro módulo u otro lugar.",
+      "it": "Questa disposizione metterebbe lo stesso percorso (binario o passaggio pedonale) due volte nello stesso punto e il gioco si chiuderebbe. La costruzione è bloccata: scegli un altro modulo o un altro punto.",
+      "nl": "Deze indeling zou hetzelfde pad (spoor of looppad) twee keer op één plek leggen, waardoor het spel zou stoppen. De bouw is geblokkeerd: kies een andere module of een andere plek.",
+      "pl": "Ten układ umieściłby tę samą drogę (tor lub przejście) dwa razy w jednym miejscu i gra by się zamknęła. Budowa jest zablokowana: wybierz inny moduł lub inne miejsce.",
+      "pt-BR": "Esta disposição colocaria o mesmo caminho (trilho ou passagem) duas vezes no mesmo lugar, e o jogo fecharia. A construção está bloqueada: escolha outro módulo ou outro lugar.",
+      "ru": "При такой планировке один и тот же путь (рельсовый или пешеходный) оказался бы дважды в одном месте, и игра бы закрылась. Постройка заблокирована: выберите другой модуль или другое место.",
+      "ja": "この配置では同じ通路(線路または歩道)が同じ場所に二重に置かれ、ゲームが停止してしまいます。建設はブロックされました。別のモジュールか別の場所を選んでください。",
+      "ko": "이 배치는 같은 경로(선로 또는 보도)를 한곳에 두 번 놓게 되어 게임이 중단됩니다. 건설이 차단되었습니다. 다른 모듈이나 다른 위치를 선택해 주세요.",
+      "zh-CN": "此布局会在同一位置放置两条相同的路径（轨道或人行道），游戏会因此停止。建造已被阻止：请选择其他模块或其他位置。",
+      "zh-TW": "此配置會在同一位置放置兩條相同的路徑（軌道或人行道），遊戲會因此停止。建造已被阻止：請選擇其他模組或其他位置。"
     }
   }
 }

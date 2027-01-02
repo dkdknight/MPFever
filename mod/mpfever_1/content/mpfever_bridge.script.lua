@@ -12096,6 +12096,75 @@ G.ptDone = function(seq)
 	if seq and seq > G.pt.done then G.pt.done = seq end
 	G.pt.waitSince = nil
 end
+-- (0.9.20, #722: cyrus's bulldozer of 2027-01-01 21:02:18, made in the pause of the host's autosave) Its announcement reached the
+-- host 22 s late. cyrus's game had waited 10 s for a turn, then given the build to the engine ("no turn from the host in 10 s,
+-- released now (desync risk)"); the host was past that time already and applied it 5 steps later: the vehicles went apart at that
+-- very step, a resynchronisation followed. A build of a pause now only goes with a turn:
+--   - its builder waits for it TURNWAIT_S seconds (30), then the build is left out on every game and its player told;
+--   - a host that hears of it once past its time gives no turn: it says so (nat_late), and every game leaves it out.
+-- Nothing was applied anywhere in either case, so the games stay alike. MPFEVER_TURNWAIT: the seconds (0: as before, released
+-- alone after 10 s and applied late by the host).
+G.turnWaitS = function() return tonumber(os.getenv("MPFEVER_TURNWAIT") or "") or 30 end
+-- a build announced in a pause that no game will make: its turn, known or still to come, is not waited for
+G.ptNever = function(origin, id)
+	local key = G.ptKey(origin, id)
+	G.pt.applied = G.pt.applied or {}
+	G.pt.applied[key] = true
+	local s = G.pt.of[key]
+	if type(s) == "number" and s > G.pt.done then G.pt.skip[s] = true end
+end
+-- true: this host is past the time of a build of a pause it only hears of now (said to every game, nothing held, no turn)
+G.natTooLate = function(p)
+	if C.ROLE ~= "host" or not p.paused or p.lead or not G.ptOn or G.turnWaitS() <= 0 or type(p.at) ~= "number" then return false end
+	local okT, now = pcall(gameTime)
+	if not okT or type(now) ~= "number" or now <= p.at then return false end
+	log("native build of " .. tostring(p.origin) .. " for t=" .. tostring(p.at) .. " heard of at t=" .. tostring(now) .. " ("
+		.. tostring((now - p.at) / STEP) .. " step(s) late): left out on every game")
+	G.ptNever(p.origin, p.id)
+	send("nat_late", { origin = p.origin, id = p.id })
+	return true
+end
+-- this game's own held build is left out: refused by the engine (the tool gets its answer), its player told. It stays in
+-- G.natRelease, marked `gone`, until the builds held before it went: "releaseid" lets every build up to its number go (G.natGone)
+G.natLeaveOut = function(r, why)
+	r.gone = true
+	nativeCtl((G.failidOn() and "failid " or "dropid ") .. r.id)
+	G.ptNever(G.me, r.id)
+	G.natLeftOut = (G.natLeftOut or 0) + 1
+	log("native build " .. tostring(r.id) .. " left out on every game: " .. why)
+	G.coSay(C.Tf("Votre construction n'a pas été faite : elle est arrivée trop tard chez l'hôte (connexion lente ou sauvegarde en cours). Refaites-la.",
+		"Your build was not made: it reached the host too late (slow connection, or a save under way). Please make it again."))
+end
+-- a build left out reaches the head of this game's held builds (`before`: how many are held before it); true once it is done with
+G.natGone = function(r, before)
+	if before > 0 then return false end
+	if G.failidOn() then
+		nativeCtl("releaseid " .. r.id)
+		O.sendCommand(O.event("mpfever", "mpfever", "nop", {}))
+	end
+	return true
+end
+H.nat_late = function(from, p)
+	G.ptNever(p.origin, p.id)
+	local keep = {}
+	if p.origin == G.me then
+		for _, r in ipairs(G.natRelease) do
+			-- (a scripted build of an autotest is the mod's own function: simply never called)
+			if r.id == p.id and r.paused and r.fn then
+				log("native build " .. tostring(r.id) .. " left out on every game: the host was past its time")
+			else
+				if r.id == p.id and r.paused and not r.gone then G.natLeaveOut(r, "the host was past its time") end
+				keep[#keep + 1] = r
+			end
+		end
+		G.natRelease = keep
+		return
+	end
+	for _, w in ipairs(G.natWait) do
+		if not (w.origin == p.origin and w.id == p.id) then keep[#keep + 1] = w end
+	end
+	G.natWait = keep
+end
 H.nat_ticket = function(from, p)
 	if type(p.seq) == "number" then G.ptTicket(p.origin, p.id, p.seq) end
 end
@@ -12165,6 +12234,8 @@ end
 
 H.nat_pending = function(from, p)
 	if p.origin == G.me then return end
+	-- (0.9.20, #722: heard of too late, see G.natTooLate)
+	if G.natTooLate(p) then return end
 	if p.paused then G.ptIssue(p.origin, p.id) end
 	pcall(G.noteOthers, { origin = p.origin, at = p.at, native = true })
 	logMargin("nat_pending", p.at, p.origin, p.lead)
@@ -12267,6 +12338,8 @@ local function pollNativeEvents()
 		-- (0.9.14, #679 #682) "mbstale <id> own": passed by the module editor's own previous build, given to the engine just before
 		if mbId and line:match("^mbstale %d+ own") then pcall(G.mbStale, mbId, "own"); mbId = nil end
 		if mbId then pcall(G.mbStale, mbId) end
+		-- (0.9.20, #724 #563) a build laying the same path (a track's or a walkway's) twice was made impossible on this game (native, InstallDupEdgeGuard464)
+		if line:match("^dupedge %d+") then pcall(G.dupEdgeSay) end
 		-- (0.9.14, #694 #664) a town created or removed by a command of this game's command list: the sandbox mode's tool, unless
 		-- MPFever gave that command itself (native/sandbox_town.h, G.sbTown)
 		local sbWhat, sbKind = line:match("^sbtown (%a+) (%d+)")
@@ -12858,6 +12931,17 @@ G.mbStaleSay = function(origin, why)
 	G.coSay(C.Tf("Éditeur de modules de %s : une autre construction est arrivée pendant le clic. La gare a été désélectionnée pour éviter un plantage : sélectionnez-la de nouveau et vérifiez le module.",
 		"%s's module editor: another build arrived during the click. The station was deselected to avoid a crash: please select it again and check the module.", tostring(origin)))
 end
+-- (0.9.20, #724) why the station's preview is red and the click does nothing (the game itself gives no text for it): one line in
+-- 30 s, for this player only (the preview is computed again at every move of the mouse)
+G.dupEdgeSay = function()
+	G.dupEdges = (G.dupEdges or 0) + 1
+	local now = os.clock()
+	if G.dupEdgeAt and now - G.dupEdgeAt < 30 then return end
+	G.dupEdgeAt = now
+	log("duplicate paths: a build laying the same path twice made impossible here (#724), " .. G.dupEdges .. " so far")
+	G.coSay(C.Tf("Cette disposition mettrait deux fois le même chemin (voie ou passage) au même endroit : le jeu s'arrêterait. La construction est bloquée, choisissez un autre module ou un autre emplacement.",
+		"This layout would lay the same path (track or walkway) twice at one place, and the game would stop. The build is blocked: please choose another module or another spot."))
+end
 G.mbStale = function(id, why)
 	G.mbStaled = (G.mbStaled or 0) + 1
 	if why == "own" then G.mbStaledOwn = (G.mbStaledOwn or 0) + 1 end
@@ -13254,6 +13338,8 @@ H.nat_cancel = function(from, p)
 	-- (0.7.3: a build shipped at the click, see G.preCancelled; its hold goes even though its copy came)
 	if p.pre then pcall(G.preCancelled, p) end
 	if type(p.pseq) == "number" and p.pseq > G.pt.done then G.pt.skip[p.pseq] = true end
+	-- (0.9.20, #722: it never had a turn; one that is still on its way is not waited for)
+	if p.noturn then G.ptNever(p.origin, p.id) end
 	local keep = {}
 	for _, w in ipairs(G.natWait) do
 		if w.origin == p.origin and w.id == p.id and (not w.arrived or p.pre) then
@@ -13293,7 +13379,9 @@ local function runNativeRelease()
 	local now = gameTime()
 	local keep = {}
 	for _, r in ipairs(G.natRelease) do
-		if r.lead then
+		if r.gone then
+			if not G.natGone(r, #keep) then keep[#keep + 1] = r end
+		elseif r.lead then
 			-- (BUILDLEAD: at once, the game keeps running; r.at is the time it was announced for, the earliest it can land at)
 			releaseOne(r, now, " at once (BUILDLEAD)")
 		elseif now >= r.at and r.paused and (gameSpeed() == 0 or G.ptAfterPause) then
@@ -13307,7 +13395,24 @@ local function runNativeRelease()
 			-- actions wait for them; it went between the street and its stops here only, see G.ownWaitsReplay. MPFEVER_OWNAFTERREPLAY=0:
 			-- as before)
 			local busy = (G.replayOut or 0) > 0 or G.frames < (G.replayQuiet or 0) or (G.stopsAfterBusy ~= nil and os.getenv("MPFEVER_OWNAFTERREPLAY") ~= "0")
-			if (seq and G.ptMayGo(seq) and not busy) or (not seq and G.frames - (r.frame0 or 0) > 600) then
+			local waitS = G.turnWaitS and G.turnWaitS() or 0
+			if not seq and waitS > 0 then
+				if r.holdT == nil then r.holdT = os.clock() end
+				-- (0.9.20, #722: no turn, never given to the engine alone, see G.turnWaitS)
+				if os.clock() - r.holdT > waitS then
+					send("nat_cancel", { origin = G.me, id = r.id, noturn = true })
+					local why = "no turn from the host in " .. tostring(waitS) .. " s"
+					if r.fn then
+						G.ptNever(G.me, r.id)
+						log("native build " .. tostring(r.id) .. " left out on every game: " .. why)
+					else
+						G.natLeaveOut(r, why)
+						keep[#keep + 1] = r
+					end
+				else
+					keep[#keep + 1] = r
+				end
+			elseif (seq and G.ptMayGo(seq) and not busy) or (not seq and G.frames - (r.frame0 or 0) > 600) then
 				log("native build " .. r.id .. (seq and (": turn " .. seq) or ": no turn from the host in 10 s, released now (desync risk)"))
 				-- (0.7.13, #168, a measure: its player's earlier actions still waiting for their step, see G.pullBuildLog)
 				pcall(G.pullBuildLog, r, G.me, r.id, seq)

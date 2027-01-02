@@ -99,6 +99,7 @@ namespace MPFever
             ok &= RunServer076();
             ok &= RunReport077();
             ok &= RunReportNoCurrent0914();
+            ok &= RunReportGog0920();
             ok &= RunVehCheck0914();
             ok &= RunReport079();
             ok &= RunModIdTop0712();
@@ -1901,6 +1902,48 @@ owhere-" + Guid.NewGuid().ToString("N")) == null, "  no folder: none");
             {
                 Environment.SetEnvironmentVariable("MPFEVER_REPORTNOCURRENT", null);
                 Environment.SetEnvironmentVariable("MPFEVER_REPORTEARLIERDRIFT", null);
+                try { Directory.Delete(root, true); } catch { }
+            }
+            return ok;
+        }
+
+        /// <summary>(0.9.20, #723) The report of a player whose main menu has no Multiplayer card: the game's logs of GOG's and
+        /// Epic's copies, and the session of a game that never came to a map.</summary>
+        static bool RunReportGog0920()
+        {
+            bool ok = true;
+            void C(bool c, string what) { Log.W((c ? "ok    " : "FAIL  ") + "0.9.20 #723: " + what); ok &= c; }
+            var root = Path.Combine(Path.GetTempPath(), "mpf_selftest_gog_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                C(Reporter.OtherStoresDump(root) == null, "no such data folder: nothing");
+                var dump = Path.Combine(root, "Transport Fever 3", "crash_dump");
+                Directory.CreateDirectory(dump);
+                C(Reporter.OtherStoresDump(root) == dump, "GOG's and Epic's data folder in %APPDATA%: its crash_dump is read");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTAPPDATA", "0");
+                C(Reporter.OtherStoresDump(root) == null, "  MPFEVER_REPORTAPPDATA=0: not read, as before");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTAPPDATA", null);
+                var sessions = Path.Combine(root, "sessions");
+                string Mk(string name, string file)
+                {
+                    var d = Path.Combine(sessions, name);
+                    Directory.CreateDirectory(d);
+                    File.WriteAllText(Path.Combine(d, file), "x");
+                    return d;
+                }
+                var menu = Mk("Jaak-101500-aaaaaa", "native.log");
+                Mk("Jaak-101600-bbbbbb", "launcher.txt");
+                var got = Reporter.EarlierSessions(new string[0], sessions);
+                C(got.Count == 1 && got[0] == menu, "a game that never came to a map (native.log, no mod.log) is in the report; a folder with no game's log is not (" + string.Join(", ", got.Select(Path.GetFileName)) + ")");
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTNATIVEONLY", "0");
+                C(Reporter.EarlierSessions(new string[0], sessions).Count == 0, "  MPFEVER_REPORTNATIVEONLY=0: left out, as before");
+                C(Reporter.BuildFlavor("6b226695") == "GOG", "GOG's 40464 is named");
+            }
+            catch (Exception e) { C(false, "exception: " + e.Message); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTAPPDATA", null);
+                Environment.SetEnvironmentVariable("MPFEVER_REPORTNATIVEONLY", null);
                 try { Directory.Delete(root, true); } catch { }
             }
             return ok;
