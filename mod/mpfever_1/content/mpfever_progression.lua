@@ -355,13 +355,36 @@ end
 -- { { town =, pop = }, ... } }, each record's start and credit. MPFEVER_RANKGROWTH=0: the scores, as before
 function PG.growthOn() return os.getenv("MPFEVER_RANKGROWTH") ~= "0" end
 
-function PG.grow(prog, list, towns, shareOf, scores, game)
+-- (#726) Lobby option "rankscale" (off by default): scales each company's earned town-growth credit by the
+-- active (non-gone) company count, capped at total world growth so an inactive company cannot be exploited.
+-- MPFEVER_RANKSCALE=1 / 0 (tests) overrides the session option.
+function PG.scaleOn(st)
+	local env = os.getenv("MPFEVER_RANKSCALE")
+	if env == "1" then return true end
+	if env == "0" then return false end
+	if type(st) == "table" then
+		if type(st.opts) == "table" then return st.opts.rankscale == "1" end
+		if type(st.optsText) == "string" then
+			return (";" .. st.optsText .. ";"):find(";rankscale=1;", 1, true) ~= nil
+		end
+	end
+	return false
+end
+
+function PG.grow(prog, list, towns, shareOf, scores, game, scaled)
 	local n = #list
 	if n == 0 or type(game.base) ~= "function" then return false end
 	local okB, base = pcall(game.base)
 	if not okB or type(base) ~= "number" or base <= 0 then return false end
 	local pop = 0
 	for _, t in ipairs(towns) do pop = pop + (tonumber(t.population) or 0) end
+	local scale, active = 1, n
+	if scaled then
+		active = 0
+		for _, e in ipairs(list) do if not e.company.gone then active = active + 1 end end
+		if active < 1 then active = n end
+		scale = active > 1 and active or 1
+	end
 	local g = prog.growth
 	if type(g) ~= "table" then
 		-- (the first time: the growth since the game's start shared out by the scores, by count when nobody scored)
@@ -371,14 +394,29 @@ function PG.grow(prog, list, towns, shareOf, scores, game)
 		for _, e in ipairs(list) do total = total + math.max(0, scores[e.company.id] or 0) end
 		for _, e in ipairs(list) do
 			local r = e.record
-			local part = total > 0 and math.max(0, scores[e.company.id] or 0) / total or 1 / n
+			local part
+			if total > 0 then
+				part = math.max(0, scores[e.company.id] or 0) / total
+			elseif scaled then
+				part = e.company.gone and 0 or 1 / active
+			else
+				part = 1 / n
+			end
 			r.start = base
-			r.credit = math.max(0, pop - base) * part
+			r.credit = math.max(0, pop - base) * part * scale
+			if scale > 1 then
+				local cap = math.max(0, pop - r.start)
+				if r.credit > cap then r.credit = cap end
+			end
 		end
 	else
 		local last = {}
 		for _, x in ipairs(type(g.towns) == "table" and g.towns or {}) do
 			if type(x) == "table" and x.town ~= nil then last[x.town] = tonumber(x.pop) end
+		end
+		local prev = {}
+		if scale > 1 then
+			for _, e in ipairs(list) do prev[e.company.id] = tonumber(e.record.credit) or 0 end
 		end
 		for _, t in ipairs(towns) do
 			local before = last[t.town]
@@ -387,8 +425,25 @@ function PG.grow(prog, list, towns, shareOf, scores, game)
 				local sh = shareOf[t.town]
 				for _, e in ipairs(list) do
 					local r = e.record
-					local part = sh and (sh[e.company.id] or 0) or 1 / n
-					if part ~= 0 then r.credit = (tonumber(r.credit) or 0) + d * part end
+					local part
+					if sh then
+						part = sh[e.company.id] or 0
+					elseif scaled then
+						part = e.company.gone and 0 or 1 / active
+					else
+						part = 1 / n
+					end
+					if part ~= 0 then r.credit = (tonumber(r.credit) or 0) + d * part * scale end
+				end
+			end
+		end
+		if scale > 1 then
+			for _, e in ipairs(list) do
+				local r = e.record
+				local p = prev[e.company.id] or 0
+				if type(r.start) == "number" and (tonumber(r.credit) or 0) > p then
+					local cap = math.max(p, pop - r.start)
+					if r.credit > cap then r.credit = cap end
 				end
 			end
 		end
@@ -408,7 +463,7 @@ end
 
 -- one sample: every company's parts of every town, its score, its experience and the rank that reaches; say(line) gets
 -- one line per company (the same numbers on every game: compare them to find a difference)
-function PG.tally(prog, reg, towns, game, say, now)
+function PG.tally(prog, reg, towns, game, say, now, scaled)
 	local weights = PG.WEIGHTS
 	local list = records(prog, reg, game)
 	local index = {}
@@ -488,7 +543,8 @@ function PG.tally(prog, reg, towns, game, say, now)
 		if e.seen and e.value > 1e-6 then e.seen = nil; keep[#keep + 1] = e end
 	end
 	prog.passengers = keep
-	local grown = PG.growthOn() and PG.grow(prog, list, towns, shareOf, scores, game)
+	if scaled == nil then scaled = PG.scaleOn() end
+	local grown = PG.growthOn() and PG.grow(prog, list, towns, shareOf, scores, game, scaled)
 	for _, entry in ipairs(list) do
 		local r, id = entry.record, entry.company.id
 		local experience = math.floor(scores[id])
@@ -540,7 +596,7 @@ function PG.update(st, api, require_, say)
 	if not ok then if say then say("ranks: the towns' statistics did not read: " .. tostring(towns)) end return true end
 	local now = nil
 	pcall(function() now = api.engine.getComponent(api.engine.util.getWorld(), api.type.ComponentType.GAME_TIME).gameTime end)
-	local okT, err = pcall(PG.tally, st.prog, reg, towns, game, say, now)
+	local okT, err = pcall(PG.tally, st.prog, reg, towns, game, say, now, PG.scaleOn(st))
 	if not okT and say then say("ranks: not tallied: " .. tostring(err)) end
 	return true
 end

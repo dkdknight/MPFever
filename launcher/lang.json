@@ -28379,6 +28379,45 @@
       "ko": "이 배치는 같은 경로(선로 또는 보도)를 한곳에 두 번 놓게 되어 게임이 중단됩니다. 건설이 차단되었습니다. 다른 모듈이나 다른 위치를 선택해 주세요.",
       "zh-CN": "此布局会在同一位置放置两条相同的路径（轨道或人行道），游戏会因此停止。建造已被阻止：请选择其他模块或其他位置。",
       "zh-TW": "此配置會在同一位置放置兩條相同的路徑（軌道或人行道），遊戲會因此停止。建造已被阻止：請選擇其他模組或其他位置。"
+    },
+    "Company ranks": {
+      "de": "Firmenränge",
+      "es": "Rangos de empresa",
+      "it": "Gradi aziendali",
+      "nl": "Bedrijfsrangen",
+      "pl": "Rangi firm",
+      "pt-BR": "Patentes de empresa",
+      "ru": "Ранги компаний",
+      "ja": "会社ランク",
+      "ko": "회사 등급",
+      "zh-CN": "公司等级",
+      "zh-TW": "公司等級"
+    },
+    "Scale company rank XP": {
+      "de": "Firmenrang-EP skalieren",
+      "es": "Escalar XP de rango de empresa",
+      "it": "Scala i PE del grado aziendale",
+      "nl": "Bedrijfsrang-XP schalen",
+      "pl": "Skaluj PD rangi firmy",
+      "pt-BR": "Escalar XP de patente da empresa",
+      "ru": "Масштабировать опыт ранга компании",
+      "ja": "会社ランクXPをスケーリング",
+      "ko": "회사 등급 경험치 배율",
+      "zh-CN": "按公司数缩放等级经验",
+      "zh-TW": "依公司數縮放等級經驗"
+    },
+    "In one company per player mode, scales each company's earned town-growth XP by the number of active companies (capped at total world population), so splitting the map progresses at closer to normal single-player speed.": {
+      "de": "Im Modus «Eine Firma pro Spieler» werden die durch Stadtwachstum verdienten EP jeder Firma mit der Anzahl aktiver Firmen multipliziert (begrenzt auf die gesamte Weltbevölkerung), damit das Aufteilen der Karte etwa so schnell voranschreitet wie im Einzelspieler.",
+      "es": "En el modo una empresa por jugador, multiplica la XP ganada por el crecimiento de las ciudades por el número de empresas activas (con límite en la población mundial total), para que repartirse el mapa avance a un ritmo más cercano al de un jugador.",
+      "it": "In modalità un'azienda per giocatore, moltiplica i PE guadagnati dalla crescita delle città per il numero di aziende attive (fino alla popolazione mondiale totale), così dividersi la mappa avanza a un ritmo più vicino al giocatore singolo.",
+      "nl": "In de modus één bedrijf per speler wordt de XP die elk bedrijf verdient door stadsgroei vermenigvuldigd met het aantal actieve bedrijven (begrensd op de totale wereldbevolking), zodat het verdelen van de kaart dichter bij het normale singleplayertempo blijft.",
+      "pl": "W trybie jednej firmy na gracza mnoży PD zdobywane za wzrost miast przez liczbę aktywnych firm (z limitem równym całkowitej populacji świata), dzięki czemu podział mapy daje tempo bliższe rozgrywce jednoosobowej.",
+      "pt-BR": "No modo uma empresa por jogador, multiplica o XP ganho com o crescimento das cidades pelo número de empresas ativas (limitado à população mundial total), para que dividir o mapa avance em um ritmo mais próximo do modo um jogador.",
+      "ru": "В режиме «одна компания на игрока» умножает опыт каждой компании за рост городов на число активных компаний (не выше общей численности населения мира), чтобы раздел карты шёл ближе к обычному темпу одиночной игры.",
+      "ja": "プレイヤーごとに1社モードで、各社が都市成長から得る経験値を活動中の会社数で掛け合わせ(世界の総人口を上限とする)、マップを分け合ってもシングルプレイに近いペースでランクが進むようにします。",
+      "ko": "플레이어당 한 회사 모드에서 각 회사가 도시 성장으로 얻는 경험치를 활성 회사 수만큼 곱해(전체 세계 인구 상한) 맵을 나눠 맡아도 싱글플레이에 가까운 속도로 등급이 오르게 합니다.",
+      "zh-CN": "在每位玩家一家公司模式下，将每家公司通过城镇增长获得的经验值乘以活跃公司数（不超过世界总人口），使分片经营地图时的升级速度更接近单人模式。",
+      "zh-TW": "在每位玩家一家公司模式下，將每家公司透過城鎮成長獲得的經驗值乘以活躍公司數（不超過世界總人口），使分區經營地圖時的升級速度更接近單人模式。"
     }
   }
 }

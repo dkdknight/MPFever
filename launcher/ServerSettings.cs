@@ -944,6 +944,7 @@ namespace MPFever
                 case "trade": return T("Commerce entre entreprises", "Trade between companies");
                 case "stock": return T("Bourse", "Stock market");
                 case "cargo": return T("Bourse des marchandises", "Commodity market");
+                case "rank": return T("Rangs d'entreprise", "Company ranks");
             }
             return m;
         }

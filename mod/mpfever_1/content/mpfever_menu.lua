@@ -790,6 +790,7 @@ local function setup()
 		handicap = "::/gui/menu/icons/earnings.tga",
 		tenders = "::/gui/game_bar/icons/notifications.tga",
 		aitrains = "::/gui/game_bar/icons/vehicle_train_30.tga",
+		rankscale = "::/gui/main/icons/headquarter.tga",
 		sales = "::/gui/entity_window/icons/symbol_shopping_cart.tga",
 		contracts = "::/gui/entity_window/icons/symbol_cargo.tga",
 		grants = "::/gui/menu/icons/profile.tga",
@@ -920,7 +921,7 @@ local function setup()
 		local cardW = math.floor((w - 60 - (cols - 1) * GAP) / cols)
 		local groups = {
 			{ title = T("Coopération", "Co-op"), ids = { "journal", "builtby", "playerview", "perms", "plans" } },
-			{ title = T("Compétition", "Competition"), ids = { "goal", "stats", "yearly", "market", "territory", "handicap", "tenders", "aitrains" } },
+			{ title = T("Compétition", "Competition"), ids = { "goal", "stats", "yearly", "market", "territory", "handicap", "tenders", "aitrains", "rankscale" } },
 			{ title = T("Économie entre joueurs", "Trade between players"), ids = { "sales", "contracts", "grants", "stock", "cargo" } },
 			{ title = T("Partie publique", "Public game"), ids = { "public" }, prefix = "join_" },
 			{ title = T("Autres", "Other"), ids = {} },
